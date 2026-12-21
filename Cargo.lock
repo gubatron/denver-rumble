@@ -496,7 +496,7 @@ dependencies = [
 
 [[package]]
 name = "relay-client"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "js-sys",
  "relay-sim",
@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "relay-server"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "axum",
  "futures-util",
@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "relay-sim"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "serde",
 ]

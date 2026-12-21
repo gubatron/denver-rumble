@@ -6,17 +6,19 @@ A 25v25 isometric shooter for desktop browsers. Rust runs the authoritative matc
 
 ## Arenas
 
-When the lobby is empty, use **Next Arena** on the title screen to preview a map. The first player to deploy sets the arena. Players joining later enter the same match. After each played round the server advances through the five arenas in this order.
+When the lobby is empty, use **Next Arena** on the title screen to preview a map. The first player to deploy sets the arena. Players joining later enter the same match. After each played round the server advances through the six arenas in this order.
 
-**Coors Field** opens the rotation outside the home plate gates. Play the open baseball diamond or use the ticket counters and parked cars along the street.
+**Meow Wolf** opens the rotation at Convergence Station in Denver. Flank around the stepped exterior or fight between the highway supports. The elevated roads and moving cars, buses and trucks fade near your player. Traffic is scenery.
+
+**Breakwater** is a harbor terminal with narrow freight lanes, stacked cargo and long sight lines. Take the high ground on a container roof or flank through the crate rows.
+
+**Union Station** is a stylized version of downtown Denver facing the historic station across a pedestrian plaza. Take cover behind the kiosks, fly onto a planter or cross Wynkoop Street between the parked cars.
+
+**Coors Field** takes place outside the home plate gates. Play the open baseball diamond or use the ticket counters and parked cars along the street.
 
 **Red Rocks** brings the action to the amphitheatre near Morrison. Fly onto the stage, take cover behind speaker stacks, or cross the rows of benches between the sandstone formations.
 
 **Wash Park** has long sight lines across the Big Field. Volleyball nets mark the courts and do not block movement or shots. Picnic tables, shade tents and trees provide cover around the edges.
-
-**Breakwater** is a harbor terminal with narrow freight lanes, stacked cargo and long sight lines. Take the high ground on a container roof or flank through the crate rows.
-
-**Union Station** closes the rotation. This stylized version of downtown Denver faces the historic station across a pedestrian plaza. Take cover behind the kiosks, fly onto a planter or cross Wynkoop Street between the parked cars.
 
 ## Launch
 
@@ -28,7 +30,7 @@ cargo install wasm-bindgen-cli --version 0.2.114 --locked
 ./run.sh
 ```
 
-Skip the first two commands if the tools are installed. Open http://127.0.0.1:8090/ in one or more tabs. Each deployed tab is a player. The menu shows a live spectator view. The first human deployment resets the demo and starts the real round. Close a tab to disconnect. Ctrl+C stops the server.
+Skip the first two commands if the tools are installed. Open http://127.0.0.1:8090/ in one or more tabs. Each deployed tab is a player. Deploying remembers your callsign in this browser for the same server address. The menu shows a live spectator view. The first human deployment resets the demo and starts the real round. Close a tab to disconnect. Ctrl+C stops the server.
 
 For trusted LAN play, stop the previous instance, then run:
 
@@ -45,7 +47,7 @@ One five-minute round, 25 per team, followed by a 60-second results break and au
 Kills decide the winner. If tied, more revives wins. Equal kills and revives means a draw. Team points are shown separately (100 per kill, 25 per revive). Friendly fire and self-damage are off. Downing alone does not score a kill.
 
 - WASD moves relative to the screen. Scroll the mouse wheel to zoom in up to 2.3× or back out to the standard view. Hold Shift while moving for 1.55× speed for up to five seconds. Endurance recovers over ten seconds after a one-second delay. At exhaustion you need a third of the bar to sprint again. Aim with the mouse and hold left click to attack. Aim bullets at the torso and explosives at the ground.
-- 1 machine gun, 2 shotgun, 3 rocket launcher, 4 grenade, 5 air raid. Shotgun pellet damage falls exponentially with distance. Each round starts with one loaded magazine and one spare per gun, including one grenade refill. Empty weapons reload automatically when a spare is available. Switching guns cancels the reload without consuming a spare. Weapon-specific ammo boxes add one matching spare even with a full magazine and respawn after 18 seconds. Gold radar squares show supplies for the selected weapon even when fully loaded. Weapon icons above slots 1–4 show available packs including the starting spare. Each completed reload spends one pack. Air raids require a supply pickup.
+- 1 machine gun, 2 shotgun, 3 rocket launcher, 4 grenade, 5 air raid. Shotgun pellets deal up to 80 damage each with exponential falloff. Lethal shotgun hits within three units trigger directional breakup. Each round starts with one loaded magazine and one spare per gun, including one grenade refill. Empty weapons reload automatically when a spare is available. Switching guns cancels the reload without consuming a spare. Weapon-specific ammo boxes add one matching spare even with a full magazine and respawn after 18 seconds. Gold radar squares show supplies for the selected weapon even when fully loaded. Weapon icons above slots 1–4 show available packs including the starting spare. Each completed reload spends one pack. Air raids require a supply pickup.
 - Walk over supplies to stash them. Loaded rounds, spare packs, air raids and unused supplies survive respawns and reset each round. Q restores armor, H uses a medkit (even while downed), F activates overdrive and T activates rapid fire. Each boost adds ten seconds. Rapid fire bypasses cooldowns and reload delays for every weapon. Hold fire to spend one round per server tick, including grenades and stored air raids. Air raids stack and use slot 5. The radar shows allies, nearby opponents and available air-raid pickups.
 - The outer part of the circular bullet hitbox approximates limbs. Such a hit leaving 23 HP or less grants 35 downed HP and up to 60 seconds to crawl. Further damage can finish a downed player. Crawl onto a green medkit to self-revive with 100 HP and no rescue points. Blue bars above players show armor and red bars show health. Any teammate may hold E within 2.7 units, with a clear path for two seconds, to restore 60 HP. Bleed-out credits the attacker. Death triggers a directional fall, directional spatter that darkens over the round and a two-second respawn.
 - Hold Space to fly, release to descend. Each player gets 120 seconds of flight per round, shared across lives. Hovering burns fuel. Release Space over a container or crate to land on its roof without spending fuel. Walk off an edge to drop back down. Point at an enemy to aim at their elevation. Cover still blocks shots. Land for supplies, sprinting and rescues.
