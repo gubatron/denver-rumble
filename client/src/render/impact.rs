@@ -80,3 +80,98 @@ pub(super) fn paint(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
         );
     }
 }
+
+// Four independent arcs. Project a falling droplet from each moving limb
+// and keep its landing mark in the same persistent mesh as the initial hit.
+pub(super) fn scatter(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
+    let resting = age >= 2.;
+    let axis = if b.dir.len() > 0.01 { b.dir } else { V(1., 0.) };
+    if !resting {
+        let h = b.height + 0.39 + (2.9 * age - 7. * age * age).max(0.);
+        m.oriented(pt(b.p, h), [1.13, 0.64, 0.78], TEAM[b.team], axis);
+        m.oriented(pt(b.p + axis * 0.68, h), [0.53, 0.56, 0.59], DARK, axis);
+    }
+    for i in 0..4 {
+        let seed = 200 + i * 10;
+        let dir = axis.rot(i as f32 * std::f32::consts::FRAC_PI_2 + noise(b, seed) * 0.74 - 0.37);
+        let speed = 3.6 + noise(b, seed + 1) * 2.8;
+        let up = 3.4 + noise(b, seed + 2) * 2.;
+        let origin = b.height + if i % 2 == 0 { 1.18 } else { 0.56 };
+        let mut travel = (up + (up * up + 18. * origin).sqrt()) / 9.;
+        // Clip the flight to the first solid surface along its arc.
+        for j in 1..=32 {
+            let t = travel * j as f32 / 32.;
+            if origin + up * t - 9. * t * t <= surface(walls, b.p + dir * (speed * t)) {
+                travel = t;
+                break;
+            }
+        }
+        let t = age.min(travel);
+        let q = b.p + dir * (speed * t);
+        let h = surface(walls, q).max(origin + up * t - 9. * t * t);
+        if !resting {
+            let start = m.0.len();
+            let arm = i % 2 == 0;
+            m.oriented(
+                pt(q, 0.),
+                [if arm { 0.82 } else { 1.02 }, 0.32, 0.34],
+                if arm { TEAM[b.team] } else { 0x28394b },
+                dir,
+            );
+            m.oriented(pt(q + dir * 0.4, 0.), [0.28, 0.39, 0.36], DARK, dir);
+            let (sin, cos) = (t * std::f32::consts::PI * 4. / travel).sin_cos();
+            for v in m.0[start..].chunks_exact_mut(6) {
+                let along = (V(v[0], v[2]) - q).dot(dir);
+                let shift = along * (cos - 1.) - v[1] * sin;
+                v[0] += dir.0 * shift;
+                v[2] += dir.1 * shift;
+                v[1] = h + 0.22 + v[1] * cos + along * sin;
+            }
+        }
+        for j in 1..=6 {
+            let release = travel * j as f32 / 6.;
+            if release > age {
+                break;
+            }
+            let at = b.p + dir * (speed * release);
+            let floor = surface(walls, at);
+            let y = origin + up * release - 9. * release * release - 12. * (age - release).powi(2);
+            let r = 0.048 + noise(b, seed + j + 2) * 0.07;
+            if y > floor + 0.04 && !resting {
+                m.bx(pt(at, y), [r, r * 1.7, r], 0xe42632);
+            } else {
+                patch(
+                    m,
+                    b,
+                    walls,
+                    at,
+                    dir * r * if j == 6 { 2.3 } else { 1.4 },
+                    r,
+                    5,
+                );
+            }
+        }
+    }
+}
+#[test]
+fn consistent_drops_after_respawn() {
+    let mut b = Stain {
+        p: V(0., 0.),
+        dir: V(1., 0.),
+        height: 0.,
+        victim: 8,
+        team: 0,
+        tick: 302,
+        weapon: 5,
+    };
+    let mut m = Mesh::default();
+    scatter(&mut m, &b, 2., &[]);
+    assert_eq!(m.0.len(), 4 * 6 * 5 * 3 * 6);
+    let mut later = Mesh::default();
+    scatter(&mut later, &b, 120., &[]);
+    assert_eq!(m.0, later.0);
+    b.dir = V(0., 1.);
+    let mut rotated = Mesh::default();
+    scatter(&mut rotated, &b, 2., &[]);
+    assert_ne!(m.0, rotated.0);
+}

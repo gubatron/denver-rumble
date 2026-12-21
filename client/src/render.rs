@@ -552,7 +552,7 @@ impl Render {
             let q = screen(p - cam, 0.);
             q.0.abs() < span.0 * 0.5 + pad && q.1.abs() < span.1 * 0.5 + pad
         };
-        let settled = stains.partition_point(|b| s.tick.saturating_sub(b.tick) >= 35);
+        let settled = stains.partition_point(|b| s.tick.saturating_sub(b.tick) >= RESPAWN);
         if self.count != settled {
             if settled < self.count {
                 self.count = 0;
@@ -560,6 +560,9 @@ impl Render {
             }
             for b in &stains[self.count..settled] {
                 impact::paint(&mut self.pools, b, 2., &self.walls);
+                if b.weapon >= 4 {
+                    impact::scatter(&mut self.pools, b, 2., &self.walls);
+                }
             }
             self.count = settled;
             if settled > 0 {
@@ -569,6 +572,9 @@ impl Render {
         for b in &stains[settled..] {
             let age = s.tick.saturating_sub(b.tick) as f32 / HZ as f32;
             impact::paint(m, b, age, &self.walls);
+            if b.weapon >= 4 && visible(b.p, 10.) {
+                impact::scatter(m, b, age, &self.walls);
+            }
         }
         for shell in shells {
             if visible(shell.p, 8.) {
@@ -648,6 +654,9 @@ impl Render {
             }
         }
         for p in &s.players {
+            if p.dead > 0 && p.hit_weapon >= 4 {
+                continue;
+            }
             if visible(p.p, 3. + p.height) {
                 fighter(m, p, t, id == p.id)
             }
