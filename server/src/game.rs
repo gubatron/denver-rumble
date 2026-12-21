@@ -86,7 +86,7 @@ fn spawn(team: usize, id: u32) -> V {
 const RELOAD: [u32; 7] = [0, 0, 57, 50, 85, 65, 0];
 const KICK_TICKS: u32 = HZ / 3;
 fn pellet_damage(distance: f32) -> i32 {
-    (40. * (-0.24 * distance).exp()).round() as i32
+    2 * (40. * (-0.24 * distance).exp()).round() as i32
 }
 fn start_reload(a: &mut Player) {
     let k = a.slot as usize;
@@ -403,7 +403,13 @@ impl Game {
         let team = 1 - v.team;
         v.flying = false;
         v.height = surface(&self.walls, v.p);
-        let center = v.p + v.fall * if v.hit_weapon >= 4 { 0.25 } else { 0.67 };
+        let center = v.p
+            + v.fall
+                * if v.point_blank || v.hit_weapon >= 4 {
+                    0.25
+                } else {
+                    0.67
+                };
         self.wet
             .push_back((self.s.tick + 120 * HZ, center, v.height));
         Arc::make_mut(&mut self.stains).push(Stain {
@@ -411,6 +417,7 @@ impl Game {
             victim: v.id,
             team: v.team,
             weapon: v.hit_weapon,
+            point_blank: v.point_blank,
             tick: self.s.tick,
             p: v.p,
             dir: v.fall,
@@ -446,11 +453,15 @@ impl Game {
         if p.dead > 0 || p.safe > 0 || p.team == team {
             return;
         }
+        let (pos, height) = (p.p, p.height);
+        let mut close = false;
         if let Some(a) = self.s.players.iter_mut().find(|a| a.id == by) {
+            close = weapon == 3 && (pos - a.p).len().hypot(height - a.height) <= 3.;
             a.confirm = self.s.tick + 6;
         }
         let p = &mut self.s.players[i];
         p.hit_weapon = weapon;
+        p.point_blank = close;
         p.fall = if impact.len() > 0.001 {
             impact.unit()
         } else {
@@ -829,6 +840,7 @@ impl Game {
                             dir,
                             height: floor,
                             weapon: 0,
+                            point_blank: false,
                         });
                         a.bloody_steps -= 1;
                     }
@@ -1340,7 +1352,7 @@ mod tests {
     }
     #[test]
     fn shotgun_falloff() {
-        assert_eq!([1., 5., 9.].map(pellet_damage), [31, 12, 5]);
+        assert_eq!([1., 5., 9.].map(pellet_damage), [62, 24, 10]);
         for distance in [1., 9., 11.] {
             let mut g = trio();
             g.walls.clear();
@@ -1349,6 +1361,7 @@ mod tests {
             g.fire(0);
             let victim = &g.s.players[1];
             if distance == 1. {
+                assert!(g.stains[0].point_blank);
                 assert!(victim.dead > 0)
             } else if distance == 9. {
                 assert!(victim.hp >= 60)

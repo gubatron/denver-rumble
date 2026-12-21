@@ -504,7 +504,7 @@ impl Render {
             }
             for b in &stains[self.count..settled] {
                 impact::paint(&mut self.pools, b, 2., &self.walls);
-                if b.weapon >= 4 {
+                if b.point_blank || b.weapon >= 4 {
                     impact::scatter(&mut self.pools, b, 2., &self.walls);
                 }
             }
@@ -516,7 +516,7 @@ impl Render {
         for b in &stains[settled..] {
             let age = s.tick.saturating_sub(b.tick) as f32 / HZ as f32;
             impact::paint(m, b, age, &self.walls);
-            if b.weapon >= 4 && visible(b.p, 10.) {
+            if (b.point_blank || b.weapon >= 4) && visible(b.p, 10.) {
                 impact::scatter(m, b, age, &self.walls);
             }
         }
@@ -532,7 +532,7 @@ impl Render {
             models::pickup(m, d, t);
         }
         for p in &s.players {
-            if p.dead > 0 && p.hit_weapon >= 4 {
+            if p.dead > 0 && (p.point_blank || p.hit_weapon >= 4) {
                 continue;
             }
             if visible(p.p, 3. + p.height) {

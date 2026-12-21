@@ -50,7 +50,7 @@ pub(super) fn paint(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
         }
         return;
     }
-    let blast = b.weapon >= 4;
+    let blast = b.point_blank || b.weapon >= 4;
     let axis = if b.dir.len() > 0.01 { b.dir } else { V(1., 0.) };
     let size = if blast {
         1.15
@@ -116,7 +116,11 @@ pub(super) fn scatter(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
     }
     for i in 0..4 {
         let seed = 200 + i * 10;
-        let dir = axis.rot(i as f32 * std::f32::consts::FRAC_PI_2 + noise(b, seed) * 0.74 - 0.37);
+        let dir = if b.point_blank {
+            axis.rot((i as f32 - 1.5) * 0.48 + noise(b, seed) * 0.24 - 0.12)
+        } else {
+            axis.rot(i as f32 * std::f32::consts::FRAC_PI_2 + noise(b, seed) * 0.74 - 0.37)
+        };
         let speed = 3.6 + noise(b, seed + 1) * 2.8;
         let up = 3.4 + noise(b, seed + 2) * 2.;
         let origin = b.height + if i % 2 == 0 { 1.18 } else { 0.56 };
@@ -187,6 +191,7 @@ fn consistent_drops_after_respawn() {
         team: 0,
         tick: 302,
         weapon: 5,
+        point_blank: false,
     };
     let mut m = Mesh::default();
     scatter(&mut m, &b, 2., &[]);

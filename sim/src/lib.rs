@@ -137,6 +137,8 @@ pub struct Stain {
     pub victim: u32,
     pub team: usize,
     pub weapon: u8,
+    #[serde(default)]
+    pub point_blank: bool,
     pub tick: u32,
     pub p: V,
     pub dir: V,
@@ -359,6 +361,8 @@ pub struct Player {
     pub exhausted: bool,
     pub fall: V,
     pub hit_weapon: u8,
+    #[serde(default)]
+    pub point_blank: bool,
     #[serde(skip)]
     pub rest: u32,
     #[serde(skip)]
