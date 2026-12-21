@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 pub const HZ: u32 = 30;
-pub const ROUND: u32 = 600 * HZ;
+pub const ROUND: u32 = 300 * HZ;
 pub const BLEED: u32 = 60 * HZ;
 pub const INTERMISSION: u32 = 60 * HZ;
 pub const FUEL: u32 = 120 * HZ;

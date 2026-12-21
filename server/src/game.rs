@@ -1035,14 +1035,14 @@ mod tests {
         }
     }
     #[test]
-    fn ten_minutes_and_tiebreak() {
+    fn five_minutes_and_tiebreak() {
         let mut g = trio();
         assert_eq!(g.s.winner(), None);
         g.s.scores[1].saves = 5;
         assert_eq!(g.s.winner(), Some(1));
         g.s.scores[0].kills = 1;
         assert_eq!(g.s.winner(), Some(0));
-        for _ in 0..18000 {
+        for _ in 0..9000 {
             g.tick()
         }
         assert_eq!(g.s.left, 0);
