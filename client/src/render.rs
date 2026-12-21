@@ -98,6 +98,7 @@ impl Mesh {
         }
     }
 }
+mod colorado;
 mod denver;
 fn arena() -> Mesh {
     let mut m = Mesh::default();
@@ -543,6 +544,7 @@ impl Render {
                 &match s.level {
                     Level::Denver => denver::plaza(&self.walls),
                     Level::Breakwater => arena(),
+                    _ => colorado::build(s.level, &self.walls),
                 },
             );
         }

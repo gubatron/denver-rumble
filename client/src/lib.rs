@@ -147,6 +147,7 @@ impl Labels {
 }
 #[derive(Default)]
 struct Client {
+    preview: Option<Level>,
     id: u32,
     s: State,
     from: Vec<(u32, V, f32)>,
@@ -325,19 +326,29 @@ impl Client {
                 ),
             );
         }
-        if self.s.level != next.level || self.s.tick == 0 {
-            let area = match next.level {
+        let choosing = self.id == 0 && next.humans() == 0;
+        el("choose").set_hidden(!choosing);
+        if !choosing {
+            self.preview = None;
+        }
+        let shown = self.preview.unwrap_or(next.level);
+        if el("district").get_attribute("data-name").as_deref() != Some(shown.name()) {
+            let _ = el("district").set_attribute("data-name", shown.name());
+            let area = match shown {
+                Level::Coors => "03 / 20TH & BLAKE · DENVER",
+                Level::RedRocks => "04 / MORRISON · COLORADO",
+                Level::WashPark => "05 / THE BIG FIELD · DENVER",
                 Level::Denver => "02 / DOWNTOWN DENVER",
                 Level::Breakwater => "01 / HARBOR DISTRICT",
             };
             html(
                 "district",
-                &format!("<small>{area}</small><br>{}", next.level.name()),
+                &format!("<small>{area}</small><br>{}", shown.name()),
             );
             win()
                 .document()
                 .unwrap()
-                .set_title(&format!("Iron Relay — {}", next.level.name()));
+                .set_title(&format!("Iron Relay — {}", shown.name()));
         }
         self.s = next;
         self.received = now();
@@ -379,6 +390,13 @@ impl Client {
         }
         let fade = ((t - self.received) * 15.).clamp(0., 1.);
         let mut s = self.s.clone();
+        let preview = self.preview.is_some_and(|level| level != s.level);
+        if preview {
+            s.level = self.preview.unwrap();
+            s.shots.clear();
+            s.drops.clear();
+            s.players.clear();
+        }
         for p in &mut s.players {
             if let Some((_, a, h0)) = self.from.iter().find(|(id, _, _)| *id == p.id) {
                 if (*a - p.p).len() < 4. {
@@ -390,6 +408,8 @@ impl Client {
         let me = s.players.iter().find(|p| p.id == self.id);
         let span = if me.is_some() {
             (h / 28.).min(w / 37.)
+        } else if s.level == Level::RedRocks {
+            (h / 27.).min(w / 34.)
         } else {
             (h / 17.).min(w / 22.)
         };
@@ -397,14 +417,14 @@ impl Client {
         self.cam = if let Some(p) = me {
             p.p
         } else {
-            if s.level == Level::Denver {
-                V(
-                    -1.35 + (t * 0.11).cos() * 0.48,
-                    -22.7 + (t * 0.11).sin() * 0.4,
-                )
-            } else {
-                V(-2.5 + (t * 0.17).cos() * 1.9, 0.6 + (t * 0.17).sin() * 2.)
-            }
+            let focus = match s.level {
+                Level::Coors => V(-1.6, -22.6),
+                Level::RedRocks => V(-5.4, -27.2),
+                Level::WashPark => V(-4., -27.),
+                Level::Denver => V(-1.35, -22.7),
+                Level::Breakwater => V(-2.5, 0.6),
+            };
+            focus + V((t * 0.11).cos() * 0.48, (t * 0.11).sin() * 0.4)
         };
         let mut view = self.cam;
         if self.kick > 0. {
@@ -429,9 +449,9 @@ impl Client {
             self.span,
             t,
             self.id,
-            &self.shells,
-            &self.stains,
-            &self.trails,
+            if preview { &[] } else { &self.shells },
+            if preview { &[] } else { &self.stains },
+            if preview { &[] } else { &self.trails },
         );
         let Some(p) = me else { return };
         if t >= self.radar_at {
@@ -569,7 +589,7 @@ impl Client {
         let fuel = p.fuel * 100 / FUEL;
         let jet = if p.flying {
             "FLYING"
-        } else if p.height > 0. && (0..=8).any(|k| p.height == roof_height(k)) {
+        } else if p.height > 0. && (0..=17).any(|k| p.height == roof_height(k)) {
             "HIGH GROUND"
         } else if p.fuel == 0 {
             "EMPTY"
@@ -795,7 +815,19 @@ pub fn start() -> Result<(), JsValue> {
             c.music = music::Deck::new(&ctx);
             c.audio = Some(ctx);
         }
-        let _ = ws.send_with_str(&format!("join:{name}"));
+        let choice = b
+            .borrow()
+            .preview
+            .and_then(|l| Level::ALL.iter().position(|&x| x == l));
+        let payload = choice.map_or_else(|| format!("join:{name}"), |n| format!("join:{n}:{name}"));
+        let _ = ws.send_with_str(&payload);
+    });
+    let b = a.clone();
+    bind(&el("choose"), "click", move |_| {
+        let mut c = b.borrow_mut();
+        if c.s.humans() == 0 {
+            c.preview = Some(c.preview.unwrap_or(c.s.level).next());
+        }
     });
     for (id, v) in [("guide", true), ("close", false)] {
         let b = a.clone();
