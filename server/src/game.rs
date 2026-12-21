@@ -90,7 +90,14 @@ fn pellet_damage(distance: f32) -> i32 {
 }
 fn start_reload(a: &mut Player) {
     let k = a.slot as usize;
-    if a.down == 0 && a.load == 0 && a.reserve[k] > 0 && a.ammo[k] == 0 {
+    if a.down != 0 || a.reserve[k] == 0 || a.ammo[k] != 0 || MAGS[k] == 0 {
+        return;
+    }
+    if a.rapid > 0 {
+        a.load = 0;
+        a.ammo[k] = MAGS[k];
+        a.reserve[k] -= 1;
+    } else if a.load == 0 {
         a.load = RELOAD[k];
     }
 }
@@ -492,7 +499,7 @@ impl Game {
     fn fire(&mut self, i: usize) {
         let a = &mut self.s.players[i];
         let k = a.slot as usize;
-        if a.cooldown > 0 || a.load > 0 || a.down > 0 || a.dead > 0 {
+        if (a.cooldown > 0 && a.rapid == 0) || a.load > 0 || a.down > 0 || a.dead > 0 {
             return;
         }
         if a.ammo[k] == 0 {
@@ -501,7 +508,7 @@ impl Game {
         a.ammo[k] -= 1;
         start_reload(a);
         a.safe = 0;
-        a.cooldown = ([0, 0, 3, 27, 30, 24, 30][k] * if a.rapid > 0 { 2 } else { 3 } / 3).max(2);
+        a.cooldown = [0, 0, 3, 27, 30, 24, 30][k];
         let (p, team, id, dir, aim, bot) = (a.p, a.team, a.id, a.dir, a.input.aim, a.bot);
         if k == 4 {
             a.recoil = dir * (-2.);
@@ -1231,6 +1238,36 @@ mod tests {
         );
         g.tick();
         assert!(!g.s.players[0].sprinting);
+    }
+    #[test]
+    fn rapid_fire_spends_ammo_on_consecutive_ticks_in_every_slot() {
+        for slot in 2..=6 {
+            let mut g = trio();
+            let a = &mut g.s.players[0];
+            let k = slot as usize;
+            a.rapid = 100;
+            a.cooldown = 18;
+            a.ammo[k] = if k == 6 { 2 } else { 1 };
+            a.reserve[k] = if k == 6 { 0 } else { 1 };
+            let cmd = Input {
+                slot,
+                fire: true,
+                aim: V(0., 10.),
+                ..Default::default()
+            };
+            g.input(1, cmd);
+            g.tick();
+            g.tick();
+            let a = &g.s.players[0];
+            assert_eq!(a.ammo[k], MAGS[k].saturating_sub(1), "slot {slot}");
+            assert_eq!(a.reserve[k], 0);
+            assert_eq!(a.load, 0);
+            if k == 5 {
+                g.tick();
+                g.tick();
+                assert_eq!(g.s.shots.iter().filter(|b| b.kind == 5).count(), 3);
+            }
+        }
     }
     #[test]
     fn automatic_reload_and_stacking() {
