@@ -5,9 +5,13 @@ const GLASS: u32 = 0x254458;
 const IRON: u32 = 0x243239;
 
 // Raised block lettering on the two rooftop marquees.
-fn sign(m: &mut Mesh, z: f32, y: f32, text: &str, size: f32, color: u32) {
+pub(super) fn sign(m: &mut Mesh, z: f32, y: f32, text: &str, size: f32, color: u32) {
     for (i, c) in text.chars().enumerate() {
         let rows = match c {
+            'C'=>[15,16,16,16,16,16,15],'F'=>[31,16,16,30,16,16,16],
+            'D'=>[30,17,17,17,17,17,30],'K'=>[17,18,20,24,20,18,17],
+            'H'=>[17,17,17,31,17,17,17],'M'=>[17,27,21,21,17,17,17],
+            'P'=>[30,17,17,30,16,16,16],
             'U' => [17, 17, 17, 17, 17, 17, 14],
             'N' => [17, 25, 25, 21, 19, 19, 17],
             'I' => [31, 4, 4, 4, 4, 4, 31],
@@ -172,7 +176,7 @@ fn station(m: &mut Mesh) {
         }
     }
 }
-fn street_cover(m: &mut Mesh, Cover(p, r, k): Cover) {
+pub(super) fn street_cover(m: &mut Mesh, Cover(p, r, k): Cover) {
     let h = roof_height(k);
     m.shadow(p, r.0 * 2., r.1 * 2., h);
     let mut b = |x, y, z, w, d, l, c| m.bx(pt(p + V(x, z), y), [w, d, l], c);
