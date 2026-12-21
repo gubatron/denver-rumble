@@ -457,14 +457,15 @@ impl Render {
  layout(location=1) in vec3 color;
  uniform vec4 cam;
  uniform float tick;
- out vec3 v; out vec3 pos;
+ out vec3 v; out vec3 pos; out float opacity;
  void main(){
  vec2 q=p.xz-cam.xy;
  float f=dot(q,vec2(-.6,.8));
  gl_Position=vec4(dot(q,vec2(.8,.6))*cam.z,(p.y*.656-f*.755)*cam.w,-(f*.656+p.y*.755)*.009,1.);
- v=color;pos=p;
+ v=color;pos=p;opacity=1.;
  if(color.r<0.){
    float seconds=max(0.,tick-color.g)/30.;
+   opacity=-color.r*(1.-.32*smoothstep(120.,180.,seconds));
    float drying=1.-exp(-seconds/40.);
    v=mix(vec3(.82,.065,.104),vec3(.29,.09,.095),drying)*color.b;
  }
@@ -474,7 +475,7 @@ impl Render {
                 Gl::FRAGMENT_SHADER,
                 r#"#version 300 es
  precision highp float;
- in vec3 v; in vec3 pos;
+ in vec3 v; in vec3 pos; in float opacity;
  out vec4 outColor;
  void main(){
  // Smoke billboards store local coordinates and negative opacity in the color attribute.
@@ -488,7 +489,7 @@ impl Render {
  vec3 c=v+(a-.5)*.036;
  c=mix(c,vec3(.064,.105,.15),.08);
  c=(c-.4)*1.13+.39;
- outColor=vec4(c,1.);
+ outColor=vec4(c,opacity);
  }"#,
             ),
         ] {
@@ -748,6 +749,8 @@ impl Render {
         g.uniform4f(Some(&self.camera), cam.0, cam.1, 2. / span.0, 2. / span.1);
         g.uniform1f(Some(&self.tick), s.tick as f32);
         self.base.draw(g);
+        g.enable(Gl::BLEND);
+        g.blend_func(Gl::SRC_ALPHA, Gl::ONE_MINUS_SRC_ALPHA);
         if self.count > 0 {
             self.blood.draw(g);
         }
@@ -767,14 +770,12 @@ impl Render {
             }
         }
         if !m.0.is_empty() {
-            g.enable(Gl::BLEND);
-            g.blend_func(Gl::SRC_ALPHA, Gl::ONE_MINUS_SRC_ALPHA);
             g.depth_mask(false);
             self.dyns.send(g, m);
             self.dyns.draw(g);
             g.depth_mask(true);
-            g.disable(Gl::BLEND);
         }
+        g.disable(Gl::BLEND);
     }
 }
 

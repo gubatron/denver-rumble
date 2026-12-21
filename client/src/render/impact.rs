@@ -27,6 +27,29 @@ fn patch(m: &mut Mesh, b: &Stain, walls: &[Cover], p: V, axis: V, width: f32, n:
     }
 }
 pub(super) fn paint(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
+    if b.print > 0 {
+        // Split heel, sole and toe sections aligned with travel, independent of aim.
+        let side = V(-b.dir.1, b.dir.0);
+        let strength = 0.42 + b.print as f32 * 0.068;
+        for (offset, len, width) in [
+            (-0.15, 0.13, 0.17),
+            (0.055, 0.17, 0.21),
+            (0.19, 0.065, 0.17),
+        ] {
+            for (x, z) in [
+                (-1., -1.),
+                (1., -1.),
+                (1., 1.),
+                (-1., -1.),
+                (1., 1.),
+                (-1., 1.),
+            ] {
+                let q = b.p + b.dir * (offset + x * len * 0.5) + side * (z * width * 0.5);
+                m.0.extend([q.0, b.height + 0.053, q.1, -strength, b.tick as f32, 0.96]);
+            }
+        }
+        return;
+    }
     let blast = b.weapon >= 4;
     let axis = if b.dir.len() > 0.01 { b.dir } else { V(1., 0.) };
     let size = if blast {
@@ -156,6 +179,7 @@ pub(super) fn scatter(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
 #[test]
 fn consistent_drops_after_respawn() {
     let mut b = Stain {
+        print: 0,
         p: V(0., 0.),
         dir: V(1., 0.),
         height: 0.,
