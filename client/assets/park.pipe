@@ -1,0 +1,5 @@
+TREE_Bark_Trunk = box(0.42,0.42,1.8) | bevel(vertical,0.1) | move(0,0,1.49)
+TREE_Pine_Lower = sphere(1.08,segs=8,rings=5) | scale(1.1,1,0.73) | move(0,0,2.26)
+TREE_Leaf_East = sphere(0.77,segs=7,rings=5) | move(0.54,0.26,2.43)
+TREE_Leaf_West = sphere(0.81,segs=7,rings=5) | move(-0.46,-0.22,2.52)
+TREE_Lime_Top = sphere(0.84,segs=7,rings=5) | scale(1,0.99,0.87) | move(-0.08,0.15,2.95)
