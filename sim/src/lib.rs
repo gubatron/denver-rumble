@@ -32,6 +32,9 @@ pub fn radius(kind: u8) -> f32 {
 }
 // Author scenery in the original grid. Scale horizontal dimensions only.
 pub const SCALE: f32 = 1.224_744_9; // sqrt(1.5)
+pub const HILL_SCALE: f32 = 2.236_068; // sqrt(5), relative to a deathmatch
+pub const FLIGHT: u32 = 10 * HZ;
+pub const DROP_HEIGHT: f32 = 18.;
 pub const X: f32 = 34. * SCALE;
 pub const Z: f32 = 23. * SCALE;
 // Keep network IDs 2–6 stable for weapon effects.
@@ -76,10 +79,12 @@ impl V {
             self.1 * r.cos() + self.0 * r.sin(),
         )
     }
-    pub fn clamp(self) -> V {
+    pub fn bounded(self, hill: bool) -> V {
+        let factor = if hill { HILL_SCALE } else { 1. };
+        let (x, z) = (X * factor, Z * factor);
         V(
-            self.0.clamp(-X + 0.5, X - 0.5),
-            self.1.clamp(-Z + 0.5, Z - 0.5),
+            self.0.clamp(-x + 0.5, x - 0.5),
+            self.1.clamp(-z + 0.5, z - 0.5),
         )
     }
 }
@@ -361,6 +366,14 @@ pub struct Player {
     pub kills: u32,
     #[serde(default)]
     pub deaths: u32,
+    #[serde(default)]
+    pub aboard: bool,
+    #[serde(default)]
+    pub chute: bool,
+    #[serde(default)]
+    pub eliminated: u32,
+    #[serde(skip)]
+    pub landing: V,
     pub confirm: u32,
     pub saves: u32,
     pub dead: u32,
@@ -459,11 +472,43 @@ pub struct State {
     pub feed: Vec<(u32, String)>,
 }
 impl State {
-    pub fn survivors(&self, team: usize) -> usize {
-        self.players
-            .iter()
-            .filter(|p| p.team == team && p.dead == 0)
-            .count()
+    pub fn scale(&self) -> f32 {
+        SCALE * if self.hill { HILL_SCALE } else { 1. }
+    }
+    pub fn walls(&self) -> Vec<Cover> {
+        self.level
+            .layout()
+            .into_iter()
+            .map(|Cover(p, r, k)| Cover(p * self.scale(), r * self.scale(), k))
+            .collect()
+    }
+    pub fn flight(&self) -> (V, V) {
+        let (f, d) = if self.level == Level::Mall {
+            (V(0., 1.), 20.)
+        } else {
+            (V(1., 0.), 31.)
+        };
+        (
+            f * ((2. * self.tick as f32 / FLIGHT as f32 - 1.) * d * self.scale()),
+            f,
+        )
+    }
+    pub fn alive(&self) -> usize {
+        self.players.iter().filter(|a| a.dead == 0).count()
+    }
+    pub fn standings(&self) -> Vec<&Player> {
+        let mut list: Vec<_> = self.players.iter().collect();
+        list.sort_by_key(|a| std::cmp::Reverse(a.rank()));
+        list
+    }
+    pub fn victor(&self) -> Option<&Player> {
+        let list = self.standings();
+        let first = *list.first()?;
+        if list.get(1).is_some_and(|p| p.rank() == first.rank()) {
+            None
+        } else {
+            Some(first)
+        }
     }
     pub fn zone(&self) -> V {
         // Ten percentage points of the original area per minute, not per axis.
@@ -479,20 +524,13 @@ impl State {
                 X
             },
             Z,
-        ) * fraction.sqrt()
+        ) * (fraction.sqrt() * self.scale() / SCALE)
     }
     pub fn outside(&self, p: V) -> bool {
         let r = self.zone();
         self.hill && (p.0.abs() > r.0 || p.1.abs() > r.1)
     }
     pub fn winner(&self) -> Option<usize> {
-        if self.hill {
-            let a = self.survivors(0);
-            let b = self.survivors(1);
-            if a != b {
-                return Some(usize::from(b > a));
-            }
-        }
         let [a, b] = self.scores;
         match (a.kills, a.saves).cmp(&(b.kills, b.saves)) {
             std::cmp::Ordering::Greater => Some(0),
@@ -502,5 +540,23 @@ impl State {
     }
     pub fn humans(&self) -> usize {
         self.players.iter().filter(|p| !p.bot).count()
+    }
+}
+
+impl Player {
+    pub fn rank(&self) -> (bool, u32, u32, i32) {
+        (
+            self.dead == 0,
+            self.eliminated,
+            self.kills,
+            self.hp + self.armor,
+        )
+    }
+    pub fn opponent(&self, owner: u32, team: usize, hill: bool) -> bool {
+        self.id != owner
+            && (hill || self.team != team)
+            && self.dead == 0
+            && !self.aboard
+            && !self.chute
     }
 }

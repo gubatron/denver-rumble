@@ -59,7 +59,7 @@ fn land(walls: &[Cover], a: &mut Player) {
         }
     }
 }
-fn step(walls: &[Cover], p: V, d: V, height: f32) -> V {
+fn step(hill: bool, walls: &[Cover], p: V, d: V, height: f32) -> V {
     let free = |a: V| {
         !walls.iter().any(|&Cover(q, r, kind)| {
             height < roof_height(kind)
@@ -74,7 +74,7 @@ fn step(walls: &[Cover], p: V, d: V, height: f32) -> V {
     if free(a + V(0., d.1)) {
         a.1 += d.1
     }
-    a.clamp()
+    a.bounded(hill)
 }
 fn spawn(level: Level, team: usize, id: u32) -> V {
     let k = 1. - 2. * team as f32;
@@ -193,6 +193,8 @@ impl Game {
             left: if self.s.hill { HILL_ROUND } else { ROUND },
             ..Default::default()
         };
+        self.walls = self.s.walls();
+        let scale = self.s.scale();
         if self.s.level != Level::Denver {
             // Keep paired pickups accessible when a landmark occupies a supply lane.
             for (x, z, kind) in [
@@ -216,19 +218,19 @@ impl Game {
                 (2., 14., 9),
             ] {
                 let mall = self.s.level == Level::Mall;
-                let target = if mall { V(z * 0.69, x * 0.73) } else { V(x, z) } * SCALE;
+                let target = if mall { V(z * 0.69, x * 0.73) } else { V(x, z) } * scale;
                 let p = (2..=27)
                     .flat_map(|x| {
                         (-20..=20).map(move |z| {
                             if mall {
-                                V(z as f32, x as f32) * SCALE
+                                V(z as f32, x as f32) * scale
                             } else {
-                                V(x as f32, z as f32) * SCALE
+                                V(x as f32, z as f32) * scale
                             }
                         })
                     })
                     .filter(|&p| {
-                        (!mall || p.1 <= 20. * SCALE)
+                        (!mall || p.1 <= 20. * scale)
                             && self.walls.iter().all(|&Cover(q, r, _)| {
                                 (p.0 - q.0).abs() > r.0 + 1. || (p.1 - q.1).abs() > r.1 + 1.
                             })
@@ -244,7 +246,7 @@ impl Game {
                     });
                 }
             }
-            self.fill();
+            self.prepare();
             return;
         }
         if self.s.level == Level::Denver {
@@ -270,14 +272,35 @@ impl Game {
                     (2., 14., 9),
                 ] {
                     self.s.drops.push(DropSite {
-                        p: V(side * x, z) * SCALE,
+                        p: V(side * x, z) * scale,
                         kind,
                         timer: 0,
                     });
                 }
             }
-            self.fill();
+            self.prepare();
             return;
+        }
+    }
+    fn prepare(&mut self) {
+        self.fill();
+        if !self.s.hill {
+            return;
+        }
+        let (p, dir) = self.s.flight();
+        let scale = self.s.scale();
+        let mall = self.s.level == Level::Mall;
+        let n = self.s.players.len().max(1);
+        for (index, a) in self.s.players.iter_mut().enumerate() {
+            a.p = p;
+            a.dir = dir;
+            a.aboard = true;
+            a.height = DROP_HEIGHT;
+            // Each bot has its own exit time and landing corridor.
+            let along = 2. * (index as f32 + 0.5) / n as f32 - 1.;
+            let across = ((index * 17 % 29) as f32 / 14. - 1.) * if mall { 12. } else { 19. };
+            a.landing =
+                (dir * (along * if mall { 19. } else { 29. }) + V(-dir.1, dir.0) * across) * scale;
         }
     }
     fn fill(&mut self) {
@@ -287,7 +310,14 @@ impl Game {
         } else {
             self.bots.max(n.div_ceil(2)).min(25)
         };
-        for team in 0..2 {
+        // Solo matches have a single roster, without team quotas.
+        let groups = if self.s.hill { 1 } else { 2 };
+        let goal = if self.s.hill {
+            (2 * self.bots).max(n)
+        } else {
+            goal
+        };
+        for team in 0..groups {
             let count = self.s.players.iter().filter(|p| p.team == team).count();
             for _ in goal..count {
                 if let Some(i) = self.s.players.iter().position(|p| p.team == team && p.bot) {
@@ -325,6 +355,7 @@ impl Game {
             .map_or((false, name), |v| (true, v));
         if self.s.humans() == 0 {
             self.s.hill = hill;
+            self.s.players.clear();
         }
         let name = if let Some((choice, call)) = name.split_once(':') {
             if self.s.humans() == 0 {
@@ -347,7 +378,7 @@ impl Game {
             .iter()
             .filter(|p| !p.bot && p.team == 0)
             .count();
-        let team = usize::from(a > n - a);
+        let team = usize::from(!self.s.hill && a > n - a);
         self.seq += 1;
         let id = self.seq;
         let name: String = name
@@ -355,13 +386,18 @@ impl Game {
             .filter(|c| c.is_ascii_alphanumeric() || "_-".contains(*c))
             .take(14)
             .collect();
-        let locked = self.s.hill && n > 0 && (self.s.tick >= MINUTE || self.s.pause > 0);
+        let locked = self.s.hill && n > 0 && (self.s.tick >= FLIGHT || self.s.pause > 0);
         let bot = self
             .s
             .players
             .iter()
-            .position(|p| p.team == team && p.bot && p.dead == 0)
-            .or_else(|| self.s.players.iter().position(|p| p.team == team && p.bot))
+            .position(|p| (self.s.hill || p.team == team) && p.bot && p.dead == 0)
+            .or_else(|| {
+                self.s
+                    .players
+                    .iter()
+                    .position(|p| (self.s.hill || p.team == team) && p.bot)
+            })
             .map(|i| self.s.players.swap_remove(i));
         let mut recruit = soldier(
             self.s.level,
@@ -392,17 +428,26 @@ impl Game {
                 recruit.hp = 0;
             }
         }
+        if self.s.hill && !locked {
+            recruit.aboard = true;
+            recruit.p = self.s.flight().0;
+            recruit.height = DROP_HEIGHT;
+        }
         self.s.players.push(recruit);
         if n == 0 {
             self.reset()
-        } else if !locked {
+        } else if !self.s.hill {
             self.fill()
         }
         Some(id)
     }
     pub fn leave(&mut self, id: u32) {
         self.s.players.retain(|p| p.id != id);
-        if !self.s.hill || self.s.humans() == 0 {
+        if self.s.hill && self.s.humans() == 0 {
+            self.s.players.clear();
+            self.s.hill = false;
+            self.reset();
+        } else if !self.s.hill {
             self.fill();
         }
     }
@@ -411,7 +456,7 @@ impl Game {
             return;
         }
         input.slot = input.slot.max(2);
-        input.aim = input.aim.clamp();
+        input.aim = input.aim.bounded(self.s.hill);
         if let Some(p) = self.s.players.iter_mut().find(|p| p.id == id && !p.bot) {
             // Preserve taps when multiple control packets arrive between ticks.
             if input.slot != p.input.slot {
@@ -452,6 +497,7 @@ impl Game {
             dir: v.fall,
             height: v.height,
         });
+        v.eliminated = self.s.tick;
         v.deaths += 1;
         v.dead = RESPAWN;
         v.moving = false;
@@ -465,7 +511,9 @@ impl Game {
             self.news(format!("ZONE × {name}"));
             return;
         }
-        self.s.scores[team].kills += 1;
+        if !self.s.hill {
+            self.s.scores[team].kills += 1;
+        }
         let mut who = TEAMS[team].to_owned();
         if let Some(a) = self.s.players.iter_mut().find(|p| p.id == by) {
             a.kills += 1;
@@ -484,7 +532,7 @@ impl Game {
         weapon: u8,
     ) {
         let p = &mut self.s.players[i];
-        if p.dead > 0 || p.safe > 0 || p.team == team {
+        if !p.opponent(by, team, self.s.hill) || p.safe > 0 {
             return;
         }
         let (pos, height) = (p.p, p.height);
@@ -584,19 +632,19 @@ impl Game {
                     .s
                     .players
                     .iter()
-                    .filter(|t| t.team != team && t.dead == 0 && (t.p - aim).len() < 0.8)
+                    .filter(|t| t.opponent(id, team, self.s.hill) && (t.p - aim).len() < 0.8)
                     .min_by(|a, b| (a.p - aim).len().total_cmp(&(b.p - aim).len()))
                     .map_or_else(|| surface(&self.walls, aim), |t| t.height);
                 range = ray(&self.walls, p, dir, range, altitude, aimed_height);
                 for t in &self.s.players {
                     let v = t.p - p;
                     let h = v.dot(dir);
-                    if t.team != team && t.dead == 0 && h > 0. && (v - dir * h).len() < 0.65 {
+                    if t.opponent(id, team, self.s.hill) && h > 0. && (v - dir * h).len() < 0.65 {
                         range = range.min(h);
                     }
                 }
             }
-            shot.end = (p + dir * range).clamp();
+            shot.end = (p + dir * range).bounded(self.s.hill);
             shot.end_h = surface(&self.walls, shot.end);
             shot.time = match k {
                 4 => (range * 1.4) as u32 + 2,
@@ -619,7 +667,7 @@ impl Game {
             shot.end_h = 0.;
             let mut hit = None;
             for (j, t) in self.s.players.iter().enumerate() {
-                if t.team == team || t.dead > 0 {
+                if !t.opponent(id, team, self.s.hill) {
                     continue;
                 }
                 let v = t.p - p;
@@ -656,18 +704,24 @@ impl Game {
     fn ai(&mut self, i: usize) -> Input {
         let a = &self.s.players[i];
         let p = a.p;
+        if a.aboard || a.chute || a.dead > 0 {
+            return Input::default();
+        }
         let phase = self.s.tick as f32 / 33. + a.id as f32 * 2.5;
         let mut aim = V(phase.sin() * 5., phase.cos() * 15.);
         let mut best = 100.;
         let mut help = false;
         let mut fire = false;
         for t in &self.s.players {
-            if t.dead > 0 || t.id == a.id {
+            if t.dead > 0 || t.id == a.id || t.aboard || t.chute {
                 continue;
             }
             let v = t.p - p;
             let d = v.len();
-            let ally = t.team == a.team;
+            let ally = !self.s.hill && t.team == a.team;
+            if self.s.hill && d > 15. {
+                continue;
+            }
             if ally && (t.down == 0 || d > 9.) {
                 continue;
             }
@@ -680,6 +734,11 @@ impl Game {
                 fire = !ally && clear && d < 19. && phase.sin() > -0.62
             }
         }
+        if self.s.hill && best >= 100. {
+            let r = self.s.zone() * 0.78;
+            let patrol = a.landing + V(phase.sin(), phase.cos()) * 4.;
+            aim = V(patrol.0.clamp(-r.0, r.0), patrol.1.clamp(-r.1, r.1));
+        }
         let dest = aim - p;
         let mut mv = dest.unit();
         if help && dest.len() < 2. {
@@ -687,7 +746,7 @@ impl Game {
         } else if fire && dest.len() < 10. {
             mv = mv.rot(if phase.sin() > 0. { 1.45 } else { -1.45 })
         }
-        if (step(&self.walls, p, mv * 0.35, a.height) - p).len() < 0.2 {
+        if (step(self.s.hill, &self.walls, p, mv * 0.35, a.height) - p).len() < 0.2 {
             mv = mv.rot(if (phase * 0.6).sin() > 0. {
                 1.57
             } else {
@@ -696,7 +755,7 @@ impl Game {
         }
         if self.s.hill && self.s.outside(p * 1.12) {
             let inward = (V(0., 0.) - p).unit();
-            mv = if (step(&self.walls, p, inward * 0.4, a.height) - p).len() < 0.18 {
+            mv = if (step(self.s.hill, &self.walls, p, inward * 0.4, a.height) - p).len() < 0.18 {
                 inward.rot(1.4)
             } else {
                 inward
@@ -738,7 +797,68 @@ impl Game {
     }
     fn update(&mut self, i: usize) {
         let s = &mut self.s;
+        let (plane, dir) = s.flight();
         let a = &mut s.players[i];
+        if a.aboard {
+            a.p = plane;
+            let jump = if a.bot {
+                (a.landing - plane).dot(dir) <= 0.
+            } else {
+                a.input.thrust
+            };
+            if !jump && s.tick < FLIGHT {
+                return;
+            }
+            a.aboard = false;
+            a.chute = true;
+        }
+        if a.chute {
+            let drift = if a.bot { a.landing - a.p } else { a.input.mv };
+            if drift.len() > 0.1 {
+                a.dir = drift.unit();
+                let next = (a.p + a.dir * (12. / HZ as f32)).bounded(true);
+                if surface(&self.walls, next) <= a.height {
+                    a.p = next;
+                }
+            }
+            a.height -= 3. / HZ as f32;
+            a.fire_pending = false;
+            let floor = surface(&self.walls, a.p);
+            if a.height <= floor {
+                a.height = floor;
+                a.chute = false;
+                a.safe = HZ;
+                // Find the nearest legal touchdown beside tall landmarks and roof edges.
+                let valid = |q: V| {
+                    let h = surface(&self.walls, q);
+                    h <= ALTITUDE
+                        && self.walls.iter().all(|&Cover(c, r, k)| {
+                            roof_height(k) <= h
+                                || (q.0 - c.0).abs() >= r.0 + 0.45
+                                || (q.1 - c.1).abs() >= r.1 + 0.45
+                        })
+                };
+                if !valid(a.p) {
+                    'search: for radius in 1..=180 {
+                        for i in 0..24 {
+                            let q = (a.p
+                                + V(radius as f32 * 0.5, 0.)
+                                    .rot(i as f32 * std::f32::consts::TAU / 24.))
+                            .bounded(true);
+                            if valid(q) {
+                                a.p = q;
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+                a.height = surface(&self.walls, a.p);
+                if a.bot {
+                    a.landing = a.p;
+                }
+            }
+            return;
+        }
         if a.dead > 0 {
             if s.hill && a.dead == 1 {
                 return;
@@ -840,7 +960,7 @@ impl Game {
                 + a.recoil * ((2 * n - 1) as f32 / (KICK_TICKS * KICK_TICKS) as f32);
             a.recoil_ticks -= 1;
         }
-        let pos = step(&self.walls, a.p, movement, a.height);
+        let pos = step(s.hill, &self.walls, a.p, movement, a.height);
         a.moving = (a.p - pos).len() > 0.001;
         a.sprinting = wants_run && a.moving;
         if a.sprinting {
@@ -938,7 +1058,7 @@ impl Game {
         }
         start_reload(a);
         let team = a.team;
-        if cmd.help && grounded {
+        if !s.hill && cmd.help && grounded {
             if let Some(j) = s.players.iter().position(|t| {
                 t.team == team
                     && t.down > 0
@@ -1033,9 +1153,7 @@ impl Game {
                 }
             }
         }
-        let elimination = self.s.hill
-            && (0..2).all(|team| self.s.players.iter().any(|p| p.team == team))
-            && (self.s.survivors(0) == 0 || self.s.survivors(1) == 0);
+        let elimination = self.s.hill && self.s.players.len() > 1 && self.s.alive() <= 1;
         if self.s.left == 0 || elimination {
             self.s.shots.clear();
             self.s.pause = INTERMISSION;
@@ -1207,6 +1325,79 @@ mod tests {
         }
     }
     #[test]
+    fn bots_spread_out_before_zone_closes() {
+        for level in Level::ALL {
+            let mut g = Game::with_level(6, level);
+            g.join("hill:Test").unwrap();
+            for _ in 0..FLIGHT + 7 * HZ {
+                g.tick();
+            }
+            assert!(
+                g.s.players
+                    .iter()
+                    .all(|p| !p.aboard && !p.chute && p.team == 0)
+            );
+            let mut positions = std::collections::HashSet::new();
+            for a in &g.s.players {
+                positions.insert(((a.p.0 / 10.) as i32, (a.p.1 / 10.) as i32));
+            }
+            assert!(positions.len() >= 8, "{level:?}");
+            for _ in 0..MINUTE {
+                g.tick();
+            }
+            assert!(g.s.tick >= MINUTE && g.s.alive() > 1, "{level:?}");
+        }
+    }
+    #[test]
+    fn solo_drop_and_combat() {
+        for (index, level) in Level::ALL.iter().enumerate() {
+            let mut g = Game::new(0);
+            for i in 0..50 {
+                g.join(&format!("hill:{index}:Ace{i}")).unwrap();
+            }
+            assert_eq!(g.s.level, *level);
+            assert_eq!(g.s.alive(), 50);
+            assert!(g.s.players.iter().all(|a| a.aboard));
+            let r = g.s.zone();
+            let mut regular = g.s.clone();
+            regular.hill = false;
+            let q = regular.zone();
+            assert!((r.0 * r.1 / (q.0 * q.1) - 5.).abs() < 0.001);
+            for i in 0..50 {
+                g.input(
+                    i + 1,
+                    Input {
+                        slot: 2,
+                        thrust: true,
+                        mv: V(1., 0.).rot(i as f32),
+                        ..Default::default()
+                    },
+                );
+                for _ in 0..5 {
+                    g.tick();
+                }
+            }
+            for _ in 0..230 {
+                g.tick();
+            }
+            for p in &g.s.players {
+                assert!(
+                    !p.aboard && !p.chute && p.height <= ALTITUDE && !g.s.outside(p.p),
+                    "{level:?} {:?}",
+                    p.p
+                );
+            }
+        }
+        let mut g = trio();
+        g.s.hill = true;
+        g.damage(2, 1, 0, 120, false, V(1., 0.), 2);
+        assert_eq!(g.s.players[2].deaths, 1);
+        assert_eq!(g.s.players[0].kills, 1);
+        assert_eq!(g.s.scores[0].kills, 0);
+        g.tick();
+        assert_eq!(g.s.pause, 0);
+    }
+    #[test]
     fn hill_clock_and_zone() {
         let mut g = Game::new(0);
         g.join("hill:5:Ace").unwrap();
@@ -1216,6 +1407,7 @@ mod tests {
         let area = |r: V| r.0 * r.1;
         let full = area(g.s.zone());
         for p in &mut g.s.players {
+            p.aboard = false;
             p.p = V(0., 0.);
         }
         for minute in 1..=10 {
@@ -1232,7 +1424,7 @@ mod tests {
         let mut g = trio();
         g.s.hill = true;
         g.s.tick = MINUTE * 7 - 1;
-        g.s.players[2].p = V(X - 1., 0.);
+        g.s.players[2].p = V(X * HILL_SCALE - 1., 0.);
         g.s.players[2].hp = 10;
         g.tick();
         assert_eq!(g.s.players[2].deaths, 1);
@@ -1243,7 +1435,7 @@ mod tests {
         assert!(g.s.players[2].dead > 0);
         g.kill(1, 1);
         g.tick();
-        assert_eq!(g.s.winner(), Some(0));
+        assert_eq!(g.s.victor().unwrap().id, 1);
         assert_eq!(g.s.pause, INTERMISSION);
     }
     #[test]
@@ -1795,7 +1987,7 @@ mod tests {
     #[test]
     fn blood_survives_respawn_until_next_round() {
         let mut g = trio();
-        g.s.players[0].p = g.walls.iter().find(|c|c.2==6).unwrap().0;
+        g.s.players[0].p = g.walls.iter().find(|c| c.2 == 6).unwrap().0;
         g.s.players[0].height = roof_height(6);
         g.kill(0, 2);
         for _ in 0..RESPAWN + 1 {
