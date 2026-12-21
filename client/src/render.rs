@@ -394,46 +394,7 @@ fn fighter(m: &mut Mesh, p: &Player, t: f32, me: bool) {
         }
     }
 }
-// Flat, irregular pools batched separately so their cost doesn't grow per frame.
-fn stain(m: &mut Mesh, b: &Stain, size: f32, walls: &[Cover]) {
-    let bounds = walls.iter().find(|&&Cover(q, r, k)| {
-        b.height == roof_height(k) && (b.p - q).0.abs() <= r.0 && (b.p - q).1.abs() <= r.1
-    });
-    let clamp = |mut p: V| {
-        if let Some(&Cover(q, r, _)) = bounds {
-            p.0 = p.0.clamp(q.0 - r.0, q.0 + r.0);
-            p.1 = p.1.clamp(q.1 - r.1, q.1 + r.1);
-        }
-        pt(p, b.height + 0.048)
-    };
-    let center = b.p + b.dir * if b.height > 0. { 0.32 } else { 0.88 };
-    let seed = b.tick as f32 * 1.87 + b.p.0;
-    let edge = |j: usize| {
-        let u = (j % 14) as f32;
-        V(size * (0.68 + 0.12 * (u * 3.81 + seed).sin()), 0.)
-            .rot(u * std::f32::consts::TAU / 14. + seed)
-    };
-    for j in 0..14 {
-        m.tri(
-            clamp(center),
-            clamp(center + edge(j)),
-            clamp(center + edge(j + 1)),
-            0x841827,
-            1.,
-        );
-    }
-    for j in 0..6 {
-        let e = edge(j * 2);
-        let c = center + e * 1.5;
-        m.tri(
-            clamp(c + e * 0.28),
-            clamp(c + e.rot(2.) * 0.17),
-            clamp(c + e.rot(-2.) * 0.17),
-            0x711823,
-            1.,
-        );
-    }
-}
+mod impact;
 struct Batch(WebGlVertexArrayObject, WebGlBuffer, i32);
 impl Batch {
     fn new(g: &Gl) -> Self {
@@ -464,6 +425,7 @@ impl Batch {
 pub struct Render {
     g: Gl,
     camera: WebGlUniformLocation,
+    tick: WebGlUniformLocation,
     base: Batch,
     level: Option<Level>,
     dyns: Batch,
@@ -493,12 +455,18 @@ impl Render {
  layout(location=0) in vec3 p;
  layout(location=1) in vec3 color;
  uniform vec4 cam;
+ uniform float tick;
  out vec3 v; out vec3 pos;
  void main(){
  vec2 q=p.xz-cam.xy;
  float f=dot(q,vec2(-.6,.8));
  gl_Position=vec4(dot(q,vec2(.8,.6))*cam.z,(p.y*.656-f*.755)*cam.w,-(f*.656+p.y*.755)*.009,1.);
  v=color;pos=p;
+ if(color.r<0.){
+   float seconds=max(0.,tick-color.g)/30.;
+   float drying=1.-exp(-seconds/40.);
+   v=mix(vec3(.82,.065,.104),vec3(.29,.09,.095),drying)*color.b;
+ }
  }"#,
             ),
             (
@@ -546,6 +514,7 @@ impl Render {
             count: 0,
             level: None,
             walls: vec![],
+            tick: g.get_uniform_location(&prog, "tick").unwrap(),
             camera: g.get_uniform_location(&prog, "cam").unwrap(),
             g,
             base,
@@ -590,7 +559,7 @@ impl Render {
                 self.pools.0.clear();
             }
             for b in &stains[self.count..settled] {
-                stain(&mut self.pools, b, 1., &self.walls);
+                impact::paint(&mut self.pools, b, 2., &self.walls);
             }
             self.count = settled;
             if settled > 0 {
@@ -598,10 +567,8 @@ impl Render {
             }
         }
         for b in &stains[settled..] {
-            let progress = (s.tick.saturating_sub(b.tick) as f32 - 8.) / 27.;
-            if progress > 0. {
-                stain(m, b, progress, &self.walls);
-            }
+            let age = s.tick.saturating_sub(b.tick) as f32 / HZ as f32;
+            impact::paint(m, b, age, &self.walls);
         }
         for shell in shells {
             if visible(shell.p, 8.) {
@@ -768,6 +735,7 @@ impl Render {
         g.viewport(0, 0, g.drawing_buffer_width(), g.drawing_buffer_height());
         g.clear(Gl::COLOR_BUFFER_BIT | Gl::DEPTH_BUFFER_BIT);
         g.uniform4f(Some(&self.camera), cam.0, cam.1, 2. / span.0, 2. / span.1);
+        g.uniform1f(Some(&self.tick), s.tick as f32);
         self.base.draw(g);
         if self.count > 0 {
             self.blood.draw(g);
