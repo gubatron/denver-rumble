@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 pub const HZ: u32 = 30;
+pub const MINUTE: u32 = 60 * HZ;
+pub const HILL_ROUND: u32 = 10 * MINUTE;
 pub const ROUND: u32 = 300 * HZ;
 pub const BLEED: u32 = 60 * HZ;
 pub const INTERMISSION: u32 = 60 * HZ;
@@ -475,6 +477,8 @@ pub struct Shot {
 pub struct State {
     #[serde(default)]
     pub level: Level,
+    #[serde(default)]
+    pub hill: bool,
     pub tick: u32,
     pub left: u32,
     pub pause: u32,
@@ -486,7 +490,40 @@ pub struct State {
     pub feed: Vec<(u32, String)>,
 }
 impl State {
+    pub fn survivors(&self, team: usize) -> usize {
+        self.players
+            .iter()
+            .filter(|p| p.team == team && p.dead == 0)
+            .count()
+    }
+    pub fn zone(&self) -> V {
+        // Ten percentage points of the original area per minute, not per axis.
+        let fraction = if self.hill {
+            1. - (self.tick / MINUTE).min(9) as f32 * 0.1
+        } else {
+            1.
+        };
+        V(
+            if self.level == Level::Mall {
+                20. * SCALE
+            } else {
+                X
+            },
+            Z,
+        ) * fraction.sqrt()
+    }
+    pub fn outside(&self, p: V) -> bool {
+        let r = self.zone();
+        self.hill && (p.0.abs() > r.0 || p.1.abs() > r.1)
+    }
     pub fn winner(&self) -> Option<usize> {
+        if self.hill {
+            let a = self.survivors(0);
+            let b = self.survivors(1);
+            if a != b {
+                return Some(usize::from(b > a));
+            }
+        }
         let [a, b] = self.scores;
         match (a.kills, a.saves).cmp(&(b.kills, b.saves)) {
             std::cmp::Ordering::Greater => Some(0),

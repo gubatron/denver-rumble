@@ -189,7 +189,8 @@ impl Game {
             level: self.s.level,
             track,
             players,
-            left: ROUND,
+            hill: self.s.hill,
+            left: if self.s.hill { HILL_ROUND } else { ROUND },
             ..Default::default()
         };
         if !matches!(self.s.level, Level::Denver | Level::Breakwater) {
@@ -349,6 +350,12 @@ impl Game {
         }
     }
     pub fn join(&mut self, name: &str) -> Option<u32> {
+        let (hill, name) = name
+            .strip_prefix("hill:")
+            .map_or((false, name), |v| (true, v));
+        if self.s.humans() == 0 {
+            self.s.hill = hill;
+        }
         let name = if let Some((choice, call)) = name.split_once(':') {
             if self.s.humans() == 0 {
                 if let Some(&level) = choice.parse::<usize>().ok().and_then(|i| Level::ALL.get(i)) {
@@ -378,10 +385,15 @@ impl Game {
             .filter(|c| c.is_ascii_alphanumeric() || "_-".contains(*c))
             .take(14)
             .collect();
-        if let Some(i) = self.s.players.iter().position(|p| p.team == team && p.bot) {
-            self.s.players.swap_remove(i);
-        }
-        self.s.players.push(soldier(
+        let locked = self.s.hill && n > 0 && (self.s.tick >= MINUTE || self.s.pause > 0);
+        let bot = self
+            .s
+            .players
+            .iter()
+            .position(|p| p.team == team && p.bot && p.dead == 0)
+            .or_else(|| self.s.players.iter().position(|p| p.team == team && p.bot))
+            .map(|i| self.s.players.swap_remove(i));
+        let mut recruit = soldier(
             self.s.level,
             id,
             team,
@@ -391,17 +403,38 @@ impl Game {
             } else {
                 name
             },
-        ));
+        );
+        if locked {
+            // Late arrivals inherit a surviving bot's position and health, or watch.
+            if let Some(bot) = bot.filter(|a| a.dead == 0 && self.s.pause == 0) {
+                recruit = Player {
+                    id,
+                    bot: false,
+                    name: recruit.name,
+                    kills: 0,
+                    saves: 0,
+                    deaths: 0,
+                    input: recruit.input,
+                    ..bot
+                };
+            } else {
+                recruit.dead = 1;
+                recruit.hp = 0;
+            }
+        }
+        self.s.players.push(recruit);
         if n == 0 {
             self.reset()
-        } else {
+        } else if !locked {
             self.fill()
         }
         Some(id)
     }
     pub fn leave(&mut self, id: u32) {
         self.s.players.retain(|p| p.id != id);
-        self.fill();
+        if !self.s.hill || self.s.humans() == 0 {
+            self.fill();
+        }
     }
     pub fn input(&mut self, id: u32, mut input: Input) {
         if input.slot > 6 || !input.mv.len().is_finite() || !input.aim.len().is_finite() {
@@ -458,6 +491,10 @@ impl Game {
         v.hp = 0;
         v.down = 0;
         let name = v.name.clone();
+        if by == 0 {
+            self.news(format!("ZONE × {name}"));
+            return;
+        }
         self.s.scores[team].kills += 1;
         let mut who = TEAMS[team].to_owned();
         if let Some(a) = self.s.players.iter_mut().find(|p| p.id == by) {
@@ -687,7 +724,14 @@ impl Game {
                 -1.57
             });
         }
-        if a.down > 0 {
+        if self.s.hill && self.s.outside(p * 1.12) {
+            let inward = (V(0., 0.) - p).unit();
+            mv = if (step(&self.walls, p, inward * 0.4, a.height) - p).len() < 0.18 {
+                inward.rot(1.4)
+            } else {
+                inward
+            };
+        } else if a.down > 0 {
             mv = mv * (-1.)
         }
         let preferred = if dest.len() < 6. { 3 } else { 2 };
@@ -726,6 +770,9 @@ impl Game {
         let s = &mut self.s;
         let a = &mut s.players[i];
         if a.dead > 0 {
+            if s.hill && a.dead == 1 {
+                return;
+            }
             a.dead -= 1;
             if a.dead == 0 {
                 // Preserve exact quantities, including empty magazines and unspent reloads.
@@ -1002,7 +1049,24 @@ impl Game {
             self.update(i);
         }
         self.s.left -= 1;
-        if self.s.left == 0 {
+        if self.s.hill && self.s.tick % HZ == 0 {
+            for i in 0..n {
+                let p = &self.s.players[i];
+                if p.dead == 0 && self.s.outside(p.p) {
+                    let p = &mut self.s.players[i];
+                    p.hp -= 10;
+                    if p.hp <= 0 {
+                        p.point_blank = false;
+                        p.hit_weapon = 0;
+                        self.kill(i, 0);
+                    }
+                }
+            }
+        }
+        let elimination = self.s.hill
+            && (0..2).all(|team| self.s.players.iter().any(|p| p.team == team))
+            && (self.s.survivors(0) == 0 || self.s.survivors(1) == 0);
+        if self.s.left == 0 || elimination {
             self.s.shots.clear();
             self.s.pause = INTERMISSION;
         }
@@ -1171,6 +1235,46 @@ mod tests {
             assert_eq!(g.s.players[0].hp, 100);
             assert!(g.s.players[1].hp < 100, "weapon {k}");
         }
+    }
+    #[test]
+    fn hill_clock_and_zone() {
+        let mut g = Game::new(0);
+        g.join("hill:6:Ace").unwrap();
+        g.join("0:Bee").unwrap();
+        assert!(g.s.hill);
+        assert_eq!(g.s.left, HILL_ROUND);
+        let area = |r: V| r.0 * r.1;
+        let full = area(g.s.zone());
+        for p in &mut g.s.players {
+            p.p = V(0., 0.);
+        }
+        for minute in 1..=10 {
+            for _ in 0..MINUTE {
+                g.tick();
+            }
+            assert!((area(g.s.zone()) / full - (1. - 0.1 * minute.min(9) as f32)).abs() < 0.001);
+        }
+        assert_eq!(g.s.left, 0);
+        assert_eq!(g.s.pause, INTERMISSION);
+    }
+    #[test]
+    fn hill_elimination_and_zone_damage() {
+        let mut g = trio();
+        g.s.hill = true;
+        g.s.tick = MINUTE * 7 - 1;
+        g.s.players[2].p = V(X - 1., 0.);
+        g.s.players[2].hp = 10;
+        g.tick();
+        assert_eq!(g.s.players[2].deaths, 1);
+        assert_eq!(g.s.scores[1].kills, 0);
+        for _ in 0..RESPAWN + 2 {
+            g.tick();
+        }
+        assert!(g.s.players[2].dead > 0);
+        g.kill(1, 1);
+        g.tick();
+        assert_eq!(g.s.winner(), Some(0));
+        assert_eq!(g.s.pause, INTERMISSION);
     }
     #[test]
     fn five_minutes_and_tiebreak() {
