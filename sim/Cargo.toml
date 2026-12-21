@@ -1,0 +1,6 @@
+[package]
+name="relay-sim"
+version.workspace = true
+edition="2024"
+[dependencies]
+serde={version="1",features=["derive"]}
