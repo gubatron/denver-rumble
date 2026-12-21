@@ -67,7 +67,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, t: f32, bob: f32) {
     let weapon = equipped(p.slot);
     let ready = if p.load > 0 { 0.25 } else { 0. };
     draw(m, weapon, q + f * 0.46 + side * 0.16, h + 0.2 - ready, f, c);
-    if p.flying || (p.height > 0. && !(0..=17).any(|k| p.height == roof_height(k))) {
+    if !p.chute && (p.flying || (p.height > 0. && !(0..=17).any(|k| p.height == roof_height(k)))) {
         for sign in [-1., 1.] {
             let tank = q - f * 0.55 + side * (sign * 0.285);
             draw(m, JET, tank, h, f, c);

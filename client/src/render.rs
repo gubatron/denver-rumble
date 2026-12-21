@@ -30,10 +30,10 @@ fn plus(a: Pt, b: Pt) -> Pt {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 impl Mesh {
-    fn scale_layout(&mut self, start: usize) {
+    fn scale_layout(&mut self, start: usize, scale: f32) {
         for v in self.0[start..].chunks_exact_mut(6) {
-            v[0] *= SCALE;
-            v[2] *= SCALE;
+            v[0] *= scale;
+            v[2] *= scale;
         }
     }
     fn tri(&mut self, a: Pt, b: Pt, c: Pt, k: u32, s: f32) {
@@ -104,6 +104,7 @@ impl Mesh {
         }
     }
 }
+mod airlift;
 mod colorado;
 mod denver;
 mod mall;
@@ -216,7 +217,7 @@ pub struct Render {
     cutaway: WebGlUniformLocation,
     zone: WebGlUniformLocation,
     base: Batch,
-    level: Option<Level>,
+    level: Option<(Level, bool)>,
     dyns: Batch,
     blood: Batch,
     pools: Mesh,
@@ -340,9 +341,9 @@ impl Render {
         stains: &[Stain],
         trails: &[Trail],
     ) {
-        if self.level != Some(s.level) {
-            self.level = Some(s.level);
-            self.walls = s.level.cover();
+        if self.level != Some((s.level, s.hill)) {
+            self.level = Some((s.level, s.hill));
+            self.walls = s.walls();
             self.count = 0;
             self.pools.0.clear();
             let layout = s.level.layout();
@@ -352,7 +353,7 @@ impl Render {
 
                 _ => colorado::build(s.level, &layout),
             };
-            scene.scale_layout(0);
+            scene.scale_layout(0, s.scale());
             self.base.send(&self.g, &scene);
         }
         let m = &mut self.m;
@@ -396,7 +397,18 @@ impl Render {
             }
             models::pickup(m, d, t);
         }
+        if s.hill && s.tick <= FLIGHT {
+            let (q, f) = s.flight();
+            let at = s.players.iter().find(|p| p.aboard).map_or(q, |a| a.p);
+            airlift::plane(m, at, f, t);
+        }
         for p in &s.players {
+            if p.aboard {
+                continue;
+            }
+            if p.chute {
+                airlift::canopy(m, p);
+            }
             if s.hill && p.dead == 1 {
                 continue;
             }
@@ -532,10 +544,10 @@ impl Render {
             wolf::traffic(
                 m,
                 (s.tick as f32 + sub_tick) / HZ as f32,
-                cam * (1. / SCALE),
-                span * (1. / SCALE),
+                cam * (1. / s.scale()),
+                span * (1. / s.scale()),
             );
-            m.scale_layout(start);
+            m.scale_layout(start, s.scale());
         }
         g.uniform1f(
             Some(&self.cutaway),

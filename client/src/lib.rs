@@ -17,7 +17,7 @@ fn pointed_enemy<'a>(s: &'a State, me: &Player, cam: V, delta: V) -> Option<&'a 
     let mut best = 1.;
     let mut target = None;
     for p in &s.players {
-        if p.team == me.team || p.dead > 0 {
+        if !p.opponent(me.id, me.team, s.hill) {
             continue;
         }
         let crawling = p.down > 0;
@@ -46,11 +46,13 @@ fn cursor_selects_enemy_by_projected_height() {
         },
         Player {
             team: 1,
+            id: 2,
             p,
             ..Default::default()
         },
         Player {
             team: 1,
+            id: 2,
             p,
             height: 2.31,
             ..Default::default()
@@ -94,7 +96,7 @@ fn show_mode(hill: bool) {
         html(
             "rules",
             if hill {
-                "10 MIN <u></u> SHRINKING ZONE <u></u> LAST TEAM WINS"
+                "SOLO <u></u> 10 MIN <u></u> LAST PLAYER STANDING"
             } else {
                 "25 VS 25 <u></u> 5 MIN <u></u> MOST KILLS WINS"
             },
@@ -437,7 +439,15 @@ impl Client {
             s.drops.clear();
             s.players.clear();
         }
+        if self.id == 0 && s.humans() == 0 {
+            s.hill = self.hill;
+        }
+        let scale = s.scale();
         for p in &mut s.players {
+            // In solo play, only the local player uses the blue material.
+            if s.hill {
+                p.team = usize::from(p.id != self.id);
+            }
             if let Some((_, a, h0)) = self.from.iter().find(|(id, _, _)| *id == p.id) {
                 if (*a - p.p).len() < 4. {
                     p.p = *a + (p.p - *a) * fade;
@@ -446,7 +456,9 @@ impl Client {
             }
         }
         let me = s.players.iter().find(|p| p.id == self.id);
-        let span = if me.is_some() {
+        let span = if let Some(a) = me.filter(|a| a.aboard || a.chute) {
+            (h / 28.).min(w / 37.) / (1. + a.height * 0.086)
+        } else if me.is_some() {
             (h / 28.).min(w / 37.) * self.zoom
         } else if matches!(s.level, Level::Mall | Level::MeowWolf) {
             (h / 34.).min(w / 46.)
@@ -455,16 +467,17 @@ impl Client {
         } else {
             (h / 17.).min(w / 22.)
         };
-        let span = if me.is_none() { span / SCALE } else { span };
+        let span = if me.is_none() { span / scale } else { span };
         self.span = self.wh * (1. / span);
         self.cam = if let Some(p) = me {
             if s.hill && p.dead > 0 {
-                s.players
-                    .iter()
-                    .find(|a| a.team == p.team && a.dead == 0)
-                    .map_or(p.p, |a| a.p)
+                s.players.iter().find(|a| a.dead == 0).map_or(p.p, |a| a.p)
             } else {
-                p.p
+                if p.chute || p.aboard {
+                    p.p + unproject(V(0., -p.height * C * 0.67))
+                } else {
+                    p.p
+                }
             }
         } else {
             let focus = match s.level {
@@ -475,7 +488,7 @@ impl Client {
                 Level::WashPark => V(-4., -27.),
                 Level::Denver => V(-1.35, -22.7),
             };
-            focus * SCALE + V((t * 0.11).cos() * 0.48, (t * 0.11).sin() * 0.4)
+            focus * scale + V((t * 0.11).cos() * 0.48, (t * 0.11).sin() * 0.4)
         };
         let mut view = self.cam;
         if self.kick > 0. {
@@ -530,8 +543,8 @@ impl Client {
                     let _ = write!(
                         radar,
                         "<rect x='{}' y='{}' width='2' height='2' fill='{}'/>",
-                        d.p.0 / SCALE - 1.,
-                        d.p.1 / SCALE - 1.,
+                        d.p.0 / scale - 1.,
+                        d.p.1 / scale - 1.,
                         match d.kind {
                             1 => "#7cff96",
                             4 => "#ff8040",
@@ -541,7 +554,7 @@ impl Client {
                 }
             }
             if s.hill {
-                let r = s.zone() * (1. / SCALE);
+                let r = s.zone() * (1. / scale);
                 let _ = write!(
                     radar,
                     "<rect x='{}' y='{}' width='{}' height='{}' fill='none' stroke='#5dffdf' stroke-width='.8'/>",
@@ -556,7 +569,7 @@ impl Client {
                 if z.dead > 0 || z.team != p.team && (z.p - p.p).len() > 12. {
                     continue;
                 }
-                let q = screen(z.p * (1. / SCALE), 0.);
+                let q = screen(z.p * (1. / scale), 0.);
                 let col = if z.id == self.id {
                     0xd2ff34
                 } else {
@@ -583,10 +596,20 @@ impl Client {
         }
         el("reticle").set_class_name(if p.confirm > s.tick { "hit" } else { "" });
         for a in &s.players {
-            if a.dead > 0 {
+            if a.dead > 0 || a.aboard {
                 continue;
             }
-            let q = screen(a.p - view, a.height + if a.down > 0 { 0.93 } else { 2.19 }) * span
+            let q = screen(
+                a.p - view,
+                a.height
+                    + if a.chute {
+                        6.85
+                    } else if a.down > 0 {
+                        0.93
+                    } else {
+                        2.19
+                    },
+            ) * span
                 + self.wh * 0.5;
             if q.0 < -80. || q.0 > w + 80. || q.1 < 0. || q.1 > h + 40. {
                 continue;
@@ -642,28 +665,28 @@ impl Client {
             }
         }
         let _ = write!(hud, "<div class=score>");
-        for j in 0..2 {
-            if j == 1 {
-                let _ = write!(hud, "<div><b>{}</b>TIME LEFT</div>", clock(s.left));
-            }
-            if s.hill {
-                let _ = write!(
-                    hud,
-                    "<div style='color:{}'><b>{}</b>{} · ALIVE</div>",
-                    rgb(TEAM[j]),
-                    s.survivors(j),
-                    TEAMS[j]
-                );
-                continue;
-            }
+        if s.hill {
             let _ = write!(
                 hud,
-                "<div style='color:{}'><b>{}</b>{} · {} PTS</div>",
-                rgb(TEAM[j]),
-                s.scores[j].kills,
-                TEAMS[j],
-                s.scores[j].points()
+                "<div><b>{}</b>ALIVE</div><div><b>{}</b>TIME LEFT</div><div><b>{}</b>KILLS</div>",
+                s.alive(),
+                clock(s.left),
+                p.kills
             );
+        } else {
+            for j in 0..2 {
+                if j == 1 {
+                    let _ = write!(hud, "<div><b>{}</b>TIME LEFT</div>", clock(s.left));
+                }
+                let _ = write!(
+                    hud,
+                    "<div style='color:{}'><b>{}</b>{} · {} PTS</div>",
+                    rgb(TEAM[j]),
+                    s.scores[j].kills,
+                    TEAMS[j],
+                    s.scores[j].points()
+                );
+            }
         }
         hud.push_str("</div><div class=feed>");
         for (tick, line) in &s.feed {
@@ -688,7 +711,7 @@ impl Client {
             hud,
             "</div><div class='panel life'><small style='color:{}'>{} / {}</small><b>{} HP</b><div class=bar><i style='width:{}%'></i></div><div class='bar endurance'><i style='width:{stamina}%;background:hsl({hue},87%,54%)'></i></div><div class=energy>ENDURANCE {stamina}%</div><div class='bar jet'><i style='width:{fuel}%'></i></div><div class=energy>JET {remaining} · {jet}</div>ARMOR {} · {} K / {} R</div>",
             rgb(TEAM[p.team]),
-            TEAMS[p.team],
+            if s.hill { "SOLO" } else { TEAMS[p.team] },
             p.name,
             p.hp,
             p.hp,
@@ -747,6 +770,13 @@ impl Client {
         hud.push_str("</div>");
         let msg = if !self.online {
             "DISCONNECTED · RELOAD TO REJOIN".into()
+        } else if p.aboard {
+            format!(
+                "SPACE · JUMP   /   AUTO DROP IN {}s",
+                FLIGHT.saturating_sub(s.tick).div_ceil(HZ)
+            )
+        } else if p.chute {
+            "WASD · STEER PARACHUTE".into()
         } else if s.hill && p.dead > 0 {
             "SPECTATING · NEXT ROUND TO REJOIN".into()
         } else if p.dead > 0 {
@@ -782,8 +812,13 @@ impl Client {
             let title = if s.pause > 0 {
                 format!(
                     "{} · {} IN {}s",
-                    s.winner()
-                        .map_or("DRAW".to_owned(), |j| format!("{} WINS", TEAMS[j])),
+                    if s.hill {
+                        s.victor()
+                            .map_or("DRAW".to_owned(), |a| format!("{} WINS", a.name))
+                    } else {
+                        s.winner()
+                            .map_or("DRAW".to_owned(), |j| format!("{} WINS", TEAMS[j]))
+                    },
                     s.level.next().name(),
                     s.pause.div_ceil(HZ)
                 )
@@ -795,28 +830,57 @@ impl Client {
                 "<div class=leader><b>{title}</b><small>♫ {} · {} BPM</small><div style='display:flex'>",
                 TRACKS[s.track].0, TRACKS[s.track].1
             );
-            for j in 0..2 {
-                let mut list: Vec<_> = s.players.iter().filter(|a| a.team == j).collect();
-                list.sort_by_key(|a| std::cmp::Reverse((a.kills, a.saves)));
-                let _ = write!(
-                    hud,
-                    "<table style='color:{}'><tr><th>{} ({})</th><th>K</th><th title=Deaths>D</th><th>REV</th></tr>",
-                    rgb(TEAM[j]),
-                    TEAMS[j],
-                    list.len()
-                );
-                for a in list {
+            if s.hill {
+                for (column, chunk) in s.standings().chunks(25).enumerate() {
+                    hud.push_str("<table><tr><th>#</th><th>SOLO</th><th>K</th><th title=Deaths>D</th><th>TIME</th></tr>");
+                    for (i, a) in chunk.iter().enumerate() {
+                        let _ = write!(
+                            hud,
+                            "<tr style='color:{}'><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                            if a.id == p.id {
+                                "#d2ff34"
+                            } else if a.dead > 0 {
+                                "#9aabba"
+                            } else {
+                                "white"
+                            },
+                            column * 25 + i + 1,
+                            a.name,
+                            a.kills,
+                            a.deaths,
+                            if a.dead == 0 {
+                                "ALIVE".into()
+                            } else {
+                                clock(a.eliminated)
+                            }
+                        );
+                    }
+                    hud.push_str("</table>");
+                }
+            } else {
+                for j in 0..2 {
+                    let mut list: Vec<_> = s.players.iter().filter(|a| a.team == j).collect();
+                    list.sort_by_key(|a| std::cmp::Reverse((a.kills, a.saves)));
                     let _ = write!(
                         hud,
-                        "<tr><td>{}{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-                        if a.bot { "BOT " } else { "" },
-                        a.name,
-                        a.kills,
-                        a.deaths,
-                        a.saves
+                        "<table style='color:{}'><tr><th>{} ({})</th><th>K</th><th title=Deaths>D</th><th>REV</th></tr>",
+                        rgb(TEAM[j]),
+                        TEAMS[j],
+                        list.len()
                     );
+                    for a in list {
+                        let _ = write!(
+                            hud,
+                            "<tr><td>{}{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                            if a.bot { "BOT " } else { "" },
+                            a.name,
+                            a.kills,
+                            a.deaths,
+                            a.saves
+                        );
+                    }
+                    hud.push_str("</table>");
                 }
-                hud.push_str("</table>");
             }
             hud.push_str("</div></div>");
         }
