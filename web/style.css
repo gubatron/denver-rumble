@@ -38,7 +38,7 @@ aside{position:absolute;right:5vw;bottom:6vh;text-align:right;font:normal 44px/1
 #choose{width:auto;display:inline-block;background:#0c1926bd;border:1px solid #d2ff3477;color:var(--acid);padding:0 10px;font:700 11px var(--mono);letter-spacing:1px;height:32px;margin:0}#choose:hover{background:var(--acid);color:var(--ink)}#choose[hidden]{display:none}@media(max-width:950px){#choose{display:block;margin:0}}
 .credit{font:italic 600 15px system-ui;letter-spacing:0;text-transform:none;color:#d2ff34;margin-left:9px}
 
-#switchMode{display:inline-block;background:#0c1926bd;color:var(--acid);font:700 10px var(--mono);height:29px;margin:0 0 0 5px;padding:0 10px;border:1px solid #d2ff3499;letter-spacing:1px}
+#switchMode{width:auto;display:inline-block;background:#0c1926bd;color:var(--acid);font:700 10px var(--mono);height:29px;margin:0 0 0 5px;padding:0 10px;border:1px solid #d2ff3499;letter-spacing:1px}
 #switchMode:hover{color:var(--ink);background:var(--acid)}
 #switchMode[hidden]{display:none}
 .zone{position:absolute;top:104px;left:50%;transform:translateX(-50%);background:#101726e8;padding:6px 11px;color:#8bf9dc;white-space:nowrap}
