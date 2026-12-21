@@ -122,6 +122,9 @@ pub fn surface(walls: &[Cover], p: V) -> f32 {
 }
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Stain {
+    /// Zero for a pool, otherwise the amount left on a boot (1 through 8).
+    #[serde(default)]
+    pub print: u8,
     pub victim: u32,
     pub team: usize,
     pub weapon: u8,
@@ -328,6 +331,14 @@ pub struct Player {
     pub height: f32,
     #[serde(skip)]
     pub pending_items: u8,
+    #[serde(skip)]
+    pub bloody_steps: u8,
+    #[serde(skip)]
+    pub stride: f32,
+    #[serde(skip)]
+    pub left_foot: bool,
+    #[serde(skip)]
+    pub wet_until: u32,
     pub stash: [u16; 4],
     #[serde(skip)]
     pub lift: f32,

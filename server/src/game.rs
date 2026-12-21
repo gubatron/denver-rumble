@@ -3,6 +3,7 @@ use std::sync::Arc;
 pub struct Game {
     pub s: State,
     pub stains: Arc<Vec<Stain>>,
+    wet: std::collections::VecDeque<(u32, V, f32)>,
     pub round: u64,
     walls: Vec<Cover>,
     seq: u32,
@@ -137,6 +138,7 @@ impl Game {
                 ..Default::default()
             },
             stains: Arc::default(),
+            wet: Default::default(),
             round: 0,
             walls: level.cover(),
             seq: 0,
@@ -152,6 +154,7 @@ impl Game {
     }
     fn reset(&mut self) {
         self.stains = Arc::default();
+        self.wet.clear();
         self.round += 1;
         let mut players = std::mem::take(&mut self.s.players);
         for p in &mut players {
@@ -392,7 +395,11 @@ impl Game {
         let team = 1 - v.team;
         v.flying = false;
         v.height = surface(&self.walls, v.p);
+        let center = v.p + v.fall * if v.hit_weapon >= 4 { 0.25 } else { 0.67 };
+        self.wet
+            .push_back((self.s.tick + 120 * HZ, center, v.height));
         Arc::make_mut(&mut self.stains).push(Stain {
+            print: 0,
             victim: v.id,
             team: v.team,
             weapon: v.hit_weapon,
@@ -780,6 +787,41 @@ impl Game {
                 a.exhausted = false;
             }
         }
+        if grounded && a.down == 0 && a.moving {
+            if self
+                .wet
+                .iter()
+                .any(|&(_, center, h)| h == floor && (pos - center).len() < 0.68)
+            {
+                a.bloody_steps = 8;
+                a.wet_until = s.tick + 12 * HZ;
+            }
+            if a.bloody_steps > 0 && s.tick < a.wet_until {
+                let travel = pos - a.p;
+                a.stride += travel.len();
+                if a.stride >= 0.84 {
+                    a.stride -= 0.84;
+                    a.left_foot = !a.left_foot;
+                    let dir = travel.unit();
+                    let foot = pos + V(-dir.1, dir.0) * if a.left_foot { 0.19 } else { -0.19 };
+                    if surface(&self.walls, foot) == floor {
+                        Arc::make_mut(&mut self.stains).push(Stain {
+                            print: a.bloody_steps,
+                            tick: s.tick,
+                            victim: a.id,
+                            team: a.team,
+                            p: foot,
+                            dir,
+                            height: floor,
+                            weapon: 0,
+                        });
+                        a.bloody_steps -= 1;
+                    }
+                }
+            } else {
+                a.stride = 0.;
+            }
+        }
         a.p = pos;
         if (cmd.aim - pos).len() > 0.01 {
             a.dir = (cmd.aim - pos).unit();
@@ -875,6 +917,9 @@ impl Game {
             return;
         }
         self.s.tick += 1;
+        while self.wet.front().is_some_and(|w| w.0 <= self.s.tick) {
+            self.wet.pop_front();
+        }
         for d in &mut self.s.drops {
             d.timer = d.timer.saturating_sub(1)
         }
@@ -1472,6 +1517,36 @@ mod tests {
         assert_eq!(g.stains[0].weapon, 5);
         assert_eq!(g.stains[0].dir.0, 1.);
         assert_eq!(g.stains[0].victim, g.s.players[1].id);
+    }
+    #[test]
+    fn footsteps_alternate_and_dry() {
+        let mut g = trio();
+        g.walls.clear();
+        g.s.drops.clear();
+        g.kill(1, 1);
+        let cmd = Input {
+            mv: V(1., 0.),
+            ..Default::default()
+        };
+        for _ in 0..60 {
+            g.input(1, cmd);
+            g.tick();
+        }
+        let prints = &g.stains[1..];
+        assert!(prints.len() >= 8 && prints.len() <= 10);
+        assert!(prints.windows(2).all(|w| w[0].p.1 * w[1].p.1 < 0.));
+        assert_eq!(prints.last().unwrap().print, 1);
+        let count = g.stains.len();
+        g.s.tick = 120 * HZ;
+        g.s.players[0].p = V(0., 0.);
+        for _ in 0..20 {
+            g.input(1, cmd);
+            g.tick();
+        }
+        assert!(g.wet.is_empty());
+        assert_eq!(g.stains.len(), count);
+        g.reset();
+        assert!(g.stains.is_empty());
     }
     #[test]
     fn blood_survives_respawn_until_next_round() {
