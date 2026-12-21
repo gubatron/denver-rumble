@@ -836,3 +836,566 @@ impl Game {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn trio() -> Game {
+        let mut g = Game::new(0);
+        for x in ["Ace", "Bee", "Cat"] {
+            g.join(x).unwrap();
+        }
+        for (i, p) in g.s.players.iter_mut().enumerate() {
+            p.p = V(i as f32 * 1.05, 0.);
+            p.safe = 0;
+            p.armor = 0;
+        }
+        g
+    }
+    #[test]
+    fn capacity_and_refill() {
+        for b in [0, 6, 25] {
+            let mut g = Game::new(b);
+            for i in 0..50 {
+                let id = g.join("Player").unwrap();
+                assert_eq!(g.s.players.iter().find(|p| p.id == id).unwrap().team, i % 2);
+                assert!(g.s.players.len() <= 50);
+            }
+            assert!(g.join("Overflow").is_none());
+            assert_eq!(g.s.humans(), 50);
+            let id = g.s.players.iter().find(|p| p.team == 1).unwrap().id;
+            g.leave(id);
+            let new = g.join("Replacement").unwrap();
+            assert_eq!(g.s.players.iter().find(|p| p.id == new).unwrap().team, 1);
+        }
+    }
+    #[test]
+    fn low_limb_crawl_and_revive() {
+        let mut g = trio();
+        g.damage(0, 2, 1, 85, true, V(1., 0.));
+        assert_eq!(g.s.players[0].down, BLEED);
+        g.input(
+            1,
+            Input {
+                mv: V(1., 0.),
+                fire: true,
+                ..Default::default()
+            },
+        );
+        g.tick();
+        assert!(g.s.players[0].p.0 < 0.06 && g.s.players[0].p.0 > 0.);
+        assert!(g.s.shots.is_empty());
+        for _ in 0..60 {
+            g.input(
+                3,
+                Input {
+                    help: true,
+                    ..Default::default()
+                },
+            );
+            g.tick();
+        }
+        assert_eq!(g.s.players[0].down, 0);
+        assert_eq!(g.s.players[0].hp, 60);
+        assert_eq!(g.s.scores[0].points(), 25);
+        assert_eq!(g.s.players[2].saves, 1);
+    }
+    #[test]
+    fn respawn_keeps_inventory_until_round_reset() {
+        let mut g = trio();
+        let a = &mut g.s.players[0];
+        a.stash = [2, 3, 4, 5];
+        a.ammo = [0, 0, 17, 0, 0, 1, 3];
+        a.reserve = [0, 0, 0, 4, 0, 2, 0];
+        a.slot = 3;
+        start_reload(a);
+        assert!(a.load > 0);
+        let before = a.clone();
+        g.kill(0, 2);
+        for _ in 0..RESPAWN {
+            g.tick();
+        }
+        let a = &g.s.players[0];
+        assert_eq!(a.dead, 0);
+        assert_eq!(a.stash, before.stash);
+        assert_eq!(a.ammo, before.ammo);
+        assert_eq!(a.reserve, before.reserve);
+        assert_eq!(a.slot, 3);
+        for _ in 0..=RELOAD[3] {
+            g.tick();
+        }
+        assert_eq!(g.s.players[0].ammo[3], MAGS[3]);
+        assert_eq!(g.s.players[0].reserve[3], 3);
+        g.reset();
+        let a = &g.s.players[0];
+        assert_eq!(a.stash, [0; 4]);
+        assert_eq!(a.ammo, MAGS);
+        assert_eq!(a.reserve, [0, 0, 1, 1, 1, 1, 0]);
+    }
+    #[test]
+    fn bleed_and_respawn() {
+        let mut g = trio();
+        g.damage(0, 2, 1, 150, true, V(1., 0.));
+        for _ in 0..BLEED - 1 {
+            g.tick()
+        }
+        assert_eq!(g.s.players[0].down, 1);
+        g.tick();
+        assert_eq!(g.s.scores[1].kills, 1);
+        assert_eq!(g.s.players[1].kills, 1);
+        for _ in 0..120 {
+            g.tick()
+        }
+        assert_eq!(g.s.players[0].hp, 100);
+    }
+    #[test]
+    fn all_five_weapons_spare_allies() {
+        for k in 2..7 {
+            let mut g = trio();
+            g.s.players[2].p = V(0.6, 0.);
+            let a = &mut g.s.players[0];
+            a.slot = k;
+            a.ammo[6] = 1;
+            a.input.aim = V(1.05, 0.);
+            g.fire(0);
+            for _ in 0..if k == 6 { 72 } else { 48 } {
+                g.tick()
+            }
+            assert_eq!(g.s.players[2].hp, 100);
+            assert_eq!(g.s.players[0].hp, 100);
+            assert!(g.s.players[1].hp < 100, "weapon {k}");
+        }
+    }
+    #[test]
+    fn ten_minutes_and_tiebreak() {
+        let mut g = trio();
+        assert_eq!(g.s.winner(), None);
+        g.s.scores[1].saves = 5;
+        assert_eq!(g.s.winner(), Some(1));
+        g.s.scores[0].kills = 1;
+        assert_eq!(g.s.winner(), Some(0));
+        for _ in 0..18000 {
+            g.tick()
+        }
+        assert_eq!(g.s.left, 0);
+        assert_eq!(g.s.pause, 60 * HZ);
+        let track = g.s.track;
+        for _ in 0..INTERMISSION {
+            g.tick()
+        }
+        assert_ne!(track, g.s.track);
+        assert_eq!(g.s.left, ROUND);
+        assert_eq!(g.s.winner(), None);
+    }
+    #[test]
+    fn armor_cover_and_supplies() {
+        let mut g = trio();
+        g.s.players[0].armor = 100;
+        g.damage(0, 2, 1, 30, false, V(1., 0.));
+        assert_eq!(g.s.players[0].hp, 90);
+        assert!(wall(&g.walls, V(0., 4.), V(1., 0.), 17.) < 3.);
+        g.s.players[0].p = V(1., -16.);
+        g.tick();
+        assert_eq!(g.s.players[0].ammo[6], 1);
+    }
+    #[test]
+    fn denver_spawns_supplies_and_rotation() {
+        let mut g = Game::with_level(6, Level::Denver);
+        g.join("Rider").unwrap();
+        assert_eq!(g.s.level, Level::Denver);
+        for p in
+            g.s.players
+                .iter()
+                .map(|a| a.p)
+                .chain(g.s.drops.iter().map(|d| d.p))
+        {
+            for &Cover(q, r, _) in &g.walls {
+                assert!(
+                    (q.0 - p.0).abs() > r.0 + 0.44 || (q.1 - p.1).abs() > r.1 + 0.44,
+                    "blocked {p:?}"
+                );
+            }
+        }
+        for _ in 0..1200 {
+            g.tick();
+        }
+        assert!(g.s.scores.iter().any(|s| s.kills > 0));
+        for expected in [Level::Breakwater, Level::Denver] {
+            g.s.pause = 1;
+            g.tick();
+            assert_eq!(g.s.level, expected);
+            assert_eq!(g.walls.len(), expected.cover().len());
+            assert_eq!(g.s.left, ROUND);
+        }
+    }
+    #[test]
+    fn bots_can_fight() {
+        let mut g = Game::new(6);
+        for _ in 0..900 {
+            g.tick()
+        }
+        assert!(g.s.scores.iter().map(|s| s.kills).sum::<u32>() > 0);
+    }
+
+    #[test]
+    fn sprint_and_recovery() {
+        let mut g = trio();
+        for i in 0..150 {
+            let direction = if i % 2 == 0 { 1. } else { -1. };
+            g.input(
+                1,
+                Input {
+                    mv: V(direction, 0.),
+                    sprint: true,
+                    ..Default::default()
+                },
+            );
+            g.tick();
+            if i == 0 {
+                assert!(g.s.players[0].p.0 > 0.3);
+            }
+        }
+        let p = &g.s.players[0];
+        assert_eq!(p.stamina, 0);
+        assert!(p.exhausted);
+        g.input(1, Input::default());
+        for _ in 0..HZ {
+            g.tick()
+        }
+        assert_eq!(g.s.players[0].stamina, 0);
+        for _ in 0..STAMINA {
+            g.tick()
+        }
+        assert_eq!(g.s.players[0].stamina, STAMINA);
+        assert!(!g.s.players[0].exhausted);
+        g.damage(0, 2, 1, 90, true, V(1., 0.));
+        g.input(
+            1,
+            Input {
+                mv: V(1., 0.),
+                sprint: true,
+                ..Default::default()
+            },
+        );
+        g.tick();
+        assert!(!g.s.players[0].sprinting);
+    }
+    #[test]
+    fn automatic_reload_and_stacking() {
+        for k in 2..=5 {
+            let mut g = trio();
+            let cmd = Input {
+                slot: k as u8,
+                aim: V(-10., 0.),
+                ..Default::default()
+            };
+            g.input(1, cmd);
+            for count in 2..=3 {
+                let site =
+                    g.s.drops
+                        .iter()
+                        .find(|d| d.kind == k + 4 && d.timer == 0)
+                        .unwrap();
+                g.s.players[0].p = site.p;
+                g.tick();
+                assert_eq!(g.s.players[0].reserve[k], count);
+                assert_eq!(g.s.players[0].ammo, MAGS);
+            }
+            g.s.players[0].ammo[k] = 1;
+            g.tick();
+            assert_eq!(g.s.players[0].load, 0);
+            g.input(1, Input { fire: true, ..cmd });
+            g.tick();
+            assert_eq!(g.s.players[0].load, RELOAD[k]);
+            g.input(1, cmd);
+            for _ in 0..RELOAD[k] {
+                g.tick();
+            }
+            assert_eq!(g.s.players[0].ammo[k], MAGS[k]);
+            assert_eq!(g.s.players[0].reserve[k], 2);
+            g.s.players[0].reserve[k] = 0;
+            g.s.players[0].ammo[k] = 0;
+            g.tick();
+            assert_eq!(g.s.players[0].load, 0);
+            let site =
+                g.s.drops
+                    .iter()
+                    .find(|d| d.kind == k + 4 && d.timer == 0)
+                    .unwrap();
+            g.s.players[0].p = site.p;
+            g.tick();
+            assert_eq!(g.s.players[0].load, RELOAD[k]);
+        }
+    }
+    #[test]
+    fn crawl_to_medkit() {
+        let mut g = trio();
+        g.s.players.truncate(1);
+        g.damage(0, 2, 1, 85, true, V(1., 0.));
+        let kit = g.s.drops.iter().position(|d| d.kind == 1).unwrap();
+        g.s.drops[kit].p = V(1.3, 0.);
+        g.input(
+            1,
+            Input {
+                mv: V(1., 0.),
+                ..Default::default()
+            },
+        );
+        g.tick();
+        assert!(g.s.players[0].down > 0);
+        g.tick();
+        assert_eq!(g.s.players[0].down, 0);
+        assert_eq!(g.s.players[0].hp, 100);
+        assert_eq!(g.s.scores[0].saves, 0);
+        assert_eq!(g.s.drops[kit].timer, 18 * HZ);
+    }
+    #[test]
+    fn shotgun_falloff() {
+        assert_eq!([1., 5., 9.].map(pellet_damage), [31, 12, 5]);
+        for distance in [1., 9., 11.] {
+            let mut g = trio();
+            g.walls.clear();
+            g.s.players[0].slot = 3;
+            g.s.players[1].p = V(distance, 0.);
+            g.fire(0);
+            let victim = &g.s.players[1];
+            if distance == 1. {
+                assert!(victim.dead > 0)
+            } else if distance == 9. {
+                assert!(victim.hp >= 60)
+            } else {
+                assert_eq!(victim.hp, 100)
+            }
+        }
+    }
+    #[test]
+    fn switch_and_explosion() {
+        let mut g = trio();
+        g.s.players[0].ammo[2] = 0;
+        g.tick();
+        assert!(g.s.players[0].load > 0);
+        g.input(
+            1,
+            Input {
+                slot: 3,
+                ..Default::default()
+            },
+        );
+        g.tick();
+        assert_eq!(g.s.players[0].reserve[2], 1);
+        assert_eq!(g.s.players[0].load, 0);
+        g.blast(Shot {
+            start_h: 0.,
+            end_h: 0.,
+            p: V(1., 0.),
+            end: V(0., -1.),
+            kind: 4,
+            time: 0,
+            owner: 2,
+            team: 1,
+        });
+        assert_eq!(g.s.players[0].dead, RESPAWN);
+        assert_eq!(g.s.players[0].fall.1, 1.);
+    }
+
+    #[test]
+    fn hold_release_and_stash() {
+        let mut g = trio();
+        for _ in 0..8 {
+            g.input(
+                1,
+                Input {
+                    thrust: true,
+                    ..Default::default()
+                },
+            );
+            g.tick();
+        }
+        let height = g.s.players[0].height;
+        g.input(1, Input::default());
+        g.tick();
+        assert!(g.s.players[0].height < height && g.s.players[0].height > 0.);
+        assert_eq!(g.s.players[0].fuel, FUEL - 8);
+        for _ in 0..HZ {
+            g.tick();
+        }
+        assert_eq!(g.s.players[0].height, 0.);
+        g.s.players[0].armor = 100;
+        for _ in 0..2 {
+            for kind in 0..=4 {
+                let d =
+                    g.s.drops
+                        .iter()
+                        .find(|d| d.kind == kind && d.timer == 0)
+                        .unwrap();
+                g.s.players[0].p = d.p;
+                g.tick();
+            }
+        }
+        assert_eq!(g.s.players[0].stash, [2; 4]);
+        assert_eq!(g.s.players[0].ammo[6], 2);
+        g.input(
+            1,
+            Input {
+                use_items: 15,
+                ..Default::default()
+            },
+        );
+        g.tick();
+        assert_eq!(g.s.players[0].stash, [2, 2, 1, 1]);
+        g.s.players[0].armor = 0;
+        g.damage(0, 2, 1, 85, true, V(1., 0.));
+        g.input(
+            1,
+            Input {
+                use_items: 2,
+                ..Default::default()
+            },
+        );
+        g.tick();
+        assert_eq!(g.s.players[0].down, 0);
+        assert_eq!(g.s.players[0].hp, 100);
+        g.input(
+            1,
+            Input {
+                use_items: 1,
+                ..Default::default()
+            },
+        );
+        g.tick();
+        assert_eq!(g.s.players[0].armor, 100);
+        assert_eq!(g.s.players[0].stash, [1; 4]);
+        g.kill(0, 2);
+        assert_eq!(g.s.players[0].dead, 2 * HZ);
+    }
+    #[test]
+    fn flight_budget_and_safe_landing() {
+        let mut g = trio();
+        let id = g.s.players[0].id;
+        g.walls = vec![Cover(V(0., 0.), V(2., 1.), 1)];
+        for _ in 0..120 * HZ {
+            g.input(
+                id,
+                Input {
+                    thrust: true,
+                    ..Default::default()
+                },
+            );
+            g.tick();
+            assert!(g.s.players[0].flying);
+        }
+        assert_eq!(g.s.players[0].fuel, 0);
+        for _ in 0..HZ {
+            g.tick();
+        }
+        let a = &g.s.players[0];
+        assert!(!a.flying);
+        assert_eq!(a.height, roof_height(1));
+        assert_eq!(a.p.1, 0.);
+        g.kill(0, g.s.players[1].id);
+        for _ in 0..RESPAWN {
+            g.tick();
+        }
+        assert_eq!(g.s.players[0].dead, 0);
+        assert_eq!(g.s.players[0].fuel, 0);
+        g.reset();
+        assert_eq!(g.s.players[0].fuel, FUEL);
+    }
+
+    #[test]
+    fn rooftop_landing_combat_and_step_off() {
+        for kind in [0, 1, 2] {
+            let mut g = trio();
+            g.s.players.truncate(2);
+            g.walls = vec![Cover(V(0., 0.), V(1., 1.), kind)];
+            g.s.players[1].p = V(7., 0.);
+            let a = &mut g.s.players[0];
+            a.height = ALTITUDE;
+            a.flying = true;
+            let cmd = Input {
+                slot: 2,
+                aim: V(7., 0.),
+                ..Default::default()
+            };
+            g.input(1, cmd);
+            for _ in 0..HZ {
+                g.tick();
+            }
+            assert_eq!(g.s.players[0].height, roof_height(kind));
+            assert_eq!(g.s.players[0].fuel, FUEL);
+            g.fire(0);
+            assert!(g.s.players[1].hp < 100);
+            g.s.players[1].dir = V(-1., 0.);
+            g.fire(1);
+            assert!(g.s.players[0].hp < 100);
+            for _ in 0..HZ {
+                g.input(
+                    1,
+                    Input {
+                        mv: V(0., 1.),
+                        ..cmd
+                    },
+                );
+                g.tick();
+            }
+            assert_eq!(g.s.players[0].height, 0.);
+            for _ in 0..HZ {
+                g.input(
+                    1,
+                    Input {
+                        mv: V(0., -1.),
+                        ..cmd
+                    },
+                );
+                g.tick();
+            }
+            assert!(g.s.players[0].p.1 >= 1.44);
+        }
+    }
+    #[test]
+    fn blood_survives_respawn_until_next_round() {
+        let mut g = trio();
+        g.s.players[0].p = V(5., 4.);
+        g.s.players[0].height = roof_height(0);
+        g.kill(0, 2);
+        for _ in 0..RESPAWN + 1 {
+            g.tick();
+        }
+        assert_eq!(g.stains.len(), 1);
+        assert_eq!(g.stains[0].height, roof_height(0));
+        g.reset();
+        assert!(g.stains.is_empty());
+    }
+    #[test]
+    fn airborne_crossfire_over_cover() {
+        let mut g = trio();
+        g.walls = vec![Cover(V(5., 0.), V(2., 1.), 1)];
+        g.s.players[1].p = V(14., 0.);
+        for i in 0..2 {
+            let a = &mut g.s.players[i];
+            a.slot = 2;
+            a.dir = V(if i == 0 { 1. } else { -1. }, 0.);
+        }
+        g.fire(0);
+        assert_eq!(g.s.players[1].hp, 100);
+        g.s.players[0].height = ALTITUDE;
+        g.s.players[0].cooldown = 0;
+        g.fire(0);
+        g.fire(1);
+        assert!(g.s.players[1].hp < 100 && g.s.players[0].hp < 100);
+    }
+
+    #[test]
+    fn raid_hits_beyond_old_radius_and_spares_team() {
+        let mut g = trio();
+        g.s.players[1].p = V(9., 0.);
+        g.s.players[0].slot = 6;
+        g.s.players[0].ammo[6] = 1;
+        g.fire(0);
+        let shot = g.s.shots.pop().unwrap();
+        g.blast(shot);
+        assert!(g.s.players[1].dead > 0);
+        assert_eq!(g.s.players[0].hp, 100);
+        assert_eq!(g.s.players[2].hp, 100);
+    }
+}
