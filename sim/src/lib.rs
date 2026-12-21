@@ -117,6 +117,8 @@ pub fn roof_height(kind: u8) -> f32 {
         15 => 3.15,
         16 => 1.32,
         17 => 1.45,
+        18 => 8.,
+        19 => 6.,
         _ => 2.31,
     }
 }
@@ -152,14 +154,16 @@ pub enum Level {
     Coors,
     RedRocks,
     WashPark,
+    MeowWolf,
 }
 impl Level {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Breakwater,
         Self::Denver,
         Self::Coors,
         Self::RedRocks,
         Self::WashPark,
+        Self::MeowWolf,
     ];
 
     pub fn name(self) -> &'static str {
@@ -169,6 +173,7 @@ impl Level {
             Self::Coors => "COORS FIELD",
             Self::RedRocks => "RED ROCKS",
             Self::WashPark => "WASH PARK",
+            Self::MeowWolf => "MEOW WOLF",
         }
     }
     pub fn next(self) -> Self {
@@ -177,7 +182,8 @@ impl Level {
             Self::Denver => Self::Coors,
             Self::Coors => Self::RedRocks,
             Self::RedRocks => Self::WashPark,
-            Self::WashPark => Self::Breakwater,
+            Self::WashPark => Self::MeowWolf,
+            Self::MeowWolf => Self::Breakwater,
         }
     }
     pub fn cover(self) -> Vec<Cover> {
@@ -222,6 +228,26 @@ impl Level {
                         (24., 12., 4., 3., 11),
                         (4., 17., 3., 3., 13),
                         (17., 19., 6., 1.5, 14),
+                    ]
+                }
+                Self::MeowWolf => {
+                    for (i, width) in [3., 5., 7., 9., 11.].into_iter().enumerate() {
+                        out.push(Cover(V(0., -10.5 + i as f32 * 3.), V(width, 1.5), 18));
+                    }
+                    &[
+                        (13., -11., 1.6, 1.6, 19),
+                        (17., 0., 1.6, 1.6, 19),
+                        (21., 11., 1.6, 1.6, 19),
+                        (22., -17., 1.6, 1.6, 19),
+                        (6., -17., 1.6, 1.6, 19),
+                        (23., -9., 4.6, 2., 7),
+                        (25., -2., 2., 2., 8),
+                        (24., 5., 4., 2.6, 6),
+                        (13., 8., 4., 1.6, 5),
+                        (4., 10., 4.6, 2., 7),
+                        (9., 16., 2., 2., 8),
+                        (18., 18., 4., 2.6, 6),
+                        (26., 15., 4., 1.6, 5),
                     ]
                 }
                 Self::WashPark => &[

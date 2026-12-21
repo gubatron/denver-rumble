@@ -101,6 +101,7 @@ impl Mesh {
 mod colorado;
 mod denver;
 mod models;
+mod wolf;
 fn arena() -> Mesh {
     let mut m = Mesh::default();
     m.bx([0., -1., 0.], [220., 0.2, 220.], 0x237887);
@@ -367,6 +368,7 @@ pub struct Render {
     g: Gl,
     camera: WebGlUniformLocation,
     tick: WebGlUniformLocation,
+    cutaway: WebGlUniformLocation,
     base: Batch,
     level: Option<Level>,
     dyns: Batch,
@@ -403,7 +405,11 @@ impl Render {
  float f=dot(q,vec2(-.6,.8));
  gl_Position=vec4(dot(q,vec2(.8,.6))*cam.z,(p.y*.656-f*.755)*cam.w,-(f*.656+p.y*.755)*.009,1.);
  v=color;pos=p;opacity=1.;
- if(color.r<0.){
+ if(color.r>=0. && color.g>3.){
+    v.g-=4.;
+    pos=vec3(dot(q,vec2(.8,.6)),p.y*.656-f*.755,1.);
+    opacity=2.;
+ }else if(color.r<0.){
    float seconds=max(0.,tick-color.g)/30.;
    opacity=-color.r*(1.-.32*smoothstep(120.,180.,seconds));
    float drying=1.-exp(-seconds/40.);
@@ -416,7 +422,7 @@ impl Render {
                 r#"#version 300 es
  precision highp float;
  in vec3 v; in vec3 pos; in float opacity;
- out vec4 outColor;
+ uniform float cutaway; out vec4 outColor;
  void main(){
  // Smoke billboards store local coordinates and negative opacity in the color attribute.
  if(v.z<0.){
@@ -429,7 +435,11 @@ impl Render {
  vec3 c=v+(a-.5)*.036;
  c=mix(c,vec3(.064,.105,.15),.08);
  c=(c-.4)*1.13+.39;
- outColor=vec4(c,opacity);
+ if(opacity>1.5){
+   // Screen-door cutaway keeps depth correct through stacked roads and vehicles.
+   if(cutaway>0. && a>smoothstep(5.,12.,length(pos.xy))) discard;
+   outColor=vec4(c,1.);
+ }else outColor=vec4(c,opacity);
  }"#,
             ),
         ] {
@@ -456,6 +466,7 @@ impl Render {
             count: 0,
             level: None,
             walls: vec![],
+            cutaway: g.get_uniform_location(&prog, "cutaway").unwrap(),
             tick: g.get_uniform_location(&prog, "tick").unwrap(),
             camera: g.get_uniform_location(&prog, "cam").unwrap(),
             g,
@@ -659,6 +670,17 @@ impl Render {
         g.viewport(0, 0, g.drawing_buffer_width(), g.drawing_buffer_height());
         g.clear(Gl::COLOR_BUFFER_BIT | Gl::DEPTH_BUFFER_BIT);
         g.uniform4f(Some(&self.camera), cam.0, cam.1, 2. / span.0, 2. / span.1);
+        if s.level == Level::MeowWolf {
+            wolf::traffic(m, (s.tick as f32 + sub_tick) / HZ as f32, cam, span);
+        }
+        g.uniform1f(
+            Some(&self.cutaway),
+            if id != 0 && s.level == Level::MeowWolf {
+                1.
+            } else {
+                0.
+            },
+        );
         g.uniform1f(Some(&self.tick), s.tick as f32);
         self.base.draw(g);
         g.enable(Gl::BLEND);

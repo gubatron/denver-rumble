@@ -6,6 +6,7 @@ const BRICK: u32 = 0xad5438;
 pub(super) fn build(level: Level, walls: &[Cover]) -> Mesh {
     let mut m = Mesh::default();
     let ground = match level {
+        Level::MeowWolf => 0x726b80,
         Level::Coors => 0xc79e80,
         Level::RedRocks => 0xac6948,
         _ => 0x77aa52,
@@ -14,6 +15,7 @@ pub(super) fn build(level: Level, walls: &[Cover]) -> Mesh {
     match level {
         Level::Coors => ballpark(&mut m),
         Level::RedRocks => concert(&mut m),
+        Level::MeowWolf => wolf::site(&mut m, walls),
         Level::WashPark => meadow(&mut m),
         _ => unreachable!(),
     }
@@ -22,7 +24,7 @@ pub(super) fn build(level: Level, walls: &[Cover]) -> Mesh {
             street_cover(&mut m, c);
             continue;
         }
-        if k < 9 {
+        if k < 9 || k >= 18 {
             continue;
         }
         let h = roof_height(k);

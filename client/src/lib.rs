@@ -350,6 +350,7 @@ impl Client {
             let area = match shown {
                 Level::Coors => "03 / 20TH & BLAKE · DENVER",
                 Level::RedRocks => "04 / MORRISON · COLORADO",
+                Level::MeowWolf => "06 / CONVERGENCE STATION · DENVER",
                 Level::WashPark => "05 / THE BIG FIELD · DENVER",
                 Level::Denver => "02 / DOWNTOWN DENVER",
                 Level::Breakwater => "01 / HARBOR DISTRICT",
@@ -421,6 +422,8 @@ impl Client {
         let me = s.players.iter().find(|p| p.id == self.id);
         let span = if me.is_some() {
             (h / 28.).min(w / 37.) * self.zoom
+        } else if s.level == Level::MeowWolf {
+            (h / 34.).min(w / 46.)
         } else if s.level == Level::RedRocks {
             (h / 27.).min(w / 34.)
         } else {
@@ -433,6 +436,7 @@ impl Client {
             let focus = match s.level {
                 Level::Coors => V(-1.6, -22.6),
                 Level::RedRocks => V(-5.4, -27.2),
+                Level::MeowWolf => V(-5., -4.),
                 Level::WashPark => V(-4., -27.),
                 Level::Denver => V(-1.35, -22.7),
                 Level::Breakwater => V(-2.5, 0.6),

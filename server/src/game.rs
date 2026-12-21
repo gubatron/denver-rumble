@@ -1164,6 +1164,7 @@ mod tests {
             Level::Coors,
             Level::RedRocks,
             Level::WashPark,
+            Level::MeowWolf,
             Level::Breakwater,
             Level::Denver,
         ] {
