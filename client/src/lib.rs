@@ -161,6 +161,7 @@ struct Client {
     slot: u8,
     last: f32,
     manual: bool,
+    zoom: f32,
     muted: bool,
     audio: Option<AudioContext>,
     bank: Option<sound::Bank>,
@@ -419,7 +420,7 @@ impl Client {
         }
         let me = s.players.iter().find(|p| p.id == self.id);
         let span = if me.is_some() {
-            (h / 28.).min(w / 37.)
+            (h / 28.).min(w / 37.) * self.zoom
         } else if s.level == Level::RedRocks {
             (h / 27.).min(w / 34.)
         } else {
@@ -793,6 +794,7 @@ pub fn start() -> Result<(), JsValue> {
         loc.host()?
     ))?;
     let a = Rc::new(RefCell::new(Client {
+        zoom: 1.,
         slot: 2,
         ..Default::default()
     }));
@@ -845,6 +847,19 @@ pub fn start() -> Result<(), JsValue> {
         let b = a.clone();
         bind(&el(id), "click", move |_| b.borrow_mut().manual(v));
     }
+    let b = a.clone();
+    bind(&win(), "wheel", move |e| {
+        let e = e.unchecked_into::<WheelEvent>();
+        let mut c = b.borrow_mut();
+        if c.id != 0 && !c.manual && !e.ctrl_key() {
+            let unit = match e.delta_mode() {
+                1 => 16.,
+                2 => 600.,
+                _ => 1.,
+            };
+            c.zoom = (c.zoom * (-e.delta_y() as f32 * unit * 0.001).exp()).clamp(1., 2.3);
+        }
+    });
     for (id, pressed) in [("keydown", true), ("keyup", false)] {
         let b = a.clone();
         bind(&win(), id, move |e| {
