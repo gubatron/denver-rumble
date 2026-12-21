@@ -11,7 +11,7 @@ fn waveform(k: usize, rate: f32) -> Vec<f32> {
         3 => (0.94, 81., 11., 1.12),
         4 => (0.9, 64., 6., 0.62),
         5 => (0.29, 360., 25., 0.15),
-        6 => (0.88, 640., 3., 0.07),
+        6 => (RAID_SECONDS, 640., 3., 0.07),
         _ => (1.15, 48., 4.8, 0.9),
     };
     let mut low = 0.;
@@ -67,6 +67,15 @@ fn waveform(k: usize, rate: f32) -> Vec<f32> {
                 0.24 * ((t * 5800.).sin() + (t * 4200.).sin())
                     * if t % 0.25 < 0.1 { 1. } else { 0. }
                     + low * t
+                    + 0.32
+                        * (t / RAID_SECONDS).powi(2)
+                        * (std::f32::consts::TAU * t * (1360. - 520. * t / RAID_SECONDS)).sin()
+            }
+            8 => {
+                body + snap
+                    + 0.78 * action(0.045)
+                    + 0.46 * action(0.094)
+                    + (low * 3. + 0.6 * (t * std::f32::consts::TAU * 47.).sin()) * (-t * 3.4).exp()
             }
             7 => body + snap + low * 2.6 * (-t * 3.).exp(),
             _ => body + snap + action(0.043) * 0.29,
@@ -84,7 +93,7 @@ fn waveform(k: usize, rate: f32) -> Vec<f32> {
 impl Bank {
     pub fn new(ctx: &AudioContext) -> Option<Self> {
         let mut samples = vec![];
-        for k in 2..8 {
+        for k in 2..=8 {
             let data = waveform(k, ctx.sample_rate());
             let buf = ctx
                 .create_buffer(1, data.len() as u32, ctx.sample_rate())
@@ -110,7 +119,7 @@ impl Bank {
                     2..=3 => 3,
                     4 => ((shot.p - shot.end).len() * 1.4) as u32 + 2,
                     5 => 42,
-                    6 => 69,
+                    6 => RAID_TICKS,
                     _ => 14,
                 };
                 if duration.saturating_sub(shot.time) >= elapsed {
@@ -130,9 +139,11 @@ impl Bank {
                 let Ok(src) = ctx.create_buffer_source() else {
                     return;
                 };
-                src.set_buffer(Some(&self.samples[shot.kind as usize - 2]));
+                src.set_buffer(Some(
+                    &self.samples[if raid { 6 } else { shot.kind as usize - 2 }],
+                ));
                 src.playback_rate().set_value(if raid {
-                    0.68
+                    0.93
                 } else {
                     0.95 + ((s.tick + shot.owner) % 11) as f32 * 0.01
                 });
@@ -162,7 +173,7 @@ impl Bank {
 }
 #[test]
 fn bounded_effects() {
-    for k in 2..8 {
+    for k in 2..=8 {
         let pcm = waveform(k, 48000.);
         assert!(pcm.iter().all(|x| x.abs() < 1.));
         assert!(pcm.iter().any(|x| x.abs() > 0.1));

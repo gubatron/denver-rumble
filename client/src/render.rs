@@ -257,7 +257,7 @@ fn arena() -> Mesh {
                 block(1.9, 2.25, s * 0.93, 1.44, 0.03, 0.18, PAINT);
             }
             block(-2.14, 2.26, 0., 1., 0.03, 1.5, DARK);
-            for j in -2..=2 {
+            for j in -2i32..=2 {
                 block(-2.14, 2.29, j as f32 * 0.25, 0.74, 0.04, 0.09, 0x75898c)
             }
         }
@@ -470,6 +470,7 @@ impl Render {
         cam: V,
         span: V,
         t: f32,
+        sub_tick: f32,
         id: u32,
         shells: &[Shell],
         stains: &[Stain],
@@ -576,8 +577,8 @@ impl Render {
                 5 | 6 => {
                     let r = radius(b.kind);
                     m.ring(b.end, b.end_h + 0.09, r, 0.14, 0xff3021, 44);
-                    m.ring(b.end, b.end_h + 0.1, r * b.time as f32 / 70., 0.1, k, 32);
                     if b.kind == 5 {
+                        m.ring(b.end, b.end_h + 0.1, r * b.time as f32 / 70., 0.1, k, 32);
                         let u = b.time as f32 / 42.;
                         m.bx(
                             pt(
@@ -588,13 +589,20 @@ impl Render {
                             DARK,
                         )
                     } else {
-                        for j in -2..=2 {
-                            let h = b.time as f32 * 0.55;
-                            m.bx(
-                                pt(b.end + V(j as f32 * 1.75, 0.), h),
-                                [0.26, 2., 0.26],
-                                GOLD,
-                            );
+                        let left = (b.time as f32 - sub_tick).max(0.);
+                        let ratio = left / RAID_TICKS as f32;
+                        m.ring(b.end, b.end_h + 0.11, r * ratio, 0.22, k, 40);
+                        let h = b.end_h + raid_height(left);
+                        for j in -2i32..=2 {
+                            let q = b.end + V(0.8, 0.6) * (j as f32 * 1.85);
+                            m.ring(q, b.end_h + 0.13, 0.46 + ratio * 0.6, 0.105, 0xff5423, 12);
+                            m.drum(q, h, 0.36, 0.22, 0xff5621, 8);
+                            m.drum(q, h + 0.32, 1.38, 0.33, DARK, 8);
+                            m.drum(q, h + 0.5, 0.21, 0.35, GOLD, 8);
+                            for size in [[0.96, 0.59, 0.12], [0.12, 0.59, 0.96]] {
+                                m.bx(pt(q, h + 1.67), size, 0x93aabe);
+                            }
+                            m.drum(q, h + 1.92, 1.3 + 2. * (1. - ratio), 0.082, 0xffed96, 5);
                         }
                     }
                 }
@@ -603,7 +611,37 @@ impl Render {
                     m.ring(b.end, b.end_h + 0.31, b.p.0 * u, 0.4, GOLD, 32);
                     let raid = b.p.0 >= RAID_RADIUS;
                     if raid {
-                        m.ring(b.end, 0.42, b.p.0 * u.sqrt(), 0.66, 0xfff4b1, 52);
+                        let elapsed = ((14. - b.time as f32 + sub_tick) / 14.).clamp(0., 1.);
+                        let wave = (elapsed * 2.2).min(1.);
+                        if wave < 1. {
+                            m.ring(
+                                b.end,
+                                b.end_h + 0.42,
+                                b.p.0 * wave.sqrt(),
+                                1.05 * (1. - wave),
+                                0xfff4b1,
+                                52,
+                            );
+                            for j in -2i32..=2 {
+                                let q = b.end + V(0.8, 0.6) * (j as f32 * 1.85);
+                                m.drum(
+                                    q,
+                                    b.end_h,
+                                    (6.5 - j.abs() as f32) * (1. - wave),
+                                    1.58 * (1. - wave),
+                                    0xfff4b1,
+                                    9,
+                                );
+                            }
+                        }
+                        for i in 0..24 {
+                            let v = V(1., 0.).rot(i as f32 * 2.4);
+                            let q = b.end + v * (elapsed.sqrt() * (6. + (i % 7) as f32));
+                            let y = b.end_h
+                                + 0.4
+                                + elapsed * (1. - elapsed) * (13. + (i % 5) as f32 * 3.);
+                            m.line(q - v * (1. - elapsed), q, y, 0.13, GOLD);
+                        }
                     }
                     for i in 0..if raid { 38 } else { 14 } {
                         let p = b.end + V(b.p.0 * u * 0.7, 0.).rot(i as f32 * 2.4);

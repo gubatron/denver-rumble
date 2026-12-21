@@ -305,7 +305,7 @@ impl Client {
                         let raid = b.p.0 >= RAID_RADIUS;
                         let proximity = (1. - (b.end - a.p).len() / 34.).max(0.);
                         let amp = if raid {
-                            9. + 19. * proximity
+                            9. + 30. * proximity
                         } else {
                             1.3 + 10. * proximity
                         };
@@ -316,7 +316,7 @@ impl Client {
                         {
                             self.kick = amp;
                             self.kick_start = t;
-                            self.kick_duration = if raid { 0.92 } else { 0.38 };
+                            self.kick_duration = if raid { 0.72 } else { 0.38 };
                         }
                     }
                 }
@@ -461,6 +461,7 @@ impl Client {
             view,
             self.span,
             t,
+            ((t - self.received) * HZ as f32).clamp(0., 2.),
             self.id,
             if preview { &[] } else { &self.shells },
             if preview { &[] } else { &self.stains },
