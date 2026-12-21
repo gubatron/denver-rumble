@@ -5,6 +5,15 @@ pub const BLEED: u32 = 60 * HZ;
 pub const INTERMISSION: u32 = 60 * HZ;
 pub const FUEL: u32 = 120 * HZ;
 pub const ALTITUDE: f32 = 4.;
+pub const RAID_TICKS: u32 = 24;
+pub const RAID_SECONDS: f32 = RAID_TICKS as f32 / HZ as f32;
+// The visible terminal approach starts mid-fall. One world unit is one metre.
+pub fn raid_height(ticks_left: f32) -> f32 {
+    const G: f32 = 9.80665;
+    const ENTRY_SPEED: f32 = 32.;
+    let remaining = (ticks_left / HZ as f32).clamp(0., RAID_SECONDS);
+    remaining * (ENTRY_SPEED + G * (RAID_SECONDS - 0.5 * remaining))
+}
 pub const RAID_RADIUS: f32 = 12.;
 pub const TRACKS: [(&str, u32); 4] = [
     ("Voltage Run", 132),

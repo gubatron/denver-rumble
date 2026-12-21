@@ -549,7 +549,7 @@ impl Game {
             shot.time = match k {
                 4 => (range * 1.4) as u32 + 2,
                 5 => 42,
-                _ => 69,
+                _ => RAID_TICKS,
             };
             self.s.shots.push(shot);
             return;
@@ -1636,6 +1636,34 @@ mod tests {
         assert!(g.s.players[1].hp < 100 && g.s.players[0].hp < 100);
     }
 
+    #[test]
+    fn raid_detonates_once_at_the_end_of_free_fall() {
+        let mut g = trio();
+        g.walls.clear();
+        let a = &mut g.s.players[0];
+        a.slot = 6;
+        a.ammo[6] = 1;
+        a.dir = V(1., 0.);
+        a.input.aim = V(1., 0.);
+        g.fire(0);
+        assert_eq!(g.s.shots[0].time, RAID_TICKS);
+        for left in (1..RAID_TICKS).rev() {
+            g.tick();
+            assert_eq!(g.s.shots[0].kind, 6);
+            assert_eq!(g.s.shots[0].time, left);
+            assert_eq!(g.s.players[1].hp, 100);
+        }
+        g.tick();
+        assert_eq!(g.s.shots.len(), 1);
+        assert_eq!(g.s.shots[0].kind, 7);
+        assert!(g.s.players[1].dead > 0);
+        assert_eq!(g.s.players[2].hp, 100);
+        assert_eq!(raid_height(0.), 0.);
+        let h = raid_height(24.);
+        let mid = raid_height(12.);
+        let acceleration = (2. * mid - h) / 0.4_f32.powi(2);
+        assert!((acceleration - 9.80665).abs() < 0.001);
+    }
     #[test]
     fn raid_hits_beyond_old_radius_and_spares_team() {
         let mut g = trio();
