@@ -84,7 +84,7 @@ async fn main() {
         .unwrap_or(6);
     let game = Arc::new(Mutex::new(game::Game::with_level(
         bots,
-        relay_sim::Level::MeowWolf,
+        relay_sim::Level::Mall,
     )));
     let (tx, frames) = watch::channel(Frame {
         state: "{}".into(),

@@ -8,6 +8,8 @@ const IRON: u32 = 0x243239;
 pub(super) fn sign(m: &mut Mesh, z: f32, y: f32, text: &str, size: f32, color: u32) {
     for (i, c) in text.chars().enumerate() {
         let rows = match c {
+            '1' => [4, 12, 4, 4, 4, 4, 14],
+            '6' => [14, 16, 16, 30, 17, 17, 14],
             'W' => [17, 17, 17, 17, 21, 21, 10],
             'G' => [15, 16, 16, 23, 17, 17, 15],
             'C' => [15, 16, 16, 16, 16, 16, 15],

@@ -121,6 +121,8 @@ pub fn roof_height(kind: u8) -> f32 {
         17 => 1.45,
         18 => 8.,
         19 => 6.,
+        20 => 3.1,
+        21 => 11.,
         _ => 2.31,
     }
 }
@@ -157,15 +159,17 @@ pub enum Level {
     RedRocks,
     WashPark,
     MeowWolf,
+    Mall,
 }
 impl Level {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Breakwater,
         Self::Denver,
         Self::Coors,
         Self::RedRocks,
         Self::WashPark,
         Self::MeowWolf,
+        Self::Mall,
     ];
 
     pub fn name(self) -> &'static str {
@@ -176,6 +180,7 @@ impl Level {
             Self::RedRocks => "RED ROCKS",
             Self::WashPark => "WASH PARK",
             Self::MeowWolf => "MEOW WOLF",
+            Self::Mall => "16TH ST MALL",
         }
     }
     pub fn next(self) -> Self {
@@ -185,7 +190,8 @@ impl Level {
             Self::Coors => Self::RedRocks,
             Self::RedRocks => Self::WashPark,
             Self::WashPark => Self::MeowWolf,
-            Self::MeowWolf => Self::Breakwater,
+            Self::MeowWolf => Self::Mall,
+            Self::Mall => Self::Breakwater,
         }
     }
     pub fn cover(self) -> Vec<Cover> {
@@ -195,6 +201,30 @@ impl Level {
             .collect()
     }
     pub fn layout(self) -> Vec<Cover> {
+        if self == Self::Mall {
+            let mut v = Vec::new();
+            for s in [-1., 1.] {
+                // The transit corridor runs along +Z, down and right on screen.
+                for end in [-1., 1.] {
+                    v.push(Cover(V(24.5 * s, 13.5 * end), V(9.5, 9.5), 21));
+                }
+                v.push(Cover(V(27. * s, 0.), V(7., 4.), 21));
+                for (x, z, w, d, k) in [
+                    (2.7, 9., 2.6, 8.6, 20),
+                    (-6., 13., 2., 2., 8),
+                    (6., 14., 2., 2., 8),
+                    (-10.5, 8., 4., 2.6, 6),
+                    (10., 6., 3.8, 1.6, 5),
+                    (-6., 5., 2., 2., 8),
+                    (7., 0., 2., 2., 8),
+                    (13., -13., 2., 2., 8),
+                    (15., 0., 4., 1.6, 5),
+                ] {
+                    v.push(Cover(V(s * x, s * z), V(w / 2., d / 2.), k));
+                }
+            }
+            return v;
+        }
         if self == Self::Breakwater {
             return map();
         }

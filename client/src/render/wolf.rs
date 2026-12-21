@@ -11,7 +11,7 @@ fn roads() -> [(V, V, f32); 3] {
         (V(17., 0.), V(4., 11.).unit(), 11.),
     ]
 }
-fn cutaway(m: &mut Mesh, start: usize) {
+pub(super) fn cutaway(m: &mut Mesh, start: usize) {
     for v in m.0[start..].chunks_exact_mut(6) {
         v[4] += 4.;
     }

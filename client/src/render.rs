@@ -106,6 +106,7 @@ impl Mesh {
 }
 mod colorado;
 mod denver;
+mod mall;
 mod models;
 mod wolf;
 fn arena() -> Mesh {
@@ -500,6 +501,7 @@ impl Render {
             self.pools.0.clear();
             let layout = s.level.layout();
             let mut scene = match s.level {
+                Level::Mall => mall::build(&layout),
                 Level::Denver => denver::plaza(&layout),
                 Level::Breakwater => arena(),
                 _ => colorado::build(s.level, &layout),
@@ -688,7 +690,7 @@ impl Render {
         }
         g.uniform1f(
             Some(&self.cutaway),
-            if id != 0 && s.level == Level::MeowWolf {
+            if id != 0 && matches!(s.level, Level::Mall | Level::MeowWolf) {
                 1.
             } else {
                 0.

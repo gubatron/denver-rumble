@@ -76,8 +76,15 @@ fn step(walls: &[Cover], p: V, d: V, height: f32) -> V {
     }
     a.clamp()
 }
-fn spawn(team: usize, id: u32) -> V {
+fn spawn(level: Level, team: usize, id: u32) -> V {
     let k = 1. - 2. * team as f32;
+    if level == Level::Mall {
+        let slot = id % 25;
+        return V(
+            (slot % 5) as f32 * 5. - 10.,
+            -21.9 + (slot / 5) as f32 * 1.28,
+        ) * (k * SCALE);
+    }
     V(
         (-31. + (id % 3) as f32) * k,
         ((id * 7 % 25) as f32 - 12.) * 1.55 * k,
@@ -111,14 +118,18 @@ fn use_medkit(a: &mut Player) {
     a.hp = 100;
     a.stash[1] -= 1;
 }
-fn soldier(id: u32, team: usize, bot: bool, name: String) -> Player {
+fn soldier(level: Level, id: u32, team: usize, bot: bool, name: String) -> Player {
     Player {
         id,
         team,
         bot,
         name,
-        p: spawn(team, id),
-        dir: V(1. - 2. * team as f32, 0.),
+        p: spawn(level, team, id),
+        dir: if level == Level::Mall {
+            V(0., 1. - 2. * team as f32)
+        } else {
+            V(1. - 2. * team as f32, 0.)
+        },
         hp: 100,
         armor: 30,
         safe: 90,
@@ -166,7 +177,7 @@ impl Game {
         self.round += 1;
         let mut players = std::mem::take(&mut self.s.players);
         for p in &mut players {
-            *p = soldier(p.id, p.team, p.bot, p.name.clone());
+            *p = soldier(self.s.level, p.id, p.team, p.bot, p.name.clone());
         }
         let random = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -203,19 +214,30 @@ impl Game {
                 (19., -3., 9),
                 (2., 14., 9),
             ] {
-                let target = V(x, z) * SCALE;
+                let mall = self.s.level == Level::Mall;
+                let target = if mall { V(z * 0.69, x * 0.73) } else { V(x, z) } * SCALE;
                 let p = (2..=27)
-                    .flat_map(|x| (-20..=20).map(move |z| V(x as f32, z as f32) * SCALE))
+                    .flat_map(|x| {
+                        (-20..=20).map(move |z| {
+                            if mall {
+                                V(z as f32, x as f32) * SCALE
+                            } else {
+                                V(x as f32, z as f32) * SCALE
+                            }
+                        })
+                    })
                     .filter(|&p| {
-                        self.walls.iter().all(|&Cover(q, r, _)| {
-                            (p.0 - q.0).abs() > r.0 + 1. || (p.1 - q.1).abs() > r.1 + 1.
-                        }) && self.s.drops.iter().all(|d| (d.p - p).len() > 2.5)
+                        (!mall || p.1 <= 20. * SCALE)
+                            && self.walls.iter().all(|&Cover(q, r, _)| {
+                                (p.0 - q.0).abs() > r.0 + 1. || (p.1 - q.1).abs() > r.1 + 1.
+                            })
+                            && self.s.drops.iter().all(|d| (d.p - p).len() > 2.5)
                     })
                     .min_by(|a, b| (*a - target).len().total_cmp(&(*b - target).len()))
                     .expect("open supply lane");
                 for side in [-1., 1.] {
                     self.s.drops.push(DropSite {
-                        p: V(side * p.0, p.1),
+                        p: if mall { p * side } else { V(side * p.0, p.1) },
                         kind,
                         timer: 0,
                     });
@@ -305,6 +327,7 @@ impl Game {
                 self.seq += 1;
                 let id = self.seq;
                 let mut b = soldier(
+                    self.s.level,
                     id,
                     team,
                     true,
@@ -317,7 +340,9 @@ impl Game {
                         id % 100
                     ),
                 );
-                b.p.0 = if team == 0 { -30. } else { 30. } * SCALE;
+                if self.s.level != Level::Mall {
+                    b.p.0 = if team == 0 { -30. } else { 30. } * SCALE;
+                }
                 b.safe = 0;
                 self.s.players.push(b);
             }
@@ -357,6 +382,7 @@ impl Game {
             self.s.players.swap_remove(i);
         }
         self.s.players.push(soldier(
+            self.s.level,
             id,
             team,
             false,
@@ -703,7 +729,7 @@ impl Game {
             if a.dead == 0 {
                 // Preserve exact quantities, including empty magazines and unspent reloads.
                 *a = Player {
-                    p: spawn(a.team, a.id + a.kills + s.tick % 23),
+                    p: spawn(s.level, a.team, a.id + a.kills + s.tick % 23),
                     kills: a.kills,
                     saves: a.saves,
                     fuel: a.fuel,
@@ -715,7 +741,7 @@ impl Game {
                         slot: a.slot,
                         ..Default::default()
                     },
-                    ..soldier(a.id, a.team, a.bot, a.name.clone())
+                    ..soldier(s.level, a.id, a.team, a.bot, a.name.clone())
                 };
             }
             return;
@@ -1165,6 +1191,7 @@ mod tests {
             Level::RedRocks,
             Level::WashPark,
             Level::MeowWolf,
+            Level::Mall,
             Level::Breakwater,
             Level::Denver,
         ] {
@@ -1188,11 +1215,9 @@ mod tests {
             assert_eq!(g.s.drops.len(), 36);
             for d in &g.s.drops {
                 assert_eq!(surface(&g.walls, d.p), 0.);
-                assert!(
-                    g.s.drops
-                        .iter()
-                        .any(|o| o.kind == d.kind && o.p.0 == -d.p.0 && o.p.1 == d.p.1)
-                );
+                assert!(g.s.drops.iter().any(|o| o.kind == d.kind
+                    && o.p.0 == -d.p.0
+                    && o.p.1 == if level == Level::Mall { -d.p.1 } else { d.p.1 }));
             }
             for _ in 0..1200 {
                 g.tick();
