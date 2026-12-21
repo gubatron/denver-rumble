@@ -48,7 +48,7 @@ Use **Switch mode** before anyone deploys. The first deployment chooses both the
 
 Solo survival on five times the ground area of Deathmatch. Press Space during the ten-second flyover to jump, or wait for automatic release. Steer with WASD. The parachute opens automatically. Combat and jetpack controls resume on landing. Late joiners take over a surviving bot or spectate until the next round.
 
-Every minute, the safe rectangle loses ten percentage points of its original area. The final minute uses the central ten percent. The green line on the radar and ground marks the boundary. Red terrain costs 10 HP per second. A medkit can still save you while downed. Death means spectating until the next round.
+Every minute, the safe rectangle loses ten percentage points of its original area. The final minute uses the central ten percent. The green line on the radar and ground marks the boundary. Red terrain costs 10 HP per second. A medkit can still save you while downed. After elimination, use **←** and **→** to follow the previous or next survivor. The camera automatically follows another survivor if your target dies or leaves.
 
 The last survivor wins. At ten minutes, surviving players rank by kills, then remaining health plus armor. Identical results draw. Eliminated players rank by survival time, then kills. Hold Tab to see individual standings and deaths.
 
