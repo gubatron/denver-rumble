@@ -732,7 +732,7 @@ impl Client {
                 list.sort_by_key(|a| std::cmp::Reverse((a.kills, a.saves)));
                 let _ = write!(
                     hud,
-                    "<table style='color:{}'><tr><th>{} ({})</th><th>K</th><th>REV</th></tr>",
+                    "<table style='color:{}'><tr><th>{} ({})</th><th>K</th><th title=Deaths>D</th><th>REV</th></tr>",
                     rgb(TEAM[j]),
                     TEAMS[j],
                     list.len()
@@ -740,10 +740,11 @@ impl Client {
                 for a in list {
                     let _ = write!(
                         hud,
-                        "<tr><td>{}{}</td><td>{}</td><td>{}</td></tr>",
+                        "<tr><td>{}{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
                         if a.bot { "BOT " } else { "" },
                         a.name,
                         a.kills,
+                        a.deaths,
                         a.saves
                     );
                 }

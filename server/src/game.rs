@@ -449,6 +449,7 @@ impl Game {
             dir: v.fall,
             height: v.height,
         });
+        v.deaths += 1;
         v.dead = RESPAWN;
         v.moving = false;
         v.sprinting = false;
@@ -730,6 +731,7 @@ impl Game {
                 // Preserve exact quantities, including empty magazines and unspent reloads.
                 *a = Player {
                     p: spawn(s.level, a.team, a.id + a.kills + s.tick % 23),
+                    deaths: a.deaths,
                     kills: a.kills,
                     saves: a.saves,
                     fuel: a.fuel,
@@ -1097,6 +1099,17 @@ mod tests {
         assert_eq!(a.stash, [0; 4]);
         assert_eq!(a.ammo, MAGS);
         assert_eq!(a.reserve, [0, 0, 1, 1, 1, 1, 0]);
+    }
+    #[test]
+    fn deaths_survive_respawn_but_reset_each_round() {
+        let mut g = trio();
+        g.kill(0, 2);
+        for _ in 0..RESPAWN {
+            g.tick();
+        }
+        assert_eq!(g.s.players[0].deaths, 1);
+        g.reset();
+        assert_eq!(g.s.players[0].deaths, 0);
     }
     #[test]
     fn bleed_and_respawn() {

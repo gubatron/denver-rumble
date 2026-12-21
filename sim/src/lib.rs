@@ -388,6 +388,8 @@ pub struct Player {
     pub armor: i32,
     pub slot: u8,
     pub kills: u32,
+    #[serde(default)]
+    pub deaths: u32,
     pub confirm: u32,
     pub saves: u32,
     pub dead: u32,
