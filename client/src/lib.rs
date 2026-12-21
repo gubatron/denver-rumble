@@ -818,11 +818,24 @@ pub fn start() -> Result<(), JsValue> {
         }
     });
     let b = a.clone();
+    const CALLSIGN: &str = "iron-relay.callsign";
+    let storage = win().local_storage().ok().flatten();
+    if let Some(saved) = storage
+        .as_ref()
+        .and_then(|s| s.get_item(CALLSIGN).ok().flatten())
+    {
+        el("name")
+            .unchecked_into::<HtmlInputElement>()
+            .set_value(&saved);
+    }
     let ws = socket.clone();
     bind(&el("form"), "submit", move |e| {
         e.prevent_default();
         let name = el("name").unchecked_into::<HtmlInputElement>().value();
         let _ = el("deploy").set_attribute("disabled", "");
+        if let Some(s) = &storage {
+            let _ = s.set_item(CALLSIGN, name.trim());
+        }
         let _ = el("name").blur();
         if let Ok(ctx) = AudioContext::new() {
             let mut c = b.borrow_mut();
