@@ -303,6 +303,7 @@ fn fighter(m: &mut Mesh, p: &Player, t: f32, me: bool) {
         }
         b(0., 0.6, 0., 0.47, 0.04, 0.17, 0xffffff);
         b(0., 0.61, 0., 0.17, 0.04, 0.47, 0xffffff);
+        models::prone_weapon(m, p);
         models::helmet(m, q + f * 0.76, f, c);
         for v in m.0[first..].chunks_exact_mut(6) {
             v[1] += p.height;

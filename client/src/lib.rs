@@ -686,7 +686,7 @@ impl Client {
         } else if p.down > 0 && p.stash[1] > 0 {
             format!("H · USE MEDKIT · {}", clock(p.down))
         } else if p.down > 0 {
-            format!("DOWNED · CRAWL TO A MEDKIT OR ALLY · {}", clock(p.down))
+            format!("DOWNED · FIRE OR CRAWL TO A MEDKIT · {}", clock(p.down))
         } else if p.rescue > 0 {
             format!("REVIVING {}%", p.rescue * 100 / 60)
         } else if s

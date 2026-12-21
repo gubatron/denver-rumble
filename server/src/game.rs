@@ -97,7 +97,7 @@ fn pellet_damage(distance: f32) -> i32 {
 }
 fn start_reload(a: &mut Player) {
     let k = a.slot as usize;
-    if a.down != 0 || a.reserve[k] == 0 || a.ammo[k] != 0 || MAGS[k] == 0 {
+    if a.reserve[k] == 0 || a.ammo[k] != 0 || MAGS[k] == 0 {
         return;
     }
     if a.rapid > 0 {
@@ -537,7 +537,7 @@ impl Game {
     fn fire(&mut self, i: usize) {
         let a = &mut self.s.players[i];
         let k = a.slot as usize;
-        if (a.cooldown > 0 && a.rapid == 0) || a.load > 0 || a.down > 0 || a.dead > 0 {
+        if (a.cooldown > 0 && a.rapid == 0) || a.load > 0 || a.dead > 0 {
             return;
         }
         if a.ammo[k] == 0 {
@@ -552,7 +552,7 @@ impl Game {
             a.recoil = dir * (-2.);
             a.recoil_ticks = KICK_TICKS;
         }
-        let altitude = a.height;
+        let altitude = a.height - if a.down > 0 && k != 5 { 0.67 } else { 0. };
         let mut shot = Shot {
             start_h: altitude,
             end_h: 0.,
@@ -903,6 +903,10 @@ impl Game {
             use_medkit(a);
         }
         if a.down > 0 {
+            start_reload(a);
+            if cmd.fire {
+                self.fire(i);
+            }
             return;
         }
         if (use_items & 1 != 0 || a.bot) && a.stash[0] > 0 && a.armor < 100 {
@@ -1038,6 +1042,29 @@ mod tests {
         }
     }
     #[test]
+    fn wounded_fire_while_crawling_and_reload() {
+        let mut g = trio();
+        g.walls.clear();
+        g.s.players[0].down = BLEED;
+        g.s.players[0].ammo[2] = 1;
+        g.input(
+            1,
+            Input {
+                slot: 2,
+                fire: true,
+                mv: V(0., 1.),
+                aim: V(2., 0.),
+                ..Default::default()
+            },
+        );
+        g.tick();
+        assert!(g.s.players[1].hp < 100);
+        assert!(g.s.players[0].p.1 > 0.);
+        assert_eq!(g.s.players[0].down, BLEED - 1);
+        assert_eq!(g.s.players[0].load, RELOAD[2]);
+        assert!(g.s.shots[0].start_h < 0.);
+    }
+    #[test]
     fn low_limb_crawl_and_revive() {
         let mut g = trio();
         g.damage(0, 2, 1, 85, true, V(1., 0.), 2);
@@ -1052,7 +1079,7 @@ mod tests {
         );
         g.tick();
         assert!(g.s.players[0].p.0 < 0.06 && g.s.players[0].p.0 > 0.);
-        assert!(g.s.shots.is_empty());
+        assert!(!g.s.shots.is_empty());
         for _ in 0..60 {
             g.input(
                 3,

@@ -64,13 +64,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, t: f32, bob: f32) {
     }
     draw(m, BODY, q, h, f, c);
     draw(m, HEAD, q + f * 0.055, h, f, c);
-    let weapon = match p.slot {
-        2 => MG,
-        3 => SG,
-        4 => RKT,
-        5 => GRN,
-        _ => RAD,
-    };
+    let weapon = equipped(p.slot);
     let ready = if p.load > 0 { 0.25 } else { 0. };
     draw(m, weapon, q + f * 0.46 + side * 0.16, h + 0.2 - ready, f, c);
     if p.flying || (p.height > 0. && !(0..=17).any(|k| p.height == roof_height(k))) {
@@ -153,4 +147,25 @@ fn baked_models_are_visible_from_every_quadrant() {
             assert!(mesh.0.iter().all(|x| x.is_finite()));
         }
     }
+}
+
+fn equipped(slot: u8) -> &'static [Facet] {
+    match slot {
+        2 => MG,
+        3 => SG,
+        4 => RKT,
+        5 => GRN,
+        _ => RAD,
+    }
+}
+pub(super) fn prone_weapon(m: &mut Mesh, p: &Player) {
+    let f = p.dir;
+    draw(
+        m,
+        equipped(p.slot),
+        p.p + f * 0.58 + V(-f.1, f.0) * 0.55,
+        if p.load > 0 { 0.31 } else { 0.49 },
+        f,
+        TEAM[p.team],
+    );
 }
