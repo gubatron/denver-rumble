@@ -1,0 +1,896 @@
+mod music;
+mod render;
+mod sound;
+use relay_sim::*;
+use render::*;
+use std::{cell::RefCell, collections::HashSet, fmt::Write, rc::Rc};
+use wasm_bindgen::{JsCast, prelude::*};
+use web_sys::*;
+fn icon(kind: usize) -> String {
+    format!(
+        "<svg class='glyph' aria-hidden='true' viewBox='0 0 32 24'><use href='#loot{kind}'/></svg>"
+    )
+}
+// Test the on-screen silhouette, including elevation. The server still
+// checks range, spread and cover for every shot.
+fn pointed_enemy<'a>(s: &'a State, me: &Player, cam: V, delta: V) -> Option<&'a Player> {
+    let mut best = 1.;
+    let mut target = None;
+    for p in &s.players {
+        if p.team == me.team || p.dead > 0 {
+            continue;
+        }
+        let crawling = p.down > 0;
+        let error = delta - screen(p.p - cam, p.height + if crawling { 0.38 } else { 1.06 });
+        let (x, y) = if crawling { (1.03, 0.53) } else { (0.68, 0.92) };
+        let score = (error.0 / x).powi(2) + (error.1 / y).powi(2);
+        if score < best {
+            best = score;
+            target = Some(p);
+        }
+    }
+    target
+}
+#[test]
+fn cursor_selects_enemy_by_projected_height() {
+    let mut s = State::default();
+    let me = Player {
+        height: 2.31,
+        ..Default::default()
+    };
+    let p = V(5., 4.);
+    s.players = vec![
+        Player {
+            p,
+            ..Default::default()
+        },
+        Player {
+            team: 1,
+            p,
+            ..Default::default()
+        },
+        Player {
+            team: 1,
+            p,
+            height: 2.31,
+            ..Default::default()
+        },
+    ];
+    for height in [0., 2.31] {
+        let target = pointed_enemy(&s, &me, me.p, screen(p, height + 1.06)).unwrap();
+        assert_eq!(target.team, 1);
+        assert_eq!(target.height, height);
+    }
+    assert!(pointed_enemy(&s, &me, me.p, V(15., 15.)).is_none());
+}
+fn win() -> Window {
+    web_sys::window().unwrap()
+}
+fn el(id: &str) -> HtmlElement {
+    win()
+        .document()
+        .unwrap()
+        .get_element_by_id(id)
+        .unwrap()
+        .unchecked_into()
+}
+fn html(id: &str, v: &str) {
+    el(id).set_inner_html(v)
+}
+fn bind(t: &EventTarget, k: &str, mut cb: impl FnMut(Event) + 'static) {
+    let f = Closure::<dyn FnMut(Event)>::new(move |e| cb(e));
+    t.add_event_listener_with_callback(k, f.as_ref().unchecked_ref())
+        .unwrap();
+    f.forget();
+}
+fn now() -> f32 {
+    win().performance().unwrap().now() as f32 / 1000.
+}
+fn rgb(k: u32) -> String {
+    format!("#{k:06x}")
+}
+fn clock(n: u32) -> String {
+    let t = n.div_ceil(HZ);
+    format!("{:02}:{:02}", t / 60, t % 60)
+}
+// Reuse labels. Only their transforms need to change between snapshots.
+#[derive(Default)]
+struct Labels {
+    nodes: Vec<(HtmlElement, String, u32)>,
+    used: usize,
+}
+impl Labels {
+    fn show(&mut self, q: V, color: u32, name: &str, vitals: Option<(i32, i32)>) {
+        if self.nodes.len() == self.used {
+            let node: HtmlElement = win()
+                .document()
+                .unwrap()
+                .create_element("div")
+                .unwrap()
+                .unchecked_into();
+            node.set_class_name("mark");
+            el("markers").append_child(&node).unwrap();
+            self.nodes.push((node, String::new(), 0));
+        }
+        let (node, prev, col) = &mut self.nodes[self.used];
+        self.used += 1;
+        let style = node.style();
+        let _ = style.set_property(
+            "transform",
+            &format!(
+                "translate3d({:.1}px,{:.1}px,0) translate(-50%,-100%)",
+                q.0, q.1
+            ),
+        );
+        if *col != color {
+            let _ = style.set_property("color", &rgb(color));
+            *col = color
+        }
+        let text = if let Some((armor, hp)) = vitals {
+            format!(
+                "{name}<span class='shield'><i style='width:{armor}%'></i></span><span class='health'><i style='width:{hp}%'></i></span>"
+            )
+        } else {
+            name.to_string()
+        };
+        if *prev != text {
+            node.set_inner_html(&text);
+            *prev = text
+        }
+    }
+    fn finish(&mut self) {
+        for (node, _, _) in &self.nodes[self.used..] {
+            let _ = node.style().set_property("transform", "translateX(-500px)");
+        }
+        self.used = 0;
+    }
+}
+#[derive(Default)]
+struct Client {
+    id: u32,
+    s: State,
+    from: Vec<(u32, V, f32)>,
+    shells: Vec<Shell>,
+    stains: Vec<Stain>,
+    trails: Vec<Trail>,
+    received: f32,
+    keys: HashSet<String>,
+    mouse: V,
+    fire: bool,
+    slot: u8,
+    last: f32,
+    manual: bool,
+    muted: bool,
+    audio: Option<AudioContext>,
+    bank: Option<sound::Bank>,
+    labels: Labels,
+    radar_at: f32,
+    scale: f32,
+    prev_frame: f32,
+    frame_avg: f32,
+    adjust: f32,
+    cam: V,
+    span: V,
+    wh: V,
+    online: bool,
+    click: bool,
+    items: u8,
+    music: Option<music::Deck>,
+    quiet: bool,
+    kick: f32,
+    kick_start: f32,
+    kick_duration: f32,
+    no_shake: bool,
+    prev_hp: i32,
+    last_hud: String,
+}
+impl Client {
+    fn tone(&self, f: f32, d: f64) {
+        if self.muted {
+            return;
+        }
+        if let Some(ctx) = &self.audio {
+            let o = ctx.create_oscillator().unwrap();
+            let gain = ctx.create_gain().unwrap();
+            let t = ctx.current_time();
+            o.set_type(OscillatorType::Triangle);
+            o.frequency().set_value(f);
+            let _ = o
+                .frequency()
+                .exponential_ramp_to_value_at_time(f * 0.18, t + d);
+            gain.gain().set_value(0.14);
+            let _ = gain.gain().exponential_ramp_to_value_at_time(0.001, t + d);
+            let _ = o.connect_with_audio_node(&gain);
+            let _ = gain.connect_with_audio_node(&ctx.destination());
+            let _ = o.start();
+            let _ = o.stop_with_when(t + d);
+        }
+    }
+    fn manual(&mut self, v: bool) {
+        self.manual = v;
+        self.keys.clear();
+        self.fire = false;
+        self.click = false;
+        self.items = 0;
+        el("manual").set_hidden(!v);
+        win()
+            .document()
+            .unwrap()
+            .body()
+            .unwrap()
+            .set_class_name(if self.id > 0 && !v {
+                "playing"
+            } else if self.id > 0 {
+                "paused"
+            } else {
+                ""
+            });
+    }
+    fn receive(&mut self, data: String) {
+        if let Some(v) = data.strip_prefix("stains:") {
+            if let Ok(marks) = serde_json::from_str::<Vec<Stain>>(v) {
+                self.stains.extend(marks);
+            }
+            return;
+        }
+        if let Some(v) = data.strip_prefix("id:") {
+            self.id = v.parse().unwrap();
+            self.manual(false);
+            self.tone(780., 0.18);
+            return;
+        }
+        if data == "full" {
+            html("net", "MATCH FULL");
+            el("deploy").remove_attribute("disabled").unwrap();
+            return;
+        }
+        let Ok(next) = serde_json::from_str::<State>(&data) else {
+            if data != "{}" {
+                html("net", "SERVER UPDATE REQUIRED");
+                let _ = el("deploy").set_attribute("disabled", "");
+            }
+            return;
+        };
+        self.from = self
+            .s
+            .players
+            .iter()
+            .map(|p| (p.id, p.p, p.height))
+            .collect();
+        let time = now();
+        if next.tick < self.s.tick {
+            self.shells.clear();
+            self.stains.clear();
+            self.trails.clear();
+        }
+        track_smoke(&mut self.trails, &next, time);
+        self.shells.retain(|x| x.expires > time);
+        if eject(&mut self.shells, &next, self.s.tick, time, self.id)
+            && !self.no_shake
+            && self.kick * (1. - (time - self.kick_start) / self.kick_duration.max(0.01)) < 3.
+        {
+            self.kick = 3.;
+            self.kick_start = time;
+            self.kick_duration = 0.16;
+        }
+        if self.id > 0 {
+            if let Some(a) = next.players.iter().find(|x| x.id == self.id) {
+                if a.hp < self.prev_hp {
+                    self.tone(119., 0.28);
+                    let _ = el("shade")
+                        .style()
+                        .set_property("box-shadow", "inset 0 0 115px #ff3418bf");
+                } else {
+                    let _ = el("shade").style().remove_property("box-shadow");
+                }
+                self.prev_hp = a.hp;
+                if next.tick != self.s.tick && !self.no_shake {
+                    for b in next.shots.iter().filter(|x| {
+                        x.kind == 7 && 14 - x.time < next.tick.saturating_sub(self.s.tick).min(14)
+                    }) {
+                        let raid = b.p.0 >= RAID_RADIUS;
+                        let proximity = (1. - (b.end - a.p).len() / 34.).max(0.);
+                        let amp = if raid {
+                            9. + 19. * proximity
+                        } else {
+                            1.3 + 10. * proximity
+                        };
+                        let t = now();
+                        if amp
+                            >= self.kick
+                                * (1. - (t - self.kick_start) / self.kick_duration.max(0.01))
+                        {
+                            self.kick = amp;
+                            self.kick_start = t;
+                            self.kick_duration = if raid { 0.92 } else { 0.38 };
+                        }
+                    }
+                }
+                if let (Some(ctx), Some(deck)) = (&self.audio, &mut self.music) {
+                    deck.schedule(ctx, next.track, self.muted || self.quiet, next.pause > 0);
+                }
+                if !self.muted {
+                    if let (Some(ctx), Some(bank)) = (&self.audio, &self.bank) {
+                        bank.mix(ctx, &next, self.s.tick, a)
+                    }
+                }
+            }
+        } else {
+            html(
+                "population",
+                &format!(
+                    "{} / 50 PLAYERS &nbsp; · &nbsp; {} BOTS",
+                    next.humans(),
+                    next.players.len() - next.humans()
+                ),
+            );
+        }
+        if self.s.level != next.level || self.s.tick == 0 {
+            let area = match next.level {
+                Level::Denver => "02 / DOWNTOWN DENVER",
+                Level::Breakwater => "01 / HARBOR DISTRICT",
+            };
+            html(
+                "district",
+                &format!("<small>{area}</small><br>{}", next.level.name()),
+            );
+            win()
+                .document()
+                .unwrap()
+                .set_title(&format!("Iron Relay — {}", next.level.name()));
+        }
+        self.s = next;
+        self.received = now();
+    }
+    fn frame(&mut self, r: &mut Render, canvas: &HtmlCanvasElement) {
+        let t = now();
+        let w = win().inner_width().unwrap().as_f64().unwrap() as f32;
+        let h = win().inner_height().unwrap().as_f64().unwrap() as f32;
+        if w < 1. || h < 1. {
+            return;
+        }
+        // Keep DOM text at native resolution. Adapt only the 3D framebuffer.
+        let dt = t - self.prev_frame;
+        self.prev_frame = t;
+        if dt > 0. && dt < 0.25 {
+            self.frame_avg += 0.12 * (dt - self.frame_avg);
+        }
+        let max_scale = (1_800_000. / (w * h))
+            .sqrt()
+            .min(win().device_pixel_ratio() as f32)
+            .min(1.4);
+        let old = self.scale;
+        if self.wh.0 != w || self.wh.1 != h {
+            self.scale = max_scale;
+            self.adjust = t + 0.85;
+        } else if t > self.adjust {
+            if self.frame_avg > 0.023 {
+                self.scale = (self.scale * 0.8).max(max_scale * 0.58);
+            } else if self.frame_avg < 0.0175 {
+                self.scale = (self.scale + 0.05).min(max_scale);
+            }
+            self.adjust = t + 1.2;
+        }
+        if self.wh.0 != w || self.wh.1 != h || self.scale != old {
+            self.wh = V(w, h);
+            let k = self.scale;
+            canvas.set_width((w * k) as u32);
+            canvas.set_height((h * k) as u32);
+        }
+        let fade = ((t - self.received) * 15.).clamp(0., 1.);
+        let mut s = self.s.clone();
+        for p in &mut s.players {
+            if let Some((_, a, h0)) = self.from.iter().find(|(id, _, _)| *id == p.id) {
+                if (*a - p.p).len() < 4. {
+                    p.p = *a + (p.p - *a) * fade;
+                    p.height = *h0 + (p.height - *h0) * fade;
+                }
+            }
+        }
+        let me = s.players.iter().find(|p| p.id == self.id);
+        let span = if me.is_some() {
+            (h / 28.).min(w / 37.)
+        } else {
+            (h / 17.).min(w / 22.)
+        };
+        self.span = self.wh * (1. / span);
+        self.cam = if let Some(p) = me {
+            p.p
+        } else {
+            if s.level == Level::Denver {
+                V(
+                    -1.35 + (t * 0.11).cos() * 0.48,
+                    -22.7 + (t * 0.11).sin() * 0.4,
+                )
+            } else {
+                V(-2.5 + (t * 0.17).cos() * 1.9, 0.6 + (t * 0.17).sin() * 2.)
+            }
+        };
+        let mut view = self.cam;
+        if self.kick > 0. {
+            let age = t - self.kick_start;
+            let envelope = (1. - age / self.kick_duration).max(0.);
+            let shift = V((age * 119. + 0.7).sin(), (age * 94. + 1.2).sin())
+                * (self.kick * envelope * envelope);
+            view = view - unproject(shift * (1. / span));
+            for id in ["hud", "map"] {
+                let _ = el(id).style().set_property(
+                    "transform",
+                    &format!("translate({:.1}px,{:.1}px)", shift.0 * 0.6, shift.1 * 0.6),
+                );
+            }
+            if envelope == 0. {
+                self.kick = 0.;
+            }
+        }
+        r.frame(
+            &s,
+            view,
+            self.span,
+            t,
+            self.id,
+            &self.shells,
+            &self.stains,
+            &self.trails,
+        );
+        let Some(p) = me else { return };
+        if t >= self.radar_at {
+            self.radar_at = t + 0.16;
+            let mut radar = String::from(
+                "<div class=radar><svg width='100%' height='100%' viewBox='-44 -34 88 68'><g transform='matrix(.8 -.453 .6 .604 0 0)'><rect x='-34' y='-23' width='68' height='46' stroke='#abc4d5' stroke-width='.55' fill='#1c303f'/>",
+            );
+            for Cover(q, r, _) in s.level.cover() {
+                let _ = write!(
+                    radar,
+                    "<rect x='{}' y='{}' width='{}' height='{}' fill='#536773'/>",
+                    q.0 - r.0,
+                    q.1 - r.1,
+                    r.0 * 2.,
+                    r.1 * 2.
+                );
+            }
+            for d in &s.drops {
+                if d.timer == 0
+                    && (d.kind == 4
+                        || d.kind == self.slot as usize + 4
+                        || (p.down > 0 && d.kind == 1))
+                {
+                    let _ = write!(
+                        radar,
+                        "<rect x='{}' y='{}' width='2' height='2' fill='{}'/>",
+                        d.p.0 - 1.,
+                        d.p.1 - 1.,
+                        match d.kind {
+                            1 => "#7cff96",
+                            4 => "#ff8040",
+                            _ => "#ffe993",
+                        }
+                    );
+                }
+            }
+            radar.push_str("</g>");
+            for z in &s.players {
+                if z.dead > 0 || z.team != p.team && (z.p - p.p).len() > 12. {
+                    continue;
+                }
+                let q = screen(z.p, 0.);
+                let col = if z.id == self.id {
+                    0xd2ff34
+                } else {
+                    TEAM[z.team]
+                };
+                let _ = write!(
+                    radar,
+                    "<circle cx='{}' cy='{}' r='{}' fill='{}'/>",
+                    q.0,
+                    q.1,
+                    if z.id == self.id { 2.1 } else { 1.15 },
+                    rgb(col)
+                );
+                if z.down > 0 {
+                    let _ = write!(
+                        radar,
+                        "<circle cx='{}' cy='{}' r='2.3' fill='none' stroke='white' stroke-width='.5'/>",
+                        q.0, q.1
+                    );
+                }
+            }
+            radar.push_str("</svg></div>");
+            html("map", &radar);
+        }
+        el("reticle").set_class_name(if p.confirm > s.tick { "hit" } else { "" });
+        for a in &s.players {
+            if a.dead > 0 {
+                continue;
+            }
+            let q = screen(a.p - view, a.height + if a.down > 0 { 0.93 } else { 2.19 }) * span
+                + self.wh * 0.5;
+            if q.0 < -80. || q.0 > w + 80. || q.1 < 0. || q.1 > h + 40. {
+                continue;
+            }
+            let name = if a.down > 0 {
+                format!("✚ {}s", a.down.div_ceil(HZ))
+            } else if a.id == self.id {
+                "YOU".to_owned()
+            } else {
+                a.name.clone()
+            };
+            let color = if a.id == self.id {
+                0xd2ff34
+            } else {
+                TEAM[a.team]
+            };
+            self.labels.show(q, color, &name, Some((a.armor, a.hp)));
+        }
+        for d in &s.drops {
+            if d.timer > 0 {
+                continue;
+            }
+            let q = screen(d.p - view, 1.58) * span + self.wh * 0.5;
+            if q.0 < 0. || q.0 > w || q.1 < 0. || q.1 > h + 35. {
+                continue;
+            }
+            let near = (d.p - p.p).len() <= 4.;
+            if !near && d.kind < 4 {
+                continue;
+            }
+            let name = if near { LOOT[d.kind] } else { "" };
+            self.labels
+                .show(q, PICK[d.kind], &format!("{}{name}", icon(d.kind)), None);
+        }
+        self.labels.finish();
+        let _ = el("reticle").set_attribute(
+            "style",
+            &format!("left:{}px;top:{}px", self.mouse.0, self.mouse.1),
+        );
+        let mut hud = String::new();
+        let _ = write!(hud, "<div class=score>");
+        for j in 0..2 {
+            if j == 1 {
+                let _ = write!(hud, "<div><b>{}</b>TIME LEFT</div>", clock(s.left));
+            }
+            let _ = write!(
+                hud,
+                "<div style='color:{}'><b>{}</b>{} · {} PTS</div>",
+                rgb(TEAM[j]),
+                s.scores[j].kills,
+                TEAMS[j],
+                s.scores[j].points()
+            );
+        }
+        hud.push_str("</div><div class=feed>");
+        for (tick, line) in &s.feed {
+            if s.tick.saturating_sub(*tick) < 150 {
+                let _ = write!(hud, "<span>{line}</span><br>");
+            }
+        }
+        let stamina = (p.stamina * 100) / STAMINA;
+        let hue = stamina * 12 / 10;
+        let fuel = p.fuel * 100 / FUEL;
+        let jet = if p.flying {
+            "FLYING"
+        } else if p.height > 0. && (0..=8).any(|k| p.height == roof_height(k)) {
+            "HIGH GROUND"
+        } else if p.fuel == 0 {
+            "EMPTY"
+        } else {
+            "HOLD SPACE"
+        };
+        let remaining = clock(p.fuel);
+        let _ = write!(
+            hud,
+            "</div><div class='panel life'><small style='color:{}'>{} / {}</small><b>{} HP</b><div class=bar><i style='width:{}%'></i></div><div class='bar endurance'><i style='width:{stamina}%;background:hsl({hue},87%,54%)'></i></div><div class=energy>ENDURANCE {stamina}%</div><div class='bar jet'><i style='width:{fuel}%'></i></div><div class=energy>JET {remaining} · {jet}</div>ARMOR {} · {} K / {} R</div>",
+            rgb(TEAM[p.team]),
+            TEAMS[p.team],
+            p.name,
+            p.hp,
+            p.hp,
+            p.armor,
+            p.kills,
+            p.saves
+        );
+        let k = self.slot as usize;
+        let ammo = if p.load > 0 && p.slot == self.slot {
+            format!("RELOADING {:.1}", p.load as f32 / 30.)
+        } else if k == 6 && p.ammo[k] == 0 {
+            "FIND AIR RAID".into()
+        } else {
+            if k == 6 {
+                format!("{} READY", p.ammo[6])
+            } else if p.reserve[k] == 0 && p.ammo[k] == 0 {
+                "EMPTY · FIND AMMO".to_owned()
+            } else {
+                format!("{} / {} · {} SPARE", p.ammo[k], MAGS[k], p.reserve[k])
+            }
+        };
+        let _ = write!(
+            hud,
+            "<div class='panel ammo'><small>{}</small><b>{}</b>ESC HELP</div><div class=gear>",
+            ammo,
+            WEAPONS[k - 2]
+        );
+        for (index, x) in ["MG", "SG", "RKT", "GRN", "AIR"].iter().enumerate() {
+            let i = index + 2;
+            let _ = write!(hud, "<div class='{}'>", if i == k { "active" } else { "" });
+            let (packs, kind) = if i == 6 {
+                (p.ammo[6] as u16, 4)
+            } else {
+                (p.reserve[i], i + 4)
+            };
+            let _ = write!(
+                hud,
+                "<span class='packs' aria-label='{packs} {}'>{}{packs}</span>",
+                LOOT[kind],
+                icon(kind)
+            );
+            let _ = write!(hud, "<b>{}</b>{x}</div>", index + 1);
+        }
+        hud.push_str("</div>");
+        hud.push_str("<div class=stash>");
+        for (i, key) in ["Q", "H", "F", "T"].iter().enumerate() {
+            let _ = write!(
+                hud,
+                "<span title='{}' style='color:{}'><b>{key}</b>{}{}</span>",
+                LOOT[i],
+                rgb(PICK[i]),
+                icon(i),
+                p.stash[i]
+            );
+        }
+        hud.push_str("</div>");
+        let msg = if !self.online {
+            "DISCONNECTED · RELOAD TO REJOIN".into()
+        } else if p.dead > 0 {
+            format!("RESPAWN IN {}", p.dead.div_ceil(HZ))
+        } else if p.down > 0 && p.stash[1] > 0 {
+            format!("H · USE MEDKIT · {}", clock(p.down))
+        } else if p.down > 0 {
+            format!("DOWNED · CRAWL TO A MEDKIT OR ALLY · {}", clock(p.down))
+        } else if p.rescue > 0 {
+            format!("REVIVING {}%", p.rescue * 100 / 60)
+        } else if s
+            .players
+            .iter()
+            .any(|b| b.team == p.team && b.down > 0 && (p.p - b.p).len() < 2.7)
+        {
+            "HOLD E TO REVIVE".into()
+        } else if p.safe > 0 {
+            "SPAWN SHIELD".into()
+        } else if p.rapid + p.speed > 0 {
+            format!(
+                "{} {}  {}s",
+                if p.rapid > 0 { "RAPID FIRE" } else { "" },
+                if p.speed > 0 { "OVERDRIVE" } else { "" },
+                p.rapid.max(p.speed).div_ceil(HZ)
+            )
+        } else {
+            String::new()
+        };
+        if !msg.is_empty() {
+            let _ = write!(hud, "<div class=message>{msg}</div>");
+        }
+        if s.pause > 0 || self.keys.contains("Tab") {
+            let title = if s.pause > 0 {
+                format!(
+                    "{} · {} IN {}s",
+                    s.winner()
+                        .map_or("DRAW".to_owned(), |j| format!("{} WINS", TEAMS[j])),
+                    s.level.next().name(),
+                    s.pause.div_ceil(HZ)
+                )
+            } else {
+                format!("{}  /  STANDINGS", s.level.name())
+            };
+            let _ = write!(
+                hud,
+                "<div class=leader><b>{title}</b><small>♫ {} · {} BPM</small><div style='display:flex'>",
+                TRACKS[s.track].0, TRACKS[s.track].1
+            );
+            for j in 0..2 {
+                let mut list: Vec<_> = s.players.iter().filter(|a| a.team == j).collect();
+                list.sort_by_key(|a| std::cmp::Reverse((a.kills, a.saves)));
+                let _ = write!(
+                    hud,
+                    "<table style='color:{}'><tr><th>{} ({})</th><th>K</th><th>REV</th></tr>",
+                    rgb(TEAM[j]),
+                    TEAMS[j],
+                    list.len()
+                );
+                for a in list {
+                    let _ = write!(
+                        hud,
+                        "<tr><td>{}{}</td><td>{}</td><td>{}</td></tr>",
+                        if a.bot { "BOT " } else { "" },
+                        a.name,
+                        a.kills,
+                        a.saves
+                    );
+                }
+                hud.push_str("</table>");
+            }
+            hud.push_str("</div></div>");
+        }
+        if self.last_hud != hud {
+            html("hud", &hud);
+            self.last_hud = hud;
+        }
+    }
+    fn send(&mut self, ws: &WebSocket) {
+        if self.id == 0 || !self.online {
+            return;
+        }
+        let key = |k: &str| self.keys.contains(k) as i32 as f32;
+        let u = key("KeyD") - key("KeyA");
+        let v = key("KeyS") - key("KeyW");
+        let delta = (self.mouse - self.wh * 0.5) * (self.span.0 / self.wh.0);
+        let mut aim = self.cam + unproject(delta + V(0., if self.slot <= 3 { 0.86 } else { 0. }));
+        if let Some(me) = self.s.players.iter().find(|p| p.id == self.id) {
+            if let Some(enemy) = pointed_enemy(&self.s, me, self.cam, delta) {
+                aim = enemy.p;
+            }
+        }
+        let input = Input {
+            aim,
+            mv: unproject(V(u, v)),
+            fire: (self.fire || self.click) && !self.manual,
+            slot: self.slot,
+            thrust: self.keys.contains("Space"),
+            use_items: self.items,
+            sprint: key("ShiftLeft") + key("ShiftRight") > 0.,
+            help: key("KeyE") > 0.,
+        };
+        let _ = ws.send_with_str(&serde_json::to_string(&input).unwrap());
+        self.click = false;
+        self.items = 0;
+    }
+}
+#[wasm_bindgen(start)]
+pub fn start() -> Result<(), JsValue> {
+    el("version").set_text_content(Some(concat!("v", env!("CARGO_PKG_VERSION"))));
+    std::panic::set_hook(Box::new(|msg| console::error_1(&msg.to_string().into())));
+    let canvas = el("field").dyn_into::<HtmlCanvasElement>()?;
+    let mut render = Render::new(&canvas);
+    let loc = win().location();
+    let socket = WebSocket::new(&format!(
+        "{}://{}/ws",
+        if loc.protocol()? == "https:" {
+            "wss"
+        } else {
+            "ws"
+        },
+        loc.host()?
+    ))?;
+    let a = Rc::new(RefCell::new(Client {
+        slot: 2,
+        ..Default::default()
+    }));
+    let b = a.clone();
+    bind(&socket, "open", move |_| {
+        b.borrow_mut().online = true;
+        html("net", "SERVER ONLINE");
+        let _ = el("deploy").remove_attribute("disabled");
+    });
+    let b = a.clone();
+    bind(&socket, "close", move |_| {
+        b.borrow_mut().online = false;
+        html("net", "OFFLINE · RELOAD TO RECONNECT");
+        let _ = el("deploy").set_attribute("disabled", "");
+    });
+    let b = a.clone();
+    bind(&socket, "message", move |e| {
+        if let Some(data) = e.unchecked_into::<MessageEvent>().data().as_string() {
+            b.borrow_mut().receive(data)
+        }
+    });
+    let b = a.clone();
+    let ws = socket.clone();
+    bind(&el("form"), "submit", move |e| {
+        e.prevent_default();
+        let name = el("name").unchecked_into::<HtmlInputElement>().value();
+        let _ = el("deploy").set_attribute("disabled", "");
+        let _ = el("name").blur();
+        if let Ok(ctx) = AudioContext::new() {
+            let mut c = b.borrow_mut();
+            c.bank = sound::Bank::new(&ctx);
+            c.music = music::Deck::new(&ctx);
+            c.audio = Some(ctx);
+        }
+        let _ = ws.send_with_str(&format!("join:{name}"));
+    });
+    for (id, v) in [("guide", true), ("close", false)] {
+        let b = a.clone();
+        bind(&el(id), "click", move |_| b.borrow_mut().manual(v));
+    }
+    for (id, pressed) in [("keydown", true), ("keyup", false)] {
+        let b = a.clone();
+        bind(&win(), id, move |e| {
+            let e = e.unchecked_into::<KeyboardEvent>();
+            let mut a = b.borrow_mut();
+            let code = e.code();
+            if code == "Escape" && pressed && !e.repeat() {
+                let v = !a.manual;
+                a.manual(v);
+                return;
+            }
+            if a.id == 0 || a.manual {
+                return;
+            }
+            if code == "Tab" {
+                e.prevent_default()
+            }
+            if pressed {
+                if code == "Space" {
+                    e.prevent_default();
+                }
+                if !e.repeat() {
+                    a.items |= match code.as_str() {
+                        "KeyQ" => 1,
+                        "KeyH" => 2,
+                        "KeyF" => 4,
+                        "KeyT" => 8,
+                        _ => 0,
+                    };
+                }
+                if code == "KeyB" && !e.repeat() {
+                    a.quiet = !a.quiet;
+                }
+                if code == "KeyV" && !e.repeat() {
+                    a.no_shake = !a.no_shake;
+                }
+                if code == "KeyM" && !e.repeat() {
+                    a.muted = !a.muted
+                }
+                if let Some(k) = code
+                    .strip_prefix("Digit")
+                    .and_then(|s| s.parse::<u8>().ok())
+                {
+                    if (1..=5).contains(&k) {
+                        a.slot = k + 1;
+                    }
+                }
+                a.keys.insert(code);
+            } else {
+                a.keys.remove(&code);
+            }
+        });
+    }
+    let b = a.clone();
+    bind(&win(), "blur", move |_| {
+        let mut a = b.borrow_mut();
+        a.keys.clear();
+        a.items = 0;
+        a.fire = false;
+        a.click = false;
+    });
+    for k in ["mousedown", "mousemove", "mouseup"] {
+        let b = a.clone();
+        bind(&win(), k, move |e| {
+            let mut a = b.borrow_mut();
+            let e = e.unchecked_into::<MouseEvent>();
+            a.mouse = V(e.client_x() as f32, e.client_y() as f32);
+            if a.id == 0 || a.manual || e.button() != 0 {
+                return;
+            }
+            if k == "mousedown" {
+                a.fire = true;
+                a.click = true;
+            } else if k == "mouseup" {
+                a.fire = false;
+            }
+        });
+    }
+    let frame = Rc::new(RefCell::new(None::<Closure<dyn FnMut()>>));
+    let f = frame.clone();
+    *frame.borrow_mut() = Some(Closure::new(move || {
+        let mut a = a.borrow_mut();
+        a.frame(&mut render, &canvas);
+        if now() - a.last >= 0.029 || a.click {
+            a.send(&socket);
+            a.last = now();
+        }
+        let _ =
+            win().request_animation_frame(f.borrow().as_ref().unwrap().as_ref().unchecked_ref());
+    }));
+    win().request_animation_frame(frame.borrow().as_ref().unwrap().as_ref().unchecked_ref())?;
+    Ok(())
+}
