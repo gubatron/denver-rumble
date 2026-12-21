@@ -954,7 +954,9 @@ pub fn track_smoke(trails: &mut Vec<Trail>, s: &State, now: f32) {
     trails.retain(|b| now - b.impact < lifetime(b.shot.kind));
     for b in &s.shots {
         let dt = match b.kind {
+            2 | 3 => b.time as i32 - 3,
             4 | 5 => b.time as i32,
+            7 if b.p.0 >= RAID_RADIUS => b.time as i32 - 14,
             _ => continue,
         };
         let tick = s.tick.saturating_add_signed(dt);
@@ -978,6 +980,56 @@ impl Trail {
         let duration = lifetime(b.kind);
         if age >= duration {
             return;
+        }
+        if b.kind == 7 {
+            // Rings of rolling smoke from the strike, then wind and buoyancy.
+            for j in 0..82 {
+                let a = j as f32 * 2.4;
+                let f = (j as f32 / 82.).sqrt();
+                let life = age - 0.43 * f;
+                if life <= 0. {
+                    continue;
+                }
+                let expand = (life * 1.5).min(1.).sqrt();
+                let q = b.end + V(f * 9.3 * expand, 0.).rot(a) + V(0.32, 0.17 * a.cos()) * life;
+                let h = b.end_h + 0.55 + (0.55 + 0.23 * (a * 3.).cos()) * life;
+                let size = (1.9 + 0.54 * a.sin() + 0.19 * life) * expand;
+                puff(m, q, h, size, 0.72 * (1. - age / duration).powf(1.4));
+            }
+            return;
+        }
+        if b.kind == 2 || b.kind == 3 || b.kind == 4 {
+            let (barrel, width, seconds) = match b.kind {
+                2 => (1.9, 0.23, 0.42),
+                3 => (1.65, 0.42, 0.76),
+                _ => (2.02, 0.55, 0.91),
+            };
+            let life = if b.kind == 4 {
+                age + ((b.end - b.p).len() * 1.4).floor() / HZ as f32 + 2. / HZ as f32
+            } else {
+                age
+            };
+            if life >= 0. && life < seconds {
+                let f = (b.end - b.p).unit();
+                let side = V(-f.1, f.0);
+                for j in 0..4 {
+                    let a = j as f32 * 2.4 + self.impact_tick as f32;
+                    let u = life / seconds;
+                    let q = b.p
+                        + f * (barrel + u * (0.85 + 0.48 * a.cos()))
+                        + side * (0.15 + u * width * a.sin());
+                    puff(
+                        m,
+                        q,
+                        b.start_h + 1.18 + u * (0.52 + 0.2 * a.sin()),
+                        width * (0.57 + u),
+                        0.45 * (1. - u),
+                    );
+                }
+            }
+            if b.kind != 4 {
+                return;
+            }
         }
         let rocket = b.kind == 4;
         let dist = (b.end - b.p).len();
@@ -1038,4 +1090,44 @@ fn five_second_trails() {
     assert_eq!(trails.len(), 2);
     track_smoke(&mut trails, &s, 6.5);
     assert!(trails.is_empty());
+}
+
+#[test]
+fn smoke_sizes_and_lifetimes() {
+    let mut s = State {
+        tick: 50,
+        ..Default::default()
+    };
+    let shot = Shot {
+        p: V(0., 0.),
+        end: V(5., 0.),
+        start_h: 0.,
+        end_h: 0.,
+        time: 3,
+        owner: 1,
+        team: 0,
+        kind: 3,
+    };
+    s.shots = vec![shot; 8];
+    let mut v = vec![];
+    track_smoke(&mut v, &s, 1.);
+    assert_eq!(v.len(), 1);
+    let mut m = Mesh::default();
+    v[0].draw(&mut m, 1.2);
+    let muzzle = m.0.len();
+    assert!(muzzle > 0);
+    s.shots = vec![Shot {
+        kind: 7,
+        p: V(RAID_RADIUS, 0.),
+        time: 14,
+        ..shot
+    }];
+    track_smoke(&mut v, &s, 2.);
+    assert_eq!(v.len(), 1);
+    m.0.clear();
+    v[0].draw(&mut m, 3.);
+    assert!(m.0.len() > muzzle * 10);
+    s.shots.clear();
+    track_smoke(&mut v, &s, 9.);
+    assert!(v.is_empty());
 }
