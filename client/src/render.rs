@@ -100,6 +100,7 @@ impl Mesh {
 }
 mod colorado;
 mod denver;
+mod models;
 fn arena() -> Mesh {
     let mut m = Mesh::default();
     m.bx([0., -1., 0.], [220., 0.2, 220.], 0x237887);
@@ -272,7 +273,7 @@ fn fighter(m: &mut Mesh, p: &Player, t: f32, me: bool) {
     m.line(q, q + V(0.92, -0.43), 0.043, 0.77, 0x303b47);
     m.drum(q + V(0.91, -0.43), 0.044, 0.002, 0.39, 0x303b47, 10);
     let first = m.0.len();
-    if p.armor > 0 {
+    if p.armor > 0 && p.down == 0 {
         m.oriented(pt(q - f * 0.46, 1.36), [0.24, 0.16, 0.56], 0xa9ced6, f);
     }
     if p.height == 0. && p.dead == 0 && (me || p.safe > 0) {
@@ -287,81 +288,20 @@ fn fighter(m: &mut Mesh, p: &Player, t: f32, me: bool) {
     let mut b = |x, y, z, w, h, d, k| m.oriented(pt(q + f * x + r * z, y), [w, h, d], k, f);
     if crawl {
         b(0., 0.32, 0., 1.45, 0.47, 0.74, c);
-        b(0.68, 0.43, 0., 0.6, 0.51, 0.6, DARK);
+
         for s in [-1., 1.] {
             b(-0.92, 0.2, s * 0.21, 0.72, 0.35, 0.29, DARK);
             b(0.52 + s * bob * 0.25, 0.23, s * 0.55, 0.7, 0.31, 0.25, c);
         }
         b(0., 0.6, 0., 0.47, 0.04, 0.17, 0xffffff);
         b(0., 0.61, 0., 0.17, 0.04, 0.47, 0xffffff);
+        models::helmet(m, q + f * 0.76, f, c);
         for v in m.0[first..].chunks_exact_mut(6) {
             v[1] += p.height;
         }
         return;
     }
-    for s in [-1., 1.] {
-        b(s * bob * 0.21, 0.36, s * 0.21, 0.35, 0.59, 0.33, 0x2b3746);
-        b(
-            0.06 + s * bob * 0.26,
-            0.15,
-            s * 0.21,
-            0.48,
-            0.27,
-            0.34,
-            0x162331,
-        );
-        b(
-            0.22 + s * bob * 0.19,
-            0.39,
-            s * 0.21,
-            0.12,
-            0.22,
-            0.25,
-            0x556276,
-        );
-    }
-    let h = 0.98 + bob.abs() * 0.065;
-    b(0., h, 0., 0.6, 0.83, 0.78, c);
-    b(0.06, h - 0.19, 0., 0.65, 0.44, 0.81, DARK);
-    b(-0.39, h, -0.01, 0.28, 0.66, 0.62, 0x374652);
-    b(-0.5, h, 0., 0.11, 0.16, 0.56, c);
-    for s in [-1., 1.] {
-        b(0.1, h + 0.14, 0.47 * s, 0.49, 0.41, 0.28, c);
-        b(0.43, h + 0.06, 0.35 * s, 0.51, 0.28, 0.23, DARK)
-    }
-    b(0.08, h + 0.57, 0., 0.63, 0.56, 0.66, 0x182731);
-    b(0.37, h + 0.57, 0., 0.11, 0.18, 0.53, 0xffcf71);
-    b(0.03, h + 0.8, 0., 0.7, 0.28, 0.72, c);
-    b(0.04, h + 0.97, 0., 0.52, 0.12, 0.57, c);
-    b(0., h + 1.04, 0., 0.46, 0.03, 0.12, PAINT);
-    let w = [0.8, 0.57, 1.37, 1.11, 1.48, 0.35, 0.51][p.slot as usize];
-    let d = if p.slot == 4 { 0.37 } else { 0.19 };
-    b(0.54 + w * 0.5, h + 0.2, 0.15, w, d, d, 0x14212b);
-    b(
-        0.46 + w,
-        h + 0.2,
-        0.15,
-        0.16,
-        d + 0.035,
-        d + 0.035,
-        if p.slot == 4 { GOLD } else { 0x697784 },
-    );
-    if p.slot == 2 || p.slot == 3 {
-        b(0.93, h + 0.34, 0.15, 0.35, 0.14, 0.14, DARK)
-    }
-    if p.height > 0. {
-        for side in [-1., 1.] {
-            let tank = q - f * 0.50 + r * (side * 0.26);
-            m.drum(tank, 0.63, 0.93, 0.175, 0x414f5d, 8);
-            m.drum(tank, 1.35, 0.13, 0.19, GOLD, 8);
-            m.drum(tank, 0.57, 0.14, 0.14, 0x9efaff, 8);
-            if p.flying {
-                let h = 0.72 + 0.19 * (t * 51. + side).sin();
-                m.drum(tank, 0.60 - h, h, 0.105, 0x18dfff, 6);
-                m.drum(tank, 0.57 - h * 0.58, h * 0.58, 0.12, 0xe5ffff, 6);
-            }
-        }
-    }
+    models::operator(m, p, t, bob);
     if p.dead > 0 {
         // Rotate the posed model about an axis perpendicular to the impact.
         let age = (RESPAWN - p.dead) as f32 / HZ as f32;
@@ -588,73 +528,7 @@ impl Render {
             if d.timer > 0 || !visible(d.p, 2.) {
                 continue;
             }
-            let p = d.p;
-            let k = PICK[d.kind];
-            let a = V(1., 0.).rot(t * 1.7);
-            let h = 0.91 + 0.14 * (t * 3. + p.0).sin();
-            let side = V(-a.1, a.0);
-            if d.kind == 4 {
-                m.ring(p, 0.2, 0.8, 0.1, k, 10);
-                m.oriented(pt(p, h), [1.74, 0.23, 0.26], k, a);
-                m.oriented(pt(p, h), [0.37, 0.14, 1.66], k, a);
-                m.oriented(pt(p - a * 0.68, h + 0.08), [0.23, 0.16, 0.75], k, a);
-                for sign in [-1., 1.] {
-                    m.oriented(
-                        pt(p + side * (sign * 0.53), h - 0.23),
-                        [0.52, 0.22, 0.21],
-                        DARK,
-                        a,
-                    );
-                }
-                continue;
-            }
-            if d.kind >= 6 {
-                m.oriented(pt(p, 0.29), [1.16, 0.53, 0.74], 0x293644, a);
-                m.oriented(pt(p, 0.58), [1.2, 0.11, 0.78], k, a);
-                match d.kind {
-                    6 | 7 => {
-                        for n in -1..=1 {
-                            let q = p + a * (n as f32 * 0.3);
-                            let rifle = d.kind == 6;
-                            m.drum(
-                                q,
-                                0.63,
-                                if rifle { 0.54 } else { 0.34 },
-                                if rifle { 0.095 } else { 0.13 },
-                                if rifle { GOLD } else { 0xe82721 },
-                                6,
-                            );
-                            m.drum(
-                                q,
-                                if rifle { 1.17 } else { 0.64 },
-                                0.11,
-                                0.105,
-                                if rifle { DARK } else { GOLD },
-                                6,
-                            );
-                        }
-                    }
-                    8 => {
-                        m.oriented(pt(p, 0.83), [1.28, 0.26, 0.25], DARK, a);
-                        m.oriented(pt(p + a * 0.53, 0.83), [0.46, 0.41, 0.41], k, a);
-                    }
-                    _ => {
-                        for n in [-0.25, 0.25] {
-                            let q = p + a * n;
-                            m.drum(q, 0.64, 0.37, 0.2, 0x547935, 8);
-                            m.drum(q, 1.01, 0.15, 0.11, DARK, 6);
-                        }
-                    }
-                }
-                continue;
-            }
-            m.drum(p, 0.04, 0.14, 0.7, DARK, 8);
-            m.ring(p, 0.2, 0.62, 0.09, k, 8);
-            m.oriented(pt(p, h), [0.78, 0.72, 0.78], k, a);
-            m.oriented(pt(p, h + 0.38), [0.55, 0.03, 0.15], DARK, a);
-            if d.kind == 1 {
-                m.oriented(pt(p, h + 0.39), [0.15, 0.03, 0.55], DARK, a);
-            }
+            models::pickup(m, d, t);
         }
         for p in &s.players {
             if p.dead > 0 && p.hit_weapon >= 4 {
