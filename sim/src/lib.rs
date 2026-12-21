@@ -99,6 +99,15 @@ pub fn roof_height(kind: u8) -> f32 {
         6 => 2.85,
         7 => 1.65,
         8 => 3.45,
+        9 => 1.65,
+        10 => 1.18,
+        11 => 3.8,
+        12 => 2.6,
+        13 => 2.15,
+        14 => 1.25,
+        15 => 3.15,
+        16 => 1.32,
+        17 => 1.45,
         _ => 2.31,
     }
 }
@@ -126,23 +135,104 @@ pub enum Level {
     #[default]
     Breakwater,
     Denver,
+    Coors,
+    RedRocks,
+    WashPark,
 }
 impl Level {
+    pub const ALL: [Self; 5] = [
+        Self::Breakwater,
+        Self::Denver,
+        Self::Coors,
+        Self::RedRocks,
+        Self::WashPark,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Breakwater => "BREAKWATER",
             Self::Denver => "UNION STATION",
+            Self::Coors => "COORS FIELD",
+            Self::RedRocks => "RED ROCKS",
+            Self::WashPark => "WASH PARK",
         }
     }
     pub fn next(self) -> Self {
         match self {
             Self::Breakwater => Self::Denver,
-            Self::Denver => Self::Breakwater,
+            Self::Denver => Self::Coors,
+            Self::Coors => Self::RedRocks,
+            Self::RedRocks => Self::WashPark,
+            Self::WashPark => Self::Breakwater,
         }
     }
     pub fn cover(self) -> Vec<Cover> {
         if self == Self::Breakwater {
             return map();
+        }
+        if self != Self::Denver {
+            // Half layouts reflected about the north-south axis. Dimensions are full spans.
+            let mut out = Vec::new();
+            let pieces: &[(f32, f32, f32, f32, u8)] = match self {
+                Self::Coors => {
+                    out.push(Cover(V(0., -19.), V(8., 4.), 3));
+                    &[
+                        (17., -20., 18., 6., 4),
+                        (20., -12., 4., 2.6, 6),
+                        (9., -9., 2., 2., 8),
+                        (4., -6., 4., 1.6, 5),
+                        (15., -4., 2., 5., 9),
+                        (24., -2., 4., 2.5, 6),
+                        (7., 2., 3., 1.4, 9),
+                        (19., 5., 4., 1.6, 5),
+                        (12., 9., 4., 2.6, 6),
+                        (25., 11., 4.6, 2., 7),
+                        (6., 15., 4.6, 2., 7),
+                        (17., 19., 2., 2., 8),
+                        (22., 20., 2., 2., 8),
+                    ]
+                }
+                Self::RedRocks => {
+                    out.push(Cover(V(0., -18.), V(10., 4.8), 10));
+                    &[
+                        (14., -17., 4., 5., 11),
+                        (23., -13., 6., 3., 12),
+                        (18., -7., 3., 4., 11),
+                        (8., -9., 2.6, 2., 13),
+                        (3., -4., 3., 1.6, 13),
+                        (12., -1., 5., 1.5, 14),
+                        (24., 1., 3., 5., 12),
+                        (6., 5., 6., 1.5, 14),
+                        (18., 6., 6., 1.5, 14),
+                        (12., 11., 6., 1.5, 14),
+                        (24., 12., 4., 3., 11),
+                        (4., 17., 3., 3., 13),
+                        (17., 19., 6., 1.5, 14),
+                    ]
+                }
+                Self::WashPark => &[
+                    (25., -17., 2., 2., 8),
+                    (19., -12., 4., 3., 15),
+                    (10., -17., 2., 2., 8),
+                    (4., -15., 3., 1.4, 16),
+                    (13., -6., 2., 2., 8),
+                    (24., -4., 4., 1.6, 16),
+                    (7., -2., 2., 2., 17),
+                    (18., 3., 2., 2., 17),
+                    (25., 9., 2., 2., 8),
+                    (11., 9., 4., 3., 15),
+                    (4., 13., 2., 2., 8),
+                    (16., 17., 4., 1.6, 16),
+                    (22., 18., 2., 2., 8),
+                ],
+                _ => unreachable!(),
+            };
+            for side in [-1., 1.] {
+                for &(x, z, w, d, k) in pieces {
+                    out.push(Cover(V(side * x, z), V(w / 2., d / 2.), k));
+                }
+            }
+            return out;
         }
         // The station faces the pedestrian plaza. X runs along Wynkoop Street.
         let mut walls = vec![Cover(V(0., -18.5), V(8., 4.5), 3)];

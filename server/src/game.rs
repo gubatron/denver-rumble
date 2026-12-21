@@ -170,6 +170,49 @@ impl Game {
             left: ROUND,
             ..Default::default()
         };
+        if !matches!(self.s.level, Level::Denver | Level::Breakwater) {
+            // Keep paired pickups accessible when a landmark occupies a supply lane.
+            for (x, z, kind) in [
+                (26., 0., 0),
+                (13., -10., 0),
+                (7., 6., 0),
+                (27., -8., 1),
+                (10., 1., 1),
+                (21., 17., 1),
+                (16., -6., 2),
+                (8., 12., 3),
+                (2., -11., 4),
+                (24., -14., 6),
+                (18., 2., 6),
+                (7., 18., 6),
+                (23., 8., 7),
+                (5., -6., 7),
+                (15., 12., 8),
+                (8., -12., 8),
+                (19., -3., 9),
+                (2., 14., 9),
+            ] {
+                let target = V(x, z);
+                let p = (2..=27)
+                    .flat_map(|x| (-20..=20).map(move |z| V(x as f32, z as f32)))
+                    .filter(|&p| {
+                        self.walls.iter().all(|&Cover(q, r, _)| {
+                            (p.0 - q.0).abs() > r.0 + 1. || (p.1 - q.1).abs() > r.1 + 1.
+                        }) && self.s.drops.iter().all(|d| (d.p - p).len() > 2.5)
+                    })
+                    .min_by(|a, b| (*a - target).len().total_cmp(&(*b - target).len()))
+                    .expect("open supply lane");
+                for side in [-1., 1.] {
+                    self.s.drops.push(DropSite {
+                        p: V(side * p.0, p.1),
+                        kind,
+                        timer: 0,
+                    });
+                }
+            }
+            self.fill();
+            return;
+        }
         if self.s.level == Level::Denver {
             for side in [-1., 1.] {
                 for (x, z, kind) in [
@@ -270,6 +313,17 @@ impl Game {
         }
     }
     pub fn join(&mut self, name: &str) -> Option<u32> {
+        let name = if let Some((choice, call)) = name.split_once(':') {
+            if self.s.humans() == 0 {
+                if let Some(&level) = choice.parse::<usize>().ok().and_then(|i| Level::ALL.get(i)) {
+                    self.s.level = level;
+                    self.walls = level.cover();
+                }
+            }
+            call
+        } else {
+            name
+        };
         let n = self.s.humans();
         if n >= 50 {
             return None;
@@ -1034,12 +1088,43 @@ mod tests {
             g.tick();
         }
         assert!(g.s.scores.iter().any(|s| s.kills > 0));
-        for expected in [Level::Breakwater, Level::Denver] {
+        for expected in [
+            Level::Coors,
+            Level::RedRocks,
+            Level::WashPark,
+            Level::Breakwater,
+            Level::Denver,
+        ] {
             g.s.pause = 1;
             g.tick();
             assert_eq!(g.s.level, expected);
             assert_eq!(g.walls.len(), expected.cover().len());
             assert_eq!(g.s.left, ROUND);
+        }
+    }
+    #[test]
+    fn colorado_maps_are_playable() {
+        for (n, level) in Level::ALL.into_iter().enumerate().skip(2) {
+            let mut g = Game::new(6);
+            g.join(&format!("{n}:Scout")).unwrap();
+            g.join("0:Guest").unwrap();
+            assert_eq!(g.s.level, level);
+            for a in &g.s.players {
+                assert_eq!(surface(&g.walls, a.p), 0.);
+            }
+            assert_eq!(g.s.drops.len(), 36);
+            for d in &g.s.drops {
+                assert_eq!(surface(&g.walls, d.p), 0.);
+                assert!(
+                    g.s.drops
+                        .iter()
+                        .any(|o| o.kind == d.kind && o.p.0 == -d.p.0 && o.p.1 == d.p.1)
+                );
+            }
+            for _ in 0..1200 {
+                g.tick();
+            }
+            assert!(g.s.scores.iter().any(|s| s.kills > 0), "{level:?}");
         }
     }
     #[test]
