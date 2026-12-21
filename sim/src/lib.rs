@@ -334,6 +334,10 @@ pub struct Player {
     #[serde(skip)]
     pub bloody_steps: u8,
     #[serde(skip)]
+    pub recoil: V,
+    #[serde(skip)]
+    pub recoil_ticks: u32,
+    #[serde(skip)]
     pub stride: f32,
     #[serde(skip)]
     pub left_foot: bool,

@@ -266,13 +266,25 @@ impl Client {
         }
         track_smoke(&mut self.trails, &next, time);
         self.shells.retain(|x| x.expires > time);
-        if eject(&mut self.shells, &next, self.s.tick, time, self.id)
+        let shotgun = eject(&mut self.shells, &next, self.s.tick, time, self.id);
+        let rocket = next.shots.iter().any(|b| {
+            b.kind == 4
+                && b.owner == self.id
+                && next.tick.saturating_add(b.time)
+                    > self
+                        .s
+                        .tick
+                        .saturating_add(((b.end - b.p).len() * 1.4) as u32 + 2)
+        });
+        let amplitude = if rocket { 7. } else { 3. };
+        if (shotgun || rocket)
             && !self.no_shake
-            && self.kick * (1. - (time - self.kick_start) / self.kick_duration.max(0.01)) < 3.
+            && self.kick * (1. - (time - self.kick_start) / self.kick_duration.max(0.01))
+                < amplitude
         {
-            self.kick = 3.;
+            self.kick = amplitude;
             self.kick_start = time;
-            self.kick_duration = 0.16;
+            self.kick_duration = if rocket { 0.24 } else { 0.16 };
         }
         if self.id > 0 {
             if let Some(a) = next.players.iter().find(|x| x.id == self.id) {

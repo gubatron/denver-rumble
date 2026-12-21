@@ -84,6 +84,7 @@ fn spawn(team: usize, id: u32) -> V {
     )
 }
 const RELOAD: [u32; 7] = [0, 0, 57, 50, 85, 65, 0];
+const KICK_TICKS: u32 = HZ / 3;
 fn pellet_damage(distance: f32) -> i32 {
     (40. * (-0.24 * distance).exp()).round() as i32
 }
@@ -502,6 +503,10 @@ impl Game {
         a.safe = 0;
         a.cooldown = ([0, 0, 3, 27, 30, 24, 30][k] * if a.rapid > 0 { 2 } else { 3 } / 3).max(2);
         let (p, team, id, dir, aim, bot) = (a.p, a.team, a.id, a.dir, a.input.aim, a.bot);
+        if k == 4 {
+            a.recoil = dir * (-2.);
+            a.recoil_ticks = KICK_TICKS;
+        }
         let altitude = a.height;
         let mut shot = Shot {
             start_h: altitude,
@@ -764,12 +769,15 @@ impl Game {
         };
         let pace = if wants_run { pace * 1.55 } else { pace };
         let speed = if grounded || a.down > 0 { pace } else { 8.4 };
-        let pos = step(
-            &self.walls,
-            a.p,
-            cmd.mv.unit() * (speed / HZ as f32),
-            a.height,
-        );
+        // Integrate a quadratic ease-out. Keep the launch direction even if aim changes.
+        let mut movement = cmd.mv.unit() * (speed / HZ as f32);
+        if a.recoil_ticks > 0 {
+            let n = a.recoil_ticks;
+            movement = movement * (1. - n as f32 / KICK_TICKS as f32)
+                + a.recoil * ((2 * n - 1) as f32 / (KICK_TICKS * KICK_TICKS) as f32);
+            a.recoil_ticks -= 1;
+        }
+        let pos = step(&self.walls, a.p, movement, a.height);
         a.moving = (a.p - pos).len() > 0.001;
         a.sprinting = wants_run && a.moving;
         if a.sprinting {
@@ -1517,6 +1525,53 @@ mod tests {
         assert_eq!(g.stains[0].weapon, 5);
         assert_eq!(g.stains[0].dir.0, 1.);
         assert_eq!(g.stains[0].victim, g.s.players[1].id);
+    }
+    #[test]
+    fn rocket_recoil_moves_two_units_and_respects_cover() {
+        for blocked in [false, true] {
+            let mut g = trio();
+            g.walls = if blocked {
+                vec![Cover(V(-2., 0.), V(0.5, 2.), 2)]
+            } else {
+                vec![]
+            };
+            g.input(
+                1,
+                Input {
+                    fire: true,
+                    slot: 4,
+                    aim: V(9., 0.),
+                    ..Default::default()
+                },
+            );
+            g.tick();
+            g.input(
+                1,
+                Input {
+                    slot: 4,
+                    aim: V(0., 9.),
+                    ..Default::default()
+                },
+            );
+            for _ in 0..KICK_TICKS {
+                g.tick();
+            }
+            let p = g.s.players[0].p;
+            assert_eq!(p.1, 0.);
+            if blocked {
+                assert!(p.0 >= -1.06 && p.0 < -0.6);
+            } else {
+                assert!((p.0 + 2.).abs() < 0.001);
+            }
+            g.tick();
+            assert_eq!(p.0, g.s.players[0].p.0);
+        }
+        let mut g = trio();
+        let a = &mut g.s.players[0];
+        a.slot = 4;
+        a.ammo[4] = 0;
+        g.fire(0);
+        assert_eq!(g.s.players[0].recoil_ticks, 0);
     }
     #[test]
     fn footsteps_alternate_and_dry() {
