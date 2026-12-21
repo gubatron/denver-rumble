@@ -113,6 +113,9 @@ pub fn surface(walls: &[Cover], p: V) -> f32 {
 }
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Stain {
+    pub victim: u32,
+    pub team: usize,
+    pub weapon: u8,
     pub tick: u32,
     pub p: V,
     pub dir: V,
@@ -241,6 +244,7 @@ pub struct Player {
     pub sprinting: bool,
     pub exhausted: bool,
     pub fall: V,
+    pub hit_weapon: u8,
     #[serde(skip)]
     pub rest: u32,
     #[serde(skip)]

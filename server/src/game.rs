@@ -339,6 +339,9 @@ impl Game {
         v.flying = false;
         v.height = surface(&self.walls, v.p);
         Arc::make_mut(&mut self.stains).push(Stain {
+            victim: v.id,
+            team: v.team,
+            weapon: v.hit_weapon,
             tick: self.s.tick,
             p: v.p,
             dir: v.fall,
@@ -360,7 +363,16 @@ impl Game {
         }
         self.news(format!("{who}  ×  {name}"));
     }
-    fn damage(&mut self, i: usize, by: u32, team: usize, amount: i32, limb: bool, impact: V) {
+    fn damage(
+        &mut self,
+        i: usize,
+        by: u32,
+        team: usize,
+        amount: i32,
+        limb: bool,
+        impact: V,
+        weapon: u8,
+    ) {
         let p = &mut self.s.players[i];
         if p.dead > 0 || p.safe > 0 || p.team == team {
             return;
@@ -369,6 +381,7 @@ impl Game {
             a.confirm = self.s.tick + 6;
         }
         let p = &mut self.s.players[i];
+        p.hit_weapon = weapon;
         p.fall = if impact.len() > 0.001 {
             impact.unit()
         } else {
@@ -403,6 +416,7 @@ impl Game {
                     (power * (1. - 0.72 * d / r)) as i32,
                     false,
                     if d < 0.01 { shot.end - shot.p } else { offset },
+                    shot.kind,
                 )
             }
         }
@@ -517,7 +531,7 @@ impl Game {
                 if bot {
                     amount = amount * 2 / 3
                 }
-                self.damage(j, id, team, amount, limb, d);
+                self.damage(j, id, team, amount, limb, d, k as u8);
             }
         }
     }
@@ -872,7 +886,7 @@ mod tests {
     #[test]
     fn low_limb_crawl_and_revive() {
         let mut g = trio();
-        g.damage(0, 2, 1, 85, true, V(1., 0.));
+        g.damage(0, 2, 1, 85, true, V(1., 0.), 2);
         assert_eq!(g.s.players[0].down, BLEED);
         g.input(
             1,
@@ -935,7 +949,7 @@ mod tests {
     #[test]
     fn bleed_and_respawn() {
         let mut g = trio();
-        g.damage(0, 2, 1, 150, true, V(1., 0.));
+        g.damage(0, 2, 1, 150, true, V(1., 0.), 2);
         for _ in 0..BLEED - 1 {
             g.tick()
         }
@@ -991,7 +1005,7 @@ mod tests {
     fn armor_cover_and_supplies() {
         let mut g = trio();
         g.s.players[0].armor = 100;
-        g.damage(0, 2, 1, 30, false, V(1., 0.));
+        g.damage(0, 2, 1, 30, false, V(1., 0.), 2);
         assert_eq!(g.s.players[0].hp, 90);
         assert!(wall(&g.walls, V(0., 4.), V(1., 0.), 17.) < 3.);
         g.s.players[0].p = V(1., -16.);
@@ -1068,7 +1082,7 @@ mod tests {
         }
         assert_eq!(g.s.players[0].stamina, STAMINA);
         assert!(!g.s.players[0].exhausted);
-        g.damage(0, 2, 1, 90, true, V(1., 0.));
+        g.damage(0, 2, 1, 90, true, V(1., 0.), 2);
         g.input(
             1,
             Input {
@@ -1131,7 +1145,7 @@ mod tests {
     fn crawl_to_medkit() {
         let mut g = trio();
         g.s.players.truncate(1);
-        g.damage(0, 2, 1, 85, true, V(1., 0.));
+        g.damage(0, 2, 1, 85, true, V(1., 0.), 2);
         let kit = g.s.drops.iter().position(|d| d.kind == 1).unwrap();
         g.s.drops[kit].p = V(1.3, 0.);
         g.input(
@@ -1244,7 +1258,7 @@ mod tests {
         g.tick();
         assert_eq!(g.s.players[0].stash, [2, 2, 1, 1]);
         g.s.players[0].armor = 0;
-        g.damage(0, 2, 1, 85, true, V(1., 0.));
+        g.damage(0, 2, 1, 85, true, V(1., 0.), 2);
         g.input(
             1,
             Input {
@@ -1351,6 +1365,28 @@ mod tests {
             }
             assert!(g.s.players[0].p.1 >= 1.44);
         }
+    }
+    #[test]
+    fn lethal_impacts_retain_cause_and_direction() {
+        let mut g = trio();
+        g.damage(1, 1, 0, 110, false, V(0., -1.), 3);
+        assert_eq!(g.stains[0].weapon, 3);
+        assert_eq!(g.stains[0].dir.1, -1.);
+        let mut g = trio();
+        g.blast(Shot {
+            kind: 5,
+            p: V(-4., 0.),
+            end: V(0., 0.),
+            owner: 1,
+            team: 0,
+            start_h: 0.,
+            end_h: 0.,
+            time: 0,
+        });
+        assert_eq!(g.stains.len(), 1);
+        assert_eq!(g.stains[0].weapon, 5);
+        assert_eq!(g.stains[0].dir.0, 1.);
+        assert_eq!(g.stains[0].victim, g.s.players[1].id);
     }
     #[test]
     fn blood_survives_respawn_until_next_round() {
