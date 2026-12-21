@@ -28,8 +28,10 @@ pub fn radius(kind: u8) -> f32 {
         _ => RAID_RADIUS,
     }
 }
-pub const X: f32 = 34.;
-pub const Z: f32 = 23.;
+// Author scenery in the original grid. Scale horizontal dimensions only.
+pub const SCALE: f32 = 1.224_744_9; // sqrt(1.5)
+pub const X: f32 = 34. * SCALE;
+pub const Z: f32 = 23. * SCALE;
 // Keep network IDs 2–6 stable for weapon effects.
 pub const WEAPONS: [&str; 5] = [
     "Machine gun",
@@ -187,6 +189,12 @@ impl Level {
         }
     }
     pub fn cover(self) -> Vec<Cover> {
+        self.layout()
+            .into_iter()
+            .map(|Cover(q, r, k)| Cover(q * SCALE, r * SCALE, k))
+            .collect()
+    }
+    pub fn layout(self) -> Vec<Cover> {
         if self == Self::Breakwater {
             return map();
         }

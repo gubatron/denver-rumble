@@ -30,6 +30,12 @@ fn plus(a: Pt, b: Pt) -> Pt {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 impl Mesh {
+    fn scale_layout(&mut self, start: usize) {
+        for v in self.0[start..].chunks_exact_mut(6) {
+            v[0] *= SCALE;
+            v[2] *= SCALE;
+        }
+    }
     fn tri(&mut self, a: Pt, b: Pt, c: Pt, k: u32, s: f32) {
         let color = [
             (k >> 16) as f32 * s / 255.,
@@ -492,14 +498,14 @@ impl Render {
             self.walls = s.level.cover();
             self.count = 0;
             self.pools.0.clear();
-            self.base.send(
-                &self.g,
-                &match s.level {
-                    Level::Denver => denver::plaza(&self.walls),
-                    Level::Breakwater => arena(),
-                    _ => colorado::build(s.level, &self.walls),
-                },
-            );
+            let layout = s.level.layout();
+            let mut scene = match s.level {
+                Level::Denver => denver::plaza(&layout),
+                Level::Breakwater => arena(),
+                _ => colorado::build(s.level, &layout),
+            };
+            scene.scale_layout(0);
+            self.base.send(&self.g, &scene);
         }
         let m = &mut self.m;
         m.0.clear();
@@ -671,7 +677,14 @@ impl Render {
         g.clear(Gl::COLOR_BUFFER_BIT | Gl::DEPTH_BUFFER_BIT);
         g.uniform4f(Some(&self.camera), cam.0, cam.1, 2. / span.0, 2. / span.1);
         if s.level == Level::MeowWolf {
-            wolf::traffic(m, (s.tick as f32 + sub_tick) / HZ as f32, cam, span);
+            let start = m.0.len();
+            wolf::traffic(
+                m,
+                (s.tick as f32 + sub_tick) / HZ as f32,
+                cam * (1. / SCALE),
+                span * (1. / SCALE),
+            );
+            m.scale_layout(start);
         }
         g.uniform1f(
             Some(&self.cutaway),

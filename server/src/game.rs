@@ -81,7 +81,7 @@ fn spawn(team: usize, id: u32) -> V {
     V(
         (-31. + (id % 3) as f32) * k,
         ((id * 7 % 25) as f32 - 12.) * 1.55 * k,
-    )
+    ) * SCALE
 }
 const RELOAD: [u32; 7] = [0, 0, 57, 50, 85, 65, 0];
 const KICK_TICKS: u32 = HZ / 3;
@@ -203,9 +203,9 @@ impl Game {
                 (19., -3., 9),
                 (2., 14., 9),
             ] {
-                let target = V(x, z);
+                let target = V(x, z) * SCALE;
                 let p = (2..=27)
-                    .flat_map(|x| (-20..=20).map(move |z| V(x as f32, z as f32)))
+                    .flat_map(|x| (-20..=20).map(move |z| V(x as f32, z as f32) * SCALE))
                     .filter(|&p| {
                         self.walls.iter().all(|&Cover(q, r, _)| {
                             (p.0 - q.0).abs() > r.0 + 1. || (p.1 - q.1).abs() > r.1 + 1.
@@ -247,7 +247,7 @@ impl Game {
                     (2., 14., 9),
                 ] {
                     self.s.drops.push(DropSite {
-                        p: V(side * x, z),
+                        p: V(side * x, z) * SCALE,
                         kind,
                         timer: 0,
                     });
@@ -279,7 +279,7 @@ impl Game {
                 (6., 0., 0),
             ] {
                 self.s.drops.push(DropSite {
-                    p: V(x * k, z * k),
+                    p: V(x * k, z * k) * SCALE,
                     kind,
                     timer: 0,
                 });
@@ -317,7 +317,7 @@ impl Game {
                         id % 100
                     ),
                 );
-                b.p.0 = if team == 0 { -30. } else { 30. };
+                b.p.0 = if team == 0 { -30. } else { 30. } * SCALE;
                 b.safe = 0;
                 self.s.players.push(b);
             }
@@ -1134,7 +1134,7 @@ mod tests {
         g.damage(0, 2, 1, 30, false, V(1., 0.), 2);
         assert_eq!(g.s.players[0].hp, 90);
         assert!(wall(&g.walls, V(0., 4.), V(1., 0.), 17.) < 3.);
-        g.s.players[0].p = V(1., -16.);
+        g.s.players[0].p = V(1., -16.) * SCALE;
         g.tick();
         assert_eq!(g.s.players[0].ammo[6], 1);
     }

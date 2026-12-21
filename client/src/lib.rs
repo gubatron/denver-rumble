@@ -429,6 +429,7 @@ impl Client {
         } else {
             (h / 17.).min(w / 22.)
         };
+        let span = if me.is_none() { span / SCALE } else { span };
         self.span = self.wh * (1. / span);
         self.cam = if let Some(p) = me {
             p.p
@@ -441,7 +442,7 @@ impl Client {
                 Level::Denver => V(-1.35, -22.7),
                 Level::Breakwater => V(-2.5, 0.6),
             };
-            focus + V((t * 0.11).cos() * 0.48, (t * 0.11).sin() * 0.4)
+            focus * SCALE + V((t * 0.11).cos() * 0.48, (t * 0.11).sin() * 0.4)
         };
         let mut view = self.cam;
         if self.kick > 0. {
@@ -477,7 +478,7 @@ impl Client {
             let mut radar = String::from(
                 "<div class=radar><svg width='100%' height='100%' viewBox='-44 -34 88 68'><g transform='matrix(.8 -.453 .6 .604 0 0)'><rect x='-34' y='-23' width='68' height='46' stroke='#abc4d5' stroke-width='.55' fill='#1c303f'/>",
             );
-            for Cover(q, r, _) in s.level.cover() {
+            for Cover(q, r, _) in s.level.layout() {
                 let _ = write!(
                     radar,
                     "<rect x='{}' y='{}' width='{}' height='{}' fill='#536773'/>",
@@ -496,8 +497,8 @@ impl Client {
                     let _ = write!(
                         radar,
                         "<rect x='{}' y='{}' width='2' height='2' fill='{}'/>",
-                        d.p.0 - 1.,
-                        d.p.1 - 1.,
+                        d.p.0 / SCALE - 1.,
+                        d.p.1 / SCALE - 1.,
                         match d.kind {
                             1 => "#7cff96",
                             4 => "#ff8040",
@@ -511,7 +512,7 @@ impl Client {
                 if z.dead > 0 || z.team != p.team && (z.p - p.p).len() > 12. {
                     continue;
                 }
-                let q = screen(z.p, 0.);
+                let q = screen(z.p * (1. / SCALE), 0.);
                 let col = if z.id == self.id {
                     0xd2ff34
                 } else {
