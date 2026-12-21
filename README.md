@@ -6,11 +6,17 @@ A 25v25 isometric shooter for desktop browsers. Rust runs the authoritative matc
 
 ## Arenas
 
-**Union Station** opens the rotation. This stylized version of downtown Denver faces the historic station across a pedestrian plaza. Take cover behind the kiosks, fly onto a planter or cross Wynkoop Street between the parked cars.
+When the lobby is empty, use **Next Arena** on the title screen to preview a map. The first player to deploy sets the arena. Players joining later enter the same match. After each played round the server advances through the five arenas in this order.
+
+**Coors Field** opens the rotation outside the home plate gates. Play the open baseball diamond or use the ticket counters and parked cars along the street.
+
+**Red Rocks** brings the action to the amphitheatre near Morrison. Fly onto the stage, take cover behind speaker stacks, or cross the rows of benches between the sandstone formations.
+
+**Wash Park** has long sight lines across the Big Field. Volleyball nets mark the courts and do not block movement or shots. Picnic tables, shade tents and trees provide cover around the edges.
 
 **Breakwater** is a harbor terminal with narrow freight lanes, stacked cargo and long sight lines. Take the high ground on a container roof or flank through the crate rows.
 
-The server alternates arenas after each round with human players. Everyone plays the same map in one shared match.
+**Union Station** closes the rotation. This stylized version of downtown Denver faces the historic station across a pedestrian plaza. Take cover behind the kiosks, fly onto a planter or cross Wynkoop Street between the parked cars.
 
 ## Launch
 
