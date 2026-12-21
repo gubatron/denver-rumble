@@ -155,7 +155,6 @@ pub struct Stain {
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Level {
     #[default]
-    Breakwater,
     Denver,
     Coors,
     RedRocks,
@@ -164,8 +163,7 @@ pub enum Level {
     Mall,
 }
 impl Level {
-    pub const ALL: [Self; 7] = [
-        Self::Breakwater,
+    pub const ALL: [Self; 6] = [
         Self::Denver,
         Self::Coors,
         Self::RedRocks,
@@ -176,7 +174,6 @@ impl Level {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Breakwater => "BREAKWATER",
             Self::Denver => "UNION STATION",
             Self::Coors => "COORS FIELD",
             Self::RedRocks => "RED ROCKS",
@@ -187,13 +184,12 @@ impl Level {
     }
     pub fn next(self) -> Self {
         match self {
-            Self::Breakwater => Self::Denver,
             Self::Denver => Self::Coors,
             Self::Coors => Self::RedRocks,
             Self::RedRocks => Self::WashPark,
             Self::WashPark => Self::MeowWolf,
             Self::MeowWolf => Self::Mall,
-            Self::Mall => Self::Breakwater,
+            Self::Mall => Self::Denver,
         }
     }
     pub fn cover(self) -> Vec<Cover> {
@@ -227,9 +223,7 @@ impl Level {
             }
             return v;
         }
-        if self == Self::Breakwater {
-            return map();
-        }
+
         if self != Self::Denver {
             // Half layouts reflected about the north-south axis. Dimensions are full spans.
             let mut out = Vec::new();
@@ -338,31 +332,6 @@ impl Level {
         }
         walls
     }
-}
-pub fn map() -> Vec<Cover> {
-    let mut out = vec![];
-    for k in [-1., 1.] {
-        for (x, z, w, d, t) in [
-            (5., 4., 6., 2.6, 0),
-            (4., -8., 2.6, 6., 1),
-            (11., -2., 2., 2., 2),
-            (13., 8., 3., 3., 2),
-            (15., -14., 6., 3., 0),
-            (8., 16., 6., 2.6, 1),
-            (20., 2., 2.6, 6., 1),
-            (24., -8., 3., 3., 2),
-            (23., 12., 6., 2.6, 0),
-            (27., 18., 2., 2., 2),
-            (27., -17., 2.6, 6., 1),
-            (17., -7., 2., 2., 2),
-            (1., 19., 2., 2., 2),
-            (0., 12., 2., 2., 2),
-            (15., 17., 2., 2., 2),
-        ] {
-            out.push(Cover(V(k * x, k * z), V(w / 2., d / 2.), t));
-        }
-    }
-    out
 }
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 pub struct Input {

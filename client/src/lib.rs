@@ -374,13 +374,12 @@ impl Client {
         if el("district").get_attribute("data-name").as_deref() != Some(shown.name()) {
             let _ = el("district").set_attribute("data-name", shown.name());
             let area = match shown {
-                Level::Coors => "03 / 20TH & BLAKE · DENVER",
-                Level::RedRocks => "04 / MORRISON · COLORADO",
-                Level::Mall => "07 / 16TH & CALIFORNIA · DENVER",
-                Level::MeowWolf => "06 / CONVERGENCE STATION · DENVER",
-                Level::WashPark => "05 / THE BIG FIELD · DENVER",
-                Level::Denver => "02 / DOWNTOWN DENVER",
-                Level::Breakwater => "01 / HARBOR DISTRICT",
+                Level::Coors => "02 / 20TH & BLAKE · DENVER",
+                Level::RedRocks => "03 / MORRISON · COLORADO",
+                Level::Mall => "06 / 16TH & CALIFORNIA · DENVER",
+                Level::MeowWolf => "05 / CONVERGENCE STATION · DENVER",
+                Level::WashPark => "04 / THE BIG FIELD · DENVER",
+                Level::Denver => "01 / DOWNTOWN DENVER",
             };
             html(
                 "district",
@@ -475,7 +474,6 @@ impl Client {
                 Level::MeowWolf => V(-5., -4.),
                 Level::WashPark => V(-4., -27.),
                 Level::Denver => V(-1.35, -22.7),
-                Level::Breakwater => V(-2.5, 0.6),
             };
             focus * SCALE + V((t * 0.11).cos() * 0.48, (t * 0.11).sin() * 0.4)
         };

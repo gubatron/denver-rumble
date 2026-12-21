@@ -148,7 +148,7 @@ fn soldier(level: Level, id: u32, team: usize, bot: bool, name: String) -> Playe
 impl Game {
     #[cfg(test)]
     pub fn new(bots: usize) -> Self {
-        Self::with_level(bots, Level::Breakwater)
+        Self::with_level(bots, Level::Denver)
     }
     pub fn with_level(bots: usize, level: Level) -> Self {
         let mut g = Self {
@@ -193,7 +193,7 @@ impl Game {
             left: if self.s.hill { HILL_ROUND } else { ROUND },
             ..Default::default()
         };
-        if !matches!(self.s.level, Level::Denver | Level::Breakwater) {
+        if self.s.level != Level::Denver {
             // Keep paired pickups accessible when a landmark occupies a supply lane.
             for (x, z, kind) in [
                 (26., 0., 0),
@@ -279,36 +279,6 @@ impl Game {
             self.fill();
             return;
         }
-        for k in [-1., 1.] {
-            for (x, z, kind) in [
-                (24., 0., 0),
-                (11., 12., 1),
-                (10., -10., 2),
-                (16., 3., 3),
-                (1., -16., 4),
-                (19., -19., 1),
-                // Ammo routes are mirrored across the two halves.
-                (7., -3., 1),
-                (26., 6., 1),
-                (19., 8., 6),
-                (7., -14., 6),
-                (12., 0., 6),
-                (10., 6., 7),
-                (21., -12., 7),
-                (3., 9., 8),
-                (22., 17., 8),
-                (15., -3., 9),
-                (11., -19., 9),
-                (6., 0., 0),
-            ] {
-                self.s.drops.push(DropSite {
-                    p: V(x * k, z * k) * SCALE,
-                    kind,
-                    timer: 0,
-                });
-            }
-        }
-        self.fill();
     }
     fn fill(&mut self) {
         let n = self.s.humans();
@@ -1239,7 +1209,7 @@ mod tests {
     #[test]
     fn hill_clock_and_zone() {
         let mut g = Game::new(0);
-        g.join("hill:6:Ace").unwrap();
+        g.join("hill:5:Ace").unwrap();
         g.join("0:Bee").unwrap();
         assert!(g.s.hill);
         assert_eq!(g.s.left, HILL_ROUND);
@@ -1303,8 +1273,8 @@ mod tests {
         g.s.players[0].armor = 100;
         g.damage(0, 2, 1, 30, false, V(1., 0.), 2);
         assert_eq!(g.s.players[0].hp, 90);
-        assert!(wall(&g.walls, V(0., 4.), V(1., 0.), 17.) < 3.);
-        g.s.players[0].p = V(1., -16.) * SCALE;
+        assert!(wall(&g.walls, V(0., 0.), V(0., -1.), 30.) < 20.);
+        g.s.players[0].p = g.s.drops.iter().find(|d| d.kind == 4).unwrap().p;
         g.tick();
         assert_eq!(g.s.players[0].ammo[6], 1);
     }
@@ -1336,7 +1306,6 @@ mod tests {
             Level::WashPark,
             Level::MeowWolf,
             Level::Mall,
-            Level::Breakwater,
             Level::Denver,
         ] {
             g.s.pause = 1;
@@ -1348,7 +1317,7 @@ mod tests {
     }
     #[test]
     fn colorado_maps_are_playable() {
-        for (n, level) in Level::ALL.into_iter().enumerate().skip(2) {
+        for (n, level) in Level::ALL.into_iter().enumerate().skip(1) {
             let mut g = Game::new(6);
             g.join(&format!("{n}:Scout")).unwrap();
             g.join("0:Guest").unwrap();
@@ -1826,14 +1795,14 @@ mod tests {
     #[test]
     fn blood_survives_respawn_until_next_round() {
         let mut g = trio();
-        g.s.players[0].p = V(5., 4.);
-        g.s.players[0].height = roof_height(0);
+        g.s.players[0].p = g.walls.iter().find(|c|c.2==6).unwrap().0;
+        g.s.players[0].height = roof_height(6);
         g.kill(0, 2);
         for _ in 0..RESPAWN + 1 {
             g.tick();
         }
         assert_eq!(g.stains.len(), 1);
-        assert_eq!(g.stains[0].height, roof_height(0));
+        assert_eq!(g.stains[0].height, roof_height(6));
         g.reset();
         assert!(g.stains.is_empty());
     }
