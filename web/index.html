@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>Iron Relay</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="style.css"></head>
+<body><svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<path id="loot0" d="M16 1 26 5V13Q25 19 16 23Q7 19 6 13V5Z"/>
+<path id="loot1" d="M12 2H20V8H26V16H20V22H12V16H6V8H12Z"/>
+<path id="loot2" d="M2 4H10L17 12 10 20H2L9 12ZM15 4H23L30 12 23 20H15L22 12Z"/>
+<path id="loot3" d="M15 1H25L18 10H25L9 24 13 14H7Z"/>
+<g id="loot4"><path d="M1 8L6 7 4 2H8L13 7H18L12 0H17L24 7Q32 8 31 11L10 12 2 10Z"/><path id="bomb" d="M8 14L11 15 14 14 13 17Q14 21 11 24Q8 21 9 17Z"/><use href="#bomb" x="10"/></g>
+<path id="loot6" d="M1 6H6L9 8H11V5H22V7H30V10H21L19 13H16L18 19H13L11 13H9L8 18H5L6 12H1ZM12 2H20V4H12Z"/>
+<path id="loot7" d="M1 14L9 9H13L14 6H31V9H18V10H27V13H14L11 12 4 20H1Z"/>
+<path id="loot8" d="M1 7H5V9H18L21 6H26L32 11 26 16H21L18 13H12L10 19H6L7 13H5V16H1Z"/>
+<g id="loot9"><rect x="7" y="8" width="16" height="15" rx="6"/><path d="M11 2H21L27 12 24 13 19 6H11Z"/></g>
+</defs></svg><canvas id="field"></canvas><div id="shade"></div>
+<main id="home">
+<small id="version"></small>
+<header><b><svg viewBox="0 0 48 32" width="46" height="32" fill="currentColor"><path d="M0 30 14 2h9L9 30zm14 0L28 2h19l-4 8H33l-3 6h9l-7 14H22l4-8h-3l-4 8z"/></svg> IRON RELAY</b><span id="net">CONNECTING</span></header>
+<section>
+<div class="eyebrow"><i></i> TEAM DEATHMATCH</div>
+<h1>IRON<br><em>RELAY</em></h1>
+<div class="mode">25 VS 25 <u></u> 10 MIN <u></u> MOST KILLS WINS</div>
+<form id="form"><label for="name">CALLSIGN</label><input id="name" maxlength="14" autocomplete="off" placeholder="Enter callsign" aria-label="Callsign"><button id="deploy" disabled>DEPLOY <strong>❯❯</strong></button></form>
+<button id="guide"> <span>⌨</span> FIELD MANUAL &nbsp; / &nbsp; CONTROLS</button>
+</section>
+<aside><div id="district"></div><div id="population"></div></aside>
+</main>
+<div id="map"></div><div id="markers"></div><div id="hud"></div><div id="reticle"></div>
+<div id="manual" hidden><article><small>IRON RELAY &nbsp; / &nbsp; FIELD MANUAL</small><h2>CONTROLS</h2>
+<dl><dt>W A S D</dt><dd>Move or crawl · hold Shift to sprint</dd><dt>SPACE</dt><dd>Hold to fly · release to land on roofs or ground</dd><dt>MOUSE</dt><dd>Point at an enemy · hold left click to attack</dd><dt>1 – 2</dt><dd>Machine gun · shotgun</dd><dt>3 – 5</dt><dd>Rocket launcher · grenade · air raid</dd><dt>E</dt><dd>Hold near a downed ally for 2 seconds</dd><dt>Q / H</dt><dd>Armor / medkit (also while down)</dd><dt>F / T</dt><dd>Overdrive / rapid fire</dd><dt>TAB</dt><dd>Hold for team standings</dd><dt>B / V</dt><dd>Toggle music / screen shake</dd><dt>M / ESC</dt><dd>Toggle sound / field manual</dd></dl>
+<p>Ammo and supplies survive respawns and reset each round. Empty guns reload automatically. Select 5 to target a stored air raid. Friendly fire is off.</p>
+<p>A limb hit at low health can down you for 60 seconds. Crawl to a green medkit to revive yourself. Blue shows armor and red shows health. Most kills wins. Revives break ties. Every kill earns 100 points and every rescue earns 25.</p>
+<button id="close">BACK <strong>ESC</strong></button></article></div>
+<script type="module">import start from './pkg/relay.js';start();</script></body></html>
