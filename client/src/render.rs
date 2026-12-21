@@ -377,6 +377,7 @@ pub struct Render {
     camera: WebGlUniformLocation,
     tick: WebGlUniformLocation,
     cutaway: WebGlUniformLocation,
+    zone: WebGlUniformLocation,
     base: Batch,
     level: Option<Level>,
     dyns: Batch,
@@ -430,7 +431,7 @@ impl Render {
                 r#"#version 300 es
  precision highp float;
  in vec3 v; in vec3 pos; in float opacity;
- uniform float cutaway; out vec4 outColor;
+ uniform vec2 zone; uniform float cutaway; out vec4 outColor;
  void main(){
  // Smoke billboards store local coordinates and negative opacity in the color attribute.
  if(v.z<0.){
@@ -443,6 +444,12 @@ impl Render {
  vec3 c=v+(a-.5)*.036;
  c=mix(c,vec3(.064,.105,.15),.08);
  c=(c-.4)*1.13+.39;
+ if(zone.x>0. && opacity<1.5){
+    vec2 edge=abs(pos.xz)-zone;
+    float dist=max(edge.x,edge.y);
+    if(dist>0.) c=mix(c,vec3(.87,.035,.08),.34);
+    if(abs(dist)<.14)c=vec3(.35,1.,.84);
+ }
  if(opacity>1.5){
    // Screen-door cutaway keeps depth correct through stacked roads and vehicles.
    if(cutaway>0. && a>smoothstep(5.,12.,length(pos.xy))) discard;
@@ -474,6 +481,7 @@ impl Render {
             count: 0,
             level: None,
             walls: vec![],
+            zone: g.get_uniform_location(&prog, "zone").unwrap(),
             cutaway: g.get_uniform_location(&prog, "cutaway").unwrap(),
             tick: g.get_uniform_location(&prog, "tick").unwrap(),
             camera: g.get_uniform_location(&prog, "cam").unwrap(),
@@ -552,6 +560,9 @@ impl Render {
             models::pickup(m, d, t);
         }
         for p in &s.players {
+            if s.hill && p.dead == 1 {
+                continue;
+            }
             if p.dead > 0 && (p.point_blank || p.hit_weapon >= 4) {
                 continue;
             }
@@ -697,6 +708,12 @@ impl Render {
                 0.
             },
         );
+        let bounds = if s.hill && id != 0 {
+            s.zone()
+        } else {
+            V(0., 0.)
+        };
+        g.uniform2f(Some(&self.zone), bounds.0, bounds.1);
         g.uniform1f(Some(&self.tick), s.tick as f32);
         self.base.draw(g);
         g.enable(Gl::BLEND);

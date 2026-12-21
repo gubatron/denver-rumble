@@ -83,6 +83,24 @@ fn bind(t: &EventTarget, k: &str, mut cb: impl FnMut(Event) + 'static) {
         .unwrap();
     f.forget();
 }
+fn show_mode(hill: bool) {
+    let label = if hill {
+        "KING OF THE HILL"
+    } else {
+        "TEAM DEATHMATCH"
+    };
+    if el("modeName").inner_text() != label {
+        html("modeName", label);
+        html(
+            "rules",
+            if hill {
+                "10 MIN <u></u> SHRINKING ZONE <u></u> LAST TEAM WINS"
+            } else {
+                "25 VS 25 <u></u> 5 MIN <u></u> MOST KILLS WINS"
+            },
+        );
+    }
+}
 fn now() -> f32 {
     win().performance().unwrap().now() as f32 / 1000.
 }
@@ -148,6 +166,7 @@ impl Labels {
 #[derive(Default)]
 struct Client {
     preview: Option<Level>,
+    hill: bool,
     id: u32,
     s: State,
     from: Vec<(u32, V, f32)>,
@@ -341,6 +360,13 @@ impl Client {
         }
         let choosing = self.id == 0 && next.humans() == 0;
         el("choose").set_hidden(!choosing);
+        el("switchMode").set_hidden(!choosing);
+        if !choosing {
+            self.hill = next.hill;
+        }
+        if self.id == 0 {
+            show_mode(self.hill);
+        }
         if !choosing {
             self.preview = None;
         }
@@ -433,7 +459,14 @@ impl Client {
         let span = if me.is_none() { span / SCALE } else { span };
         self.span = self.wh * (1. / span);
         self.cam = if let Some(p) = me {
-            p.p
+            if s.hill && p.dead > 0 {
+                s.players
+                    .iter()
+                    .find(|a| a.team == p.team && a.dead == 0)
+                    .map_or(p.p, |a| a.p)
+            } else {
+                p.p
+            }
         } else {
             let focus = match s.level {
                 Level::Coors => V(-1.6, -22.6),
@@ -508,6 +541,17 @@ impl Client {
                         }
                     );
                 }
+            }
+            if s.hill {
+                let r = s.zone() * (1. / SCALE);
+                let _ = write!(
+                    radar,
+                    "<rect x='{}' y='{}' width='{}' height='{}' fill='none' stroke='#5dffdf' stroke-width='.8'/>",
+                    -r.0,
+                    -r.1,
+                    2. * r.0,
+                    2. * r.1
+                );
             }
             radar.push_str("</g>");
             for z in &s.players {
@@ -585,10 +629,34 @@ impl Client {
             &format!("left:{}px;top:{}px", self.mouse.0, self.mouse.1),
         );
         let mut hud = String::new();
+        if s.hill && s.pause == 0 {
+            if s.outside(p.p) && p.dead == 0 {
+                hud.push_str(
+                    "<div class='zone danger'>OUTSIDE ZONE · MOVE INWARD · −10 HP/S</div>",
+                );
+            } else {
+                let status = if s.left <= MINUTE {
+                    "FINAL ZONE".into()
+                } else {
+                    format!("ZONE SHRINKS IN {}", clock(MINUTE - s.tick % MINUTE))
+                };
+                let _ = write!(hud, "<div class=zone>KING OF THE HILL · {status}</div>");
+            }
+        }
         let _ = write!(hud, "<div class=score>");
         for j in 0..2 {
             if j == 1 {
                 let _ = write!(hud, "<div><b>{}</b>TIME LEFT</div>", clock(s.left));
+            }
+            if s.hill {
+                let _ = write!(
+                    hud,
+                    "<div style='color:{}'><b>{}</b>{} · ALIVE</div>",
+                    rgb(TEAM[j]),
+                    s.survivors(j),
+                    TEAMS[j]
+                );
+                continue;
             }
             let _ = write!(
                 hud,
@@ -681,6 +749,8 @@ impl Client {
         hud.push_str("</div>");
         let msg = if !self.online {
             "DISCONNECTED · RELOAD TO REJOIN".into()
+        } else if s.hill && p.dead > 0 {
+            "SPECTATING · NEXT ROUND TO REJOIN".into()
         } else if p.dead > 0 {
             format!("RESPAWN IN {}", p.dead.div_ceil(HZ))
         } else if p.down > 0 && p.stash[1] > 0 {
@@ -855,8 +925,20 @@ pub fn start() -> Result<(), JsValue> {
             .borrow()
             .preview
             .and_then(|l| Level::ALL.iter().position(|&x| x == l));
-        let payload = choice.map_or_else(|| format!("join:{name}"), |n| format!("join:{n}:{name}"));
+        let mode = if b.borrow().hill { "hill:" } else { "" };
+        let payload = choice.map_or_else(
+            || format!("join:{mode}{name}"),
+            |n| format!("join:{mode}{n}:{name}"),
+        );
         let _ = ws.send_with_str(&payload);
+    });
+    let b = a.clone();
+    bind(&el("switchMode"), "click", move |_| {
+        let mut c = b.borrow_mut();
+        if c.s.humans() == 0 {
+            c.hill = !c.hill;
+            show_mode(c.hill);
+        }
     });
     let b = a.clone();
     bind(&el("choose"), "click", move |_| {
