@@ -165,8 +165,62 @@ impl Labels {
         self.used = 0;
     }
 }
+// Stable ID order survives roster swaps when players join or disconnect.
+fn follow(s: &State, me: u32, current: Option<u32>, direction: i8) -> Option<u32> {
+    if !s.hill || s.pause > 0 || !s.players.iter().any(|p| p.id == me && p.dead > 0) {
+        return None;
+    }
+    let mut alive = s
+        .players
+        .iter()
+        .filter(|p| p.dead == 0)
+        .map(|p| p.id)
+        .collect::<Vec<_>>();
+    alive.sort_unstable();
+    if alive.is_empty() {
+        return None;
+    }
+    let i = match current.map(|id| alive.binary_search(&id)) {
+        None => 0,
+        Some(Ok(i)) if direction < 0 => (i + alive.len() - 1) % alive.len(),
+        Some(Ok(i)) if direction > 0 => (i + 1) % alive.len(),
+        Some(Ok(i)) => i,
+        Some(Err(i)) => i % alive.len(),
+    };
+    Some(alive[i])
+}
+#[test]
+fn spectator_cycles_survivors_and_handles_roster_changes() {
+    let mut s = State {
+        hill: true,
+        ..Default::default()
+    };
+    for id in [7, 2, 6, 4, 1] {
+        s.players.push(Player {
+            id,
+            dead: u32::from(id == 2 || id == 6),
+            ..Default::default()
+        });
+    }
+    assert_eq!(follow(&s, 2, None, 0), Some(1));
+    assert_eq!(follow(&s, 2, Some(1), -1), Some(7));
+    assert_eq!(follow(&s, 2, Some(7), 1), Some(1));
+    assert_eq!(follow(&s, 2, Some(4), 1), Some(7));
+    assert_eq!(follow(&s, 1, None, 0), None);
+    s.players.retain(|p| p.id != 4);
+    assert_eq!(follow(&s, 2, Some(4), 0), Some(7));
+    s.players[0].dead = 1;
+    assert_eq!(follow(&s, 2, Some(7), 0), Some(1));
+    assert_eq!(follow(&s, 2, Some(1), 1), Some(1));
+    s.pause = 1;
+    assert_eq!(follow(&s, 2, Some(1), 0), None);
+    s.pause = 0;
+    s.hill = false;
+    assert_eq!(follow(&s, 2, None, 0), None);
+}
 #[derive(Default)]
 struct Client {
+    watching: Option<u32>,
     preview: Option<Level>,
     hill: bool,
     id: u32,
@@ -249,6 +303,15 @@ impl Client {
                 ""
             });
     }
+    fn watch(&mut self, id: Option<u32>) {
+        if self.watching != id {
+            self.watching = id;
+            self.radar_at = 0.;
+            self.prev_hp = 0;
+            self.click = false;
+            self.items = 0;
+        }
+    }
     fn receive(&mut self, data: String) {
         if let Some(v) = data.strip_prefix("stains:") {
             if let Ok(marks) = serde_json::from_str::<Vec<Stain>>(v) {
@@ -274,6 +337,8 @@ impl Client {
             }
             return;
         };
+        self.watch(follow(&next, self.id, self.watching, 0));
+        let focus = self.watching.unwrap_or(self.id);
         self.from = self
             .s
             .players
@@ -288,10 +353,10 @@ impl Client {
         }
         track_smoke(&mut self.trails, &next, time);
         self.shells.retain(|x| x.expires > time);
-        let shotgun = eject(&mut self.shells, &next, self.s.tick, time, self.id);
+        let shotgun = eject(&mut self.shells, &next, self.s.tick, time, focus);
         let rocket = next.shots.iter().any(|b| {
             b.kind == 4
-                && b.owner == self.id
+                && b.owner == focus
                 && next.tick.saturating_add(b.time)
                     > self
                         .s
@@ -308,8 +373,8 @@ impl Client {
             self.kick_start = time;
             self.kick_duration = if rocket { 0.24 } else { 0.16 };
         }
-        if self.id > 0 {
-            if let Some(a) = next.players.iter().find(|x| x.id == self.id) {
+        if focus > 0 {
+            if let Some(a) = next.players.iter().find(|x| x.id == focus) {
                 if a.hp < self.prev_hp {
                     self.tone(119., 0.28);
                     let _ = el("shade")
@@ -442,11 +507,12 @@ impl Client {
         if self.id == 0 && s.humans() == 0 {
             s.hill = self.hill;
         }
+        let focus = self.watching.unwrap_or(self.id);
         let scale = s.scale();
         for p in &mut s.players {
             // In solo play, only the local player uses the blue material.
             if s.hill {
-                p.team = usize::from(p.id != self.id);
+                p.team = usize::from(p.id != focus);
             }
             if let Some((_, a, h0)) = self.from.iter().find(|(id, _, _)| *id == p.id) {
                 if (*a - p.p).len() < 4. {
@@ -455,7 +521,7 @@ impl Client {
                 }
             }
         }
-        let me = s.players.iter().find(|p| p.id == self.id);
+        let me = s.players.iter().find(|p| p.id == focus);
         let span = if let Some(a) = me.filter(|a| a.aboard || a.chute) {
             (h / 28.).min(w / 37.) / (1. + a.height * 0.086)
         } else if me.is_some() {
@@ -513,7 +579,7 @@ impl Client {
             self.span,
             t,
             ((t - self.received) * HZ as f32).clamp(0., 2.),
-            self.id,
+            focus,
             if preview { &[] } else { &self.shells },
             if preview { &[] } else { &self.stains },
             if preview { &[] } else { &self.trails },
@@ -536,9 +602,7 @@ impl Client {
             }
             for d in &s.drops {
                 if d.timer == 0
-                    && (d.kind == 4
-                        || d.kind == self.slot as usize + 4
-                        || (p.down > 0 && d.kind == 1))
+                    && (d.kind == 4 || d.kind == p.slot as usize + 4 || (p.down > 0 && d.kind == 1))
                 {
                     let _ = write!(
                         radar,
@@ -570,7 +634,7 @@ impl Client {
                     continue;
                 }
                 let q = screen(z.p * (1. / scale), 0.);
-                let col = if z.id == self.id {
+                let col = if z.id == focus {
                     0xd2ff34
                 } else {
                     TEAM[z.team]
@@ -580,7 +644,7 @@ impl Client {
                     "<circle cx='{}' cy='{}' r='{}' fill='{}'/>",
                     q.0,
                     q.1,
-                    if z.id == self.id { 2.1 } else { 1.15 },
+                    if z.id == focus { 2.1 } else { 1.15 },
                     rgb(col)
                 );
                 if z.down > 0 {
@@ -594,7 +658,13 @@ impl Client {
             radar.push_str("</svg></div>");
             html("map", &radar);
         }
-        el("reticle").set_class_name(if p.confirm > s.tick { "hit" } else { "" });
+        el("reticle").set_class_name(if self.watching.is_some() {
+            "watching"
+        } else if p.confirm > s.tick {
+            "hit"
+        } else {
+            ""
+        });
         for a in &s.players {
             if a.dead > 0 || a.aboard {
                 continue;
@@ -621,7 +691,7 @@ impl Client {
             } else {
                 a.name.clone()
             };
-            let color = if a.id == self.id {
+            let color = if a.id == focus {
                 0xd2ff34
             } else {
                 TEAM[a.team]
@@ -651,7 +721,7 @@ impl Client {
         );
         let mut hud = String::new();
         if s.hill && s.pause == 0 {
-            if s.outside(p.p) && p.dead == 0 {
+            if self.watching.is_none() && s.outside(p.p) && p.dead == 0 {
                 hud.push_str(
                     "<div class='zone danger'>OUTSIDE ZONE · MOVE INWARD · −10 HP/S</div>",
                 );
@@ -694,119 +764,132 @@ impl Client {
                 let _ = write!(hud, "<span>{line}</span><br>");
             }
         }
-        let stamina = (p.stamina * 100) / STAMINA;
-        let hue = stamina * 12 / 10;
-        let fuel = p.fuel * 100 / FUEL;
-        let jet = if p.flying {
-            "FLYING"
-        } else if p.height > 0. && (0..=17).any(|k| p.height == roof_height(k)) {
-            "HIGH GROUND"
-        } else if p.fuel == 0 {
-            "EMPTY"
-        } else {
-            "HOLD SPACE"
-        };
-        let remaining = clock(p.fuel);
-        let _ = write!(
-            hud,
-            "</div><div class='panel life'><small style='color:{}'>{} / {}</small><b>{} HP</b><div class=bar><i style='width:{}%'></i></div><div class='bar endurance'><i style='width:{stamina}%;background:hsl({hue},87%,54%)'></i></div><div class=energy>ENDURANCE {stamina}%</div><div class='bar jet'><i style='width:{fuel}%'></i></div><div class=energy>JET {remaining} · {jet}</div>ARMOR {} · {} K / {} R</div>",
-            rgb(TEAM[p.team]),
-            if s.hill { "SOLO" } else { TEAMS[p.team] },
-            p.name,
-            p.hp,
-            p.hp,
-            p.armor,
-            p.kills,
-            p.saves
-        );
-        let k = self.slot as usize;
-        let ammo = if p.load > 0 && p.slot == self.slot {
-            format!("RELOADING {:.1}", p.load as f32 / 30.)
-        } else if k == 6 && p.ammo[k] == 0 {
-            "FIND AIR RAID".into()
-        } else {
-            if k == 6 {
-                format!("{} READY", p.ammo[6])
-            } else if p.reserve[k] == 0 && p.ammo[k] == 0 {
-                "EMPTY · FIND AMMO".to_owned()
-            } else {
-                format!("{} / {} · {} SPARE", p.ammo[k], MAGS[k], p.reserve[k])
+        if self.watching.is_some() {
+            hud.push_str("</div>");
+            if !self.keys.contains("Tab") {
+                let _ = write!(
+                    hud,
+                    "<div class='spectator'><div><kbd>←</kbd> Previous player</div><div class='followed'><small>SPECTATING{} · {} HP</small><b>{}</b></div><div>Next player <kbd>→</kbd></div></div>",
+                    if p.bot { " BOT" } else { "" },
+                    p.hp,
+                    p.name
+                );
             }
-        };
-        let _ = write!(
-            hud,
-            "<div class='panel ammo'><small>{}</small><b>{}</b>ESC HELP</div><div class=gear>",
-            ammo,
-            WEAPONS[k - 2]
-        );
-        for (index, x) in ["MG", "SG", "RKT", "GRN", "AIR"].iter().enumerate() {
-            let i = index + 2;
-            let _ = write!(hud, "<div class='{}'>", if i == k { "active" } else { "" });
-            let (packs, kind) = if i == 6 {
-                (p.ammo[6] as u16, 4)
+        } else {
+            let stamina = (p.stamina * 100) / STAMINA;
+            let hue = stamina * 12 / 10;
+            let fuel = p.fuel * 100 / FUEL;
+            let jet = if p.flying {
+                "FLYING"
+            } else if p.height > 0. && (0..=17).any(|k| p.height == roof_height(k)) {
+                "HIGH GROUND"
+            } else if p.fuel == 0 {
+                "EMPTY"
             } else {
-                (p.reserve[i], i + 4)
+                "HOLD SPACE"
+            };
+            let remaining = clock(p.fuel);
+            let _ = write!(
+                hud,
+                "</div><div class='panel life'><small style='color:{}'>{} / {}</small><b>{} HP</b><div class=bar><i style='width:{}%'></i></div><div class='bar endurance'><i style='width:{stamina}%;background:hsl({hue},87%,54%)'></i></div><div class=energy>ENDURANCE {stamina}%</div><div class='bar jet'><i style='width:{fuel}%'></i></div><div class=energy>JET {remaining} · {jet}</div>ARMOR {} · {} K / {} R</div>",
+                rgb(TEAM[p.team]),
+                if s.hill { "SOLO" } else { TEAMS[p.team] },
+                p.name,
+                p.hp,
+                p.hp,
+                p.armor,
+                p.kills,
+                p.saves
+            );
+            let k = self.slot as usize;
+            let ammo = if p.load > 0 && p.slot == self.slot {
+                format!("RELOADING {:.1}", p.load as f32 / 30.)
+            } else if k == 6 && p.ammo[k] == 0 {
+                "FIND AIR RAID".into()
+            } else {
+                if k == 6 {
+                    format!("{} READY", p.ammo[6])
+                } else if p.reserve[k] == 0 && p.ammo[k] == 0 {
+                    "EMPTY · FIND AMMO".to_owned()
+                } else {
+                    format!("{} / {} · {} SPARE", p.ammo[k], MAGS[k], p.reserve[k])
+                }
             };
             let _ = write!(
                 hud,
-                "<span class='packs' aria-label='{packs} {}'>{}{packs}</span>",
-                LOOT[kind],
-                icon(kind)
+                "<div class='panel ammo'><small>{}</small><b>{}</b>ESC HELP</div><div class=gear>",
+                ammo,
+                WEAPONS[k - 2]
             );
-            let _ = write!(hud, "<b>{}</b>{x}</div>", index + 1);
-        }
-        hud.push_str("</div>");
-        hud.push_str("<div class=stash>");
-        for (i, key) in ["Q", "H", "F", "T"].iter().enumerate() {
-            let _ = write!(
-                hud,
-                "<span title='{}' style='color:{}'><b>{key}</b>{}{}</span>",
-                LOOT[i],
-                rgb(PICK[i]),
-                icon(i),
-                p.stash[i]
-            );
-        }
-        hud.push_str("</div>");
-        let msg = if !self.online {
-            "DISCONNECTED · RELOAD TO REJOIN".into()
-        } else if p.aboard {
-            format!(
-                "SPACE · JUMP   /   AUTO DROP IN {}s",
-                FLIGHT.saturating_sub(s.tick).div_ceil(HZ)
-            )
-        } else if p.chute {
-            "WASD · STEER PARACHUTE".into()
-        } else if s.hill && p.dead > 0 {
-            "SPECTATING · NEXT ROUND TO REJOIN".into()
-        } else if p.dead > 0 {
-            format!("RESPAWN IN {}", p.dead.div_ceil(HZ))
-        } else if p.down > 0 && p.stash[1] > 0 {
-            format!("H · USE MEDKIT · {}", clock(p.down))
-        } else if p.down > 0 {
-            format!("DOWNED · FIRE OR CRAWL TO A MEDKIT · {}", clock(p.down))
-        } else if p.rescue > 0 {
-            format!("REVIVING {}%", p.rescue * 100 / 60)
-        } else if s
-            .players
-            .iter()
-            .any(|b| b.team == p.team && b.down > 0 && (p.p - b.p).len() < 2.7)
-        {
-            "HOLD E TO REVIVE".into()
-        } else if p.safe > 0 {
-            "SPAWN SHIELD".into()
-        } else if p.rapid + p.speed > 0 {
-            format!(
-                "{} {}  {}s",
-                if p.rapid > 0 { "RAPID FIRE" } else { "" },
-                if p.speed > 0 { "OVERDRIVE" } else { "" },
-                p.rapid.max(p.speed).div_ceil(HZ)
-            )
-        } else {
-            String::new()
-        };
-        if !msg.is_empty() {
-            let _ = write!(hud, "<div class=message>{msg}</div>");
+            for (index, x) in ["MG", "SG", "RKT", "GRN", "AIR"].iter().enumerate() {
+                let i = index + 2;
+                let _ = write!(hud, "<div class='{}'>", if i == k { "active" } else { "" });
+                let (packs, kind) = if i == 6 {
+                    (p.ammo[6] as u16, 4)
+                } else {
+                    (p.reserve[i], i + 4)
+                };
+                let _ = write!(
+                    hud,
+                    "<span class='packs' aria-label='{packs} {}'>{}{packs}</span>",
+                    LOOT[kind],
+                    icon(kind)
+                );
+                let _ = write!(hud, "<b>{}</b>{x}</div>", index + 1);
+            }
+            hud.push_str("</div>");
+            hud.push_str("<div class=stash>");
+            for (i, key) in ["Q", "H", "F", "T"].iter().enumerate() {
+                let _ = write!(
+                    hud,
+                    "<span title='{}' style='color:{}'><b>{key}</b>{}{}</span>",
+                    LOOT[i],
+                    rgb(PICK[i]),
+                    icon(i),
+                    p.stash[i]
+                );
+            }
+            hud.push_str("</div>");
+            let msg = if !self.online {
+                "DISCONNECTED · RELOAD TO REJOIN".into()
+            } else if p.aboard {
+                format!(
+                    "SPACE · JUMP   /   AUTO DROP IN {}s",
+                    FLIGHT.saturating_sub(s.tick).div_ceil(HZ)
+                )
+            } else if p.chute {
+                "WASD · STEER PARACHUTE".into()
+            } else if s.hill && p.dead > 0 {
+                "SPECTATING · NEXT ROUND TO REJOIN".into()
+            } else if p.dead > 0 {
+                format!("RESPAWN IN {}", p.dead.div_ceil(HZ))
+            } else if p.down > 0 && p.stash[1] > 0 {
+                format!("H · USE MEDKIT · {}", clock(p.down))
+            } else if p.down > 0 {
+                format!("DOWNED · FIRE OR CRAWL TO A MEDKIT · {}", clock(p.down))
+            } else if p.rescue > 0 {
+                format!("REVIVING {}%", p.rescue * 100 / 60)
+            } else if s
+                .players
+                .iter()
+                .any(|b| b.team == p.team && b.down > 0 && (p.p - b.p).len() < 2.7)
+            {
+                "HOLD E TO REVIVE".into()
+            } else if p.safe > 0 {
+                "SPAWN SHIELD".into()
+            } else if p.rapid + p.speed > 0 {
+                format!(
+                    "{} {}  {}s",
+                    if p.rapid > 0 { "RAPID FIRE" } else { "" },
+                    if p.speed > 0 { "OVERDRIVE" } else { "" },
+                    p.rapid.max(p.speed).div_ceil(HZ)
+                )
+            } else {
+                String::new()
+            };
+            if !msg.is_empty() {
+                let _ = write!(hud, "<div class=message>{msg}</div>");
+            }
         }
         if s.pause > 0 || self.keys.contains("Tab") {
             let title = if s.pause > 0 {
@@ -837,7 +920,7 @@ impl Client {
                         let _ = write!(
                             hud,
                             "<tr style='color:{}'><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-                            if a.id == p.id {
+                            if a.id == self.id {
                                 "#d2ff34"
                             } else if a.dead > 0 {
                                 "#9aabba"
@@ -1038,6 +1121,19 @@ pub fn start() -> Result<(), JsValue> {
                 return;
             }
             if a.id == 0 || a.manual {
+                return;
+            }
+            if a.watching.is_some() && matches!(code.as_str(), "ArrowLeft" | "ArrowRight") {
+                e.prevent_default();
+                if pressed && !e.repeat() {
+                    let id = follow(
+                        &a.s,
+                        a.id,
+                        a.watching,
+                        if code == "ArrowLeft" { -1 } else { 1 },
+                    );
+                    a.watch(id);
+                }
                 return;
             }
             if code == "Tab" {

@@ -45,3 +45,9 @@ aside{position:absolute;right:5vw;bottom:6vh;text-align:right;font:normal 44px/1
 .zone.danger{background:#ae182d;color:#fff}
 .leader:has(tr:nth-child(19)) td{padding:1px 6px;font-size:min(1.95vh,12px)}
 @media(max-width:700px){.credit{font-size:12px;margin:0}header b{gap:5px}}
+.playing #reticle.watching{display:none}
+.spectator{position:absolute;bottom:5vh;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:24px;white-space:nowrap;padding:15px 22px;background:#07111bf5;border:1px solid #ffffff38;border-top:3px solid var(--acid);box-shadow:0 6px 24px #07111b55}
+.spectator kbd{display:inline-block;color:var(--acid);border:1px solid #d2ff3477;padding:2px 7px;border-radius:4px;background:#d2ff3410;font:bold 20px system-ui;vertical-align:middle}
+.followed{text-align:center;border-inline:1px solid #ffffff30;min-width:165px;padding:0 20px}
+.followed b{display:block;font:24px var(--display);letter-spacing:1.5px;margin-top:3px}
+@media(max-width:730px){.spectator{font-size:10px;letter-spacing:0;gap:8px;padding:10px}.followed{padding:0 7px;min-width:110px}.spectator kbd{display:block;text-align:center}.followed b{font-size:18px}}
