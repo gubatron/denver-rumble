@@ -5,7 +5,9 @@ pub const MINUTE: u32 = 60 * HZ;
 pub const HILL_ROUND: u32 = 10 * MINUTE;
 pub const ROUND: u32 = 300 * HZ;
 pub const BLEED: u32 = 60 * HZ;
-pub const INTERMISSION: u32 = 60 * HZ;
+/// Break after a Deathmatch, and after King of the Hill.
+pub const INTERMISSION: u32 = 30 * HZ;
+pub const HILL_INTERMISSION: u32 = 60 * HZ;
 pub const FUEL: u32 = 120 * HZ;
 pub const ALTITUDE: f32 = 4.;
 pub const RAID_TICKS: u32 = 24;

@@ -496,7 +496,7 @@ dependencies = [
 
 [[package]]
 name = "rumble-client"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "js-sys",
  "rumble-sim",
@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "rumble-server"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "axum",
  "futures-util",
@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "rumble-sim"
-version = "0.1.28"
+version = "0.1.29"
 dependencies = [
  "serde",
 ]

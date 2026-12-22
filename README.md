@@ -78,7 +78,7 @@ The last survivor wins. At ten minutes, surviving players rank by kills, then re
 
 ### Team Deathmatch
 
-One five-minute round, 25 per team, followed by a 60-second results break and automatic restart. Incoming humans join the smaller human roster, replacing bots first. By default bots maintain at least six combatants per side and can fill an odd slot. Set RUMBLE_BOTS=0 for a human-only match or RUMBLE_BOTS=25 for full teams. Bots score normally. Humans are never switched during a match.
+One five-minute round, 25 per team, followed by a 30-second results break (60 seconds in King of the Hill) and automatic restart. Incoming humans join the smaller human roster, replacing bots first. By default bots maintain at least six combatants per side and can fill an odd slot. Set RUMBLE_BOTS=0 for a human-only match or RUMBLE_BOTS=25 for full teams. Bots score normally. Humans are never switched during a match.
 
 Kills decide the winner. If tied, more revives wins. Equal kills and revives means a draw. Team points are shown separately (100 per kill, 25 per revive). Friendly fire and self-damage are off. Downing alone does not score a kill.
 

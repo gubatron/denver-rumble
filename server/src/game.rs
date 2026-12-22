@@ -1291,7 +1291,11 @@ impl Game {
         let elimination = self.s.hill && self.s.players.len() > 1 && self.s.alive() <= 1;
         if self.s.left == 0 || elimination {
             self.s.shots.clear();
-            self.s.pause = INTERMISSION;
+            self.s.pause = if self.s.hill {
+                HILL_INTERMISSION
+            } else {
+                INTERMISSION
+            };
         }
     }
 }
@@ -1785,7 +1789,7 @@ mod tests {
             assert!((area(g.s.zone()) / full - (1. - 0.1 * minute.min(9) as f32)).abs() < 0.001);
         }
         assert_eq!(g.s.left, 0);
-        assert_eq!(g.s.pause, INTERMISSION);
+        assert_eq!(g.s.pause, HILL_INTERMISSION);
     }
     #[test]
     fn hill_elimination_and_zone_damage() {
@@ -1804,7 +1808,7 @@ mod tests {
         g.kill(1, 1);
         g.tick();
         assert_eq!(g.s.victor().unwrap().id, 1);
-        assert_eq!(g.s.pause, INTERMISSION);
+        assert_eq!(g.s.pause, HILL_INTERMISSION);
     }
     #[test]
     fn five_minutes_and_tiebreak() {
@@ -1818,7 +1822,7 @@ mod tests {
             g.tick()
         }
         assert_eq!(g.s.left, 0);
-        assert_eq!(g.s.pause, 60 * HZ);
+        assert_eq!(g.s.pause, 30 * HZ);
         let track = g.s.track;
         for _ in 0..INTERMISSION {
             g.tick()
