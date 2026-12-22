@@ -1,13 +1,19 @@
 // The announcer. Recorded lines live in web/voice, see client/assets/announcer.py.
-use web_sys::{AudioContext, AudioNode, HtmlAudioElement};
+use std::{cell::RefCell, rc::Rc};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioNode, Response};
 /// Lines for 2 to 10 kills in a row, then the two extras, then the deaths.
 const LINES: usize = DEATHS + 24;
 const DEATHS: usize = 11;
 const UNSTOPPABLE: usize = 9;
 pub const INVINCIBLE: usize = 10;
+type Clips = Rc<RefCell<Vec<Option<AudioBuffer>>>>;
+/// Lines are decoded up front, because phones only let an audio element start
+/// during a tap.
 pub struct Announcer {
-    lines: Vec<HtmlAudioElement>,
-    speaking: usize,
+    clips: Clips,
+    to: AudioNode,
+    speaking: Option<AudioBufferSourceNode>,
 }
 /// The line for a streak. Past ten there is one line for everything.
 pub fn line(streak: u32) -> Option<usize> {
@@ -47,37 +53,61 @@ impl Jokes {
         (DEATHS + n, text.unwrap_or_default())
     }
 }
-impl Announcer {
-    /// `to` is the shared limiter, so gunfire dips while the announcer shouts.
-    pub fn new(ctx: &AudioContext, to: &AudioNode) -> Option<Self> {
-        let lines = (0..LINES)
-            .map(|n| {
-                let a = HtmlAudioElement::new_with_src(&file(n)).ok()?;
-                a.set_preload("auto");
-                let source = ctx.create_media_element_source(&a).ok()?;
-                source.connect_with_audio_node(to).ok()?;
-                Some(a)
-            })
-            .collect::<Option<_>>()?;
-        Some(Self { lines, speaking: 0 })
-    }
-    /// A new line cuts off the previous one.
-    pub fn say(&mut self, line: usize) {
-        let _ = self.lines[self.speaking].pause();
-        self.speaking = line;
-        let a = &self.lines[line];
-        a.set_current_time(0.);
-        if let Ok(playing) = a.play() {
-            // A line cut short rejects its promise. That is expected.
-            let ignore = wasm_bindgen::closure::Closure::once_into_js(|| {});
-            let _ = js_sys::Reflect::get(&playing, &"catch".into())
-                .ok()
-                .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
-                .and_then(|f| f.call1(&playing, &ignore).ok());
+fn load(ctx: &AudioContext, clips: &Clips, n: usize) {
+    let (ctx, clips) = (ctx.clone(), clips.clone());
+    let decode = Closure::once_into_js(move |bytes: JsValue| {
+        let keep = Closure::once_into_js(move |clip: JsValue| {
+            clips.borrow_mut()[n] = clip.dyn_into().ok();
+        });
+        if let Ok(p) = ctx.decode_audio_data(bytes.unchecked_ref()) {
+            then(&p, &keep);
         }
+    });
+    let read = Closure::once_into_js(move |r: JsValue| {
+        if let Ok(p) = r.unchecked_into::<Response>().array_buffer() {
+            then(&p, &decode);
+        }
+    });
+    if let Some(w) = web_sys::window() {
+        then(&w.fetch_with_str(&file(n)), &read);
     }
 }
-use wasm_bindgen::JsCast;
+/// A line that fails to load is skipped, so failures are ignored.
+fn then(p: &js_sys::Promise, f: &JsValue) {
+    let ignore = Closure::once_into_js(|| {});
+    let _ = js_sys::Reflect::get(p, &"then".into())
+        .ok()
+        .and_then(|g| g.dyn_into::<js_sys::Function>().ok())
+        .and_then(|g| g.call2(p, f, &ignore).ok());
+}
+impl Announcer {
+    /// `to` is the shared limiter, so gunfire dips while the announcer shouts.
+    pub fn new(ctx: &AudioContext, to: &AudioNode) -> Self {
+        let clips = Rc::new(RefCell::new(vec![None; LINES]));
+        for n in 0..LINES {
+            load(ctx, &clips, n);
+        }
+        Self {
+            clips,
+            to: to.clone(),
+            speaking: None,
+        }
+    }
+    /// A new line cuts off the previous one.
+    pub fn say(&mut self, ctx: &AudioContext, line: usize) {
+        if let Some(old) = self.speaking.take() {
+            let _ = old.disconnect();
+        }
+        let clips = self.clips.borrow();
+        let (Some(clip), Ok(source)) = (&clips[line], ctx.create_buffer_source()) else {
+            return;
+        };
+        source.set_buffer(Some(clip));
+        let _ = source.connect_with_audio_node(&self.to);
+        let _ = source.start();
+        self.speaking = Some(source);
+    }
+}
 #[test]
 fn every_streak_has_a_recorded_line() {
     assert_eq!(line(1), None);
