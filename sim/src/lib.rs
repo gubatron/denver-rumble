@@ -205,9 +205,10 @@ pub enum Level {
     ArtMuseum,
     CasaBonita,
     Colfax,
+    Airport,
 }
 impl Level {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Denver,
         Self::Coors,
         Self::RedRocks,
@@ -223,6 +224,7 @@ impl Level {
         Self::ArtMuseum,
         Self::CasaBonita,
         Self::Colfax,
+        Self::Airport,
     ];
 
     pub fn name(self) -> &'static str {
@@ -242,6 +244,7 @@ impl Level {
             Self::ArtMuseum => "ART MUSEUM",
             Self::CasaBonita => "CASA BONITA",
             Self::Colfax => "COLFAX AVENUE",
+            Self::Airport => "DENVER AIRPORT",
         }
     }
     pub fn next(self) -> Self {

@@ -1,4 +1,6 @@
 use super::*;
+mod airport;
+mod airport_huge;
 mod art_museum;
 mod art_museum_huge;
 mod casa_bonita;
@@ -67,6 +69,7 @@ pub fn scene(level: Level, huge: bool) -> Option<Scene> {
         (Level::ArtMuseum, true) => art_museum_huge::SCENE,
         (Level::CasaBonita, true) => casa_bonita_huge::SCENE,
         (Level::Colfax, true) => colfax_huge::SCENE,
+        (Level::Airport, true) => airport_huge::SCENE,
         _ => {
             let a = arena(level)?;
             Scene {
@@ -90,6 +93,7 @@ pub fn arena(level: Level) -> Option<&'static Arena> {
         Level::ArtMuseum => &art_museum::ARENA,
         Level::CasaBonita => &casa_bonita::ARENA,
         Level::Colfax => &colfax::ARENA,
+        Level::Airport => &airport::ARENA,
         _ => return None,
     })
 }

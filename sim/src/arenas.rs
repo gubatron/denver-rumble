@@ -1,4 +1,6 @@
 use super::*;
+mod airport;
+mod airport_huge;
 mod art_museum;
 mod art_museum_huge;
 mod casa_bonita;
@@ -62,6 +64,8 @@ pub(super) fn layout(level: Level, huge: bool) -> Option<Vec<Cover>> {
         (Level::CasaBonita, true) => (casa_bonita_huge::MIDDLE, casa_bonita_huge::PIECES),
         (Level::Colfax, false) => (colfax::MIDDLE, colfax::PIECES),
         (Level::Colfax, true) => (colfax_huge::MIDDLE, colfax_huge::PIECES),
+        (Level::Airport, false) => (airport::MIDDLE, airport::PIECES),
+        (Level::Airport, true) => (airport_huge::MIDDLE, airport_huge::PIECES),
         (Level::Denver, true) => (union_station_huge::MIDDLE, union_station_huge::PIECES),
         (Level::Coors, true) => (coors_huge::MIDDLE, coors_huge::PIECES),
         (Level::RedRocks, true) => (red_rocks_huge::MIDDLE, red_rocks_huge::PIECES),
