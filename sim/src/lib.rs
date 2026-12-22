@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 mod arenas;
+mod coop;
+pub use coop::*;
 pub const HZ: u32 = 30;
 pub const MINUTE: u32 = 60 * HZ;
 pub const HILL_ROUND: u32 = 10 * MINUTE;
@@ -36,6 +38,7 @@ pub fn radius(kind: u8) -> f32 {
     match kind {
         4 => 5.,
         5 => 5.5,
+        RECORD => 3.5,
         _ => RAID_RADIUS,
     }
 }
@@ -452,6 +455,14 @@ pub struct Player {
     pub p: V,
     pub dir: V,
     pub hp: i32,
+    /// Full health. Zero means the usual 100.
+    #[serde(default)]
+    pub max: i32,
+    #[serde(default)]
+    pub role: Role,
+    /// Campaign only: ticks to sit out before the respawn countdown.
+    #[serde(default)]
+    pub wait: u32,
     pub armor: i32,
     pub slot: u8,
     pub kills: u32,
@@ -592,6 +603,9 @@ pub struct State {
     pub drops: Vec<DropSite>,
     pub shots: Vec<Shot>,
     pub feed: Vec<(u32, String)>,
+    /// Set while this is a campaign instead of a match between players.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coop: Option<Coop>,
 }
 impl State {
     pub fn scale(&self) -> f32 {
@@ -672,6 +686,14 @@ impl State {
 }
 
 impl Player {
+    pub fn full(&self) -> i32 {
+        if self.max > 0 { self.max } else { 100 }
+    }
+    /// Health left, from 0 to 100.
+    pub fn health(&self) -> i32 {
+        // Whoever still stands shows a sliver.
+        (self.hp * 100 / self.full()).clamp(i32::from(self.hp > 0), 100)
+    }
     fn loaded(&self, slot: u8) -> bool {
         self.ammo[slot as usize] > 0 || self.reserve[slot as usize] > 0
     }

@@ -28,7 +28,7 @@ pub fn track_mist(list: &mut Vec<Mist>, old: &State, new: &State, now: f32) {
     list.retain(|m| now - m.born < shape(m.weapon, m.close).2);
     for p in &new.players {
         // Zone damage carries no weapon, so it flashes without a spray.
-        if p.hurt == 0 || p.hit_weapon < 2 {
+        if p.hurt == 0 || p.hit_weapon < 2 || p.role == Role::Speaker {
             continue;
         }
         let known = old.players.iter().find(|a| a.id == p.id);

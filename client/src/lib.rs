@@ -66,8 +66,14 @@ fn pointed_enemy<'a>(s: &'a State, me: &Player, cam: V, delta: V) -> Option<&'a 
             continue;
         }
         let crawling = p.down > 0;
-        let error = delta - screen(p.p - cam, p.height + if crawling { 0.3 } else { 0.95 });
-        let (x, y) = if crawling { (1.03, 0.53) } else { (0.68, 0.92) };
+        let grown = p.role.tall() / Role::Soldier.tall();
+        let middle = if crawling { 0.3 } else { 0.95 * grown };
+        let error = delta - screen(p.p - cam, p.height + middle);
+        let (x, y) = if crawling {
+            (1.03, 0.53)
+        } else {
+            (0.68 * p.role.bulk(), 0.92 * grown)
+        };
         let score = (error.0 / x).powi(2) + (error.1 / y).powi(2);
         if score < best {
             best = score;
@@ -171,6 +177,68 @@ fn show_mode(hill: bool) {
             },
         );
     }
+}
+/// What the action in a campaign is called when it changes.
+fn cue(c: &Coop, stage: &str) -> Option<String> {
+    Some(match c.phase {
+        Phase::Gather => return None,
+        Phase::Wave => format!("Wave {}", c.wave),
+        Phase::Speakers => "Smash the speakers!".into(),
+        Phase::Boss => "DJ Marx!".into(),
+        Phase::Won => format!("{stage} is free!"),
+        Phase::Lost => "Overrun!".into(),
+    })
+}
+/// The waiting room: story, invite code, who is here and the start button.
+fn camp(s: &State, c: &Coop, me: u32, link: &str, touch: bool) -> String {
+    let squad: Vec<_> = s.players.iter().filter(|p| !p.bot).collect();
+    let names: Vec<_> = squad.iter().map(|p| p.name.as_str()).collect();
+    let host = squad
+        .iter()
+        .find(|p| p.id == c.host)
+        .map_or("the host", |p| &p.name);
+    let start = if c.host == me {
+        let key = if touch { "" } else { " <strong>ENTER</strong>" };
+        format!("<button type=button id=begin>START{key}</button>")
+    } else {
+        format!("<p class=wait>Waiting for {host} to start</p>")
+    };
+    format!(
+        "<small>Stage 1</small><h2>{}</h2><p>The woke mind virus is on the air, and it is coming from the stage. Smash the speakers and pull the plug on DJ Marx.</p>\
+         <div class=code><small>Invite code</small><b>{}</b><span>{link}</span></div>\
+         <p>{} of {SQUAD} here: {}. Friends can also join later.</p>{start}",
+        s.level.name(),
+        c.code,
+        names.len(),
+        names.join(", ")
+    )
+}
+/// Open campaigns for the title screen.
+fn listings(list: &[Listing]) -> String {
+    if list.is_empty() {
+        return "<p>No open campaigns right now. Start one and share the code.</p>".into();
+    }
+    let mut out = String::new();
+    for l in list {
+        let full = l.players >= SQUAD;
+        let _ = write!(
+            out,
+            "<div><span><b>{}</b>{} · {} · {}/{SQUAD}{}</span><button type=button data-code='{}'{}>{}</button></div>",
+            l.code,
+            l.host,
+            l.stage,
+            l.players,
+            if l.waiting {
+                " · waiting"
+            } else {
+                " · playing"
+            },
+            l.code,
+            if full { " disabled" } else { "" },
+            if full { "FULL" } else { "JOIN" }
+        );
+    }
+    out
 }
 fn now() -> f32 {
     win().performance().unwrap().now() as f32 / 1000.
@@ -347,6 +415,9 @@ struct Client {
     jokes: voice::Jokes,
     announcer: Option<voice::Announcer>,
     last_hud: String,
+    last_camp: String,
+    /// Where friends can open this campaign.
+    link: String,
 }
 impl Client {
     fn tone(&self, f: f32, d: f64) {
@@ -513,8 +584,60 @@ impl Client {
             self.tone(780., 0.18);
             return;
         }
-        if data == "full" {
-            html("net", "Match full");
+        if let Some(v) = data.strip_prefix("rooms:") {
+            let list: Vec<Listing> = serde_json::from_str(v).unwrap_or_default();
+            html("open", &listings(&list));
+            let count = if list.is_empty() {
+                String::new()
+            } else {
+                format!(" · {} open", list.len())
+            };
+            html("squadUp", &format!("Co-op campaign{count}"));
+            return;
+        }
+        if let Some(v) = data.strip_prefix("room:") {
+            let (code, lan) = v.split_once(' ').unwrap_or((v, ""));
+            let at = win().location();
+            // Friends cannot open "localhost", so give them the network address.
+            let here = at.hostname().unwrap_or_default();
+            let local = matches!(here.as_str(), "localhost" | "127.0.0.1" | "[::1]");
+            let base = if local && !lan.is_empty() {
+                lan.to_owned()
+            } else {
+                at.origin().unwrap_or_default()
+            };
+            self.link = format!("{}/#{code}", base.trim_start_matches("http://"));
+            html(
+                "invite",
+                &format!("Invite code <b>{code}</b> · {}", self.link),
+            );
+            // A reload after a lost connection offers the same campaign again.
+            let _ = at.set_hash(code);
+            el("squad").set_hidden(true);
+            self.s = State {
+                level: self.s.level,
+                ..Default::default()
+            };
+            self.stains.clear();
+            self.shells.clear();
+            self.trails.clear();
+            self.mists.clear();
+            return;
+        }
+        if let Some(why) = match data.as_str() {
+            "full" => Some("That match is full"),
+            "nocode" => Some("No campaign has that code"),
+            "busy" => Some("The server has no room for another campaign"),
+            _ => None,
+        } {
+            html(
+                if el("squad").hidden() {
+                    "net"
+                } else {
+                    "squadNote"
+                },
+                why,
+            );
             el("deploy").remove_attribute("disabled").unwrap();
             return;
         }
@@ -543,6 +666,16 @@ impl Client {
             self.mists.clear();
         }
         track_mist(&mut self.mists, &self.s, &next, time);
+        if let Some(c) = &next.coop {
+            let was = self.s.coop.as_ref().map(|c| (c.phase, c.wave));
+            // Whoever joins midway hears about the next change.
+            if was.is_some_and(|w| w != (c.phase, c.wave)) {
+                if let Some(text) = cue(c, next.level.name()) {
+                    shout(&text, 6);
+                    self.tone(520., 0.4);
+                }
+            }
+        }
         if let Some(p) = next.players.iter().find(|p| p.id == self.id) {
             if p.dead == 0 {
                 self.slot = p.usable_slot(self.slot);
@@ -555,7 +688,9 @@ impl Client {
             } else if p.power > self.prev_power {
                 Some((voice::INVINCIBLE, "Invincible!".to_owned()))
             } else if p.streak > self.prev_streak {
-                voice::line(p.streak).map(|n| {
+                // Campaign crowds would keep the announcer shouting without a break.
+                let loud = next.coop.is_none() || p.streak % 5 == 0;
+                voice::line(p.streak).filter(|_| loud).map(|n| {
                     let text = match p.streak {
                         5 => "¡Vergatario!".to_owned(),
                         n => format!("{n} kills!"),
@@ -843,6 +978,18 @@ impl Client {
             if preview { &[] } else { &self.trails },
             if preview { &[] } else { &self.mists },
         );
+        let waiting = s.coop.as_ref().filter(|c| c.phase == Phase::Gather);
+        let panel = match waiting {
+            Some(c) if self.id != 0 && self.online => {
+                camp(&s, c, self.id, &self.link, self.touch.on)
+            }
+            _ => String::new(),
+        };
+        if self.last_camp != panel {
+            el("camp").set_hidden(panel.is_empty());
+            html("camp", &panel);
+            self.last_camp = panel;
+        }
         let Some(p) = me else { return };
         if self.charted != Some((s.level, s.hill)) {
             self.walls = s.walls();
@@ -910,7 +1057,10 @@ impl Client {
                 );
             }
             for z in &s.players {
-                if z.dead > 0 || z.id == focus || z.team != p.team && (z.p - p.p).len() > 12. {
+                if z.dead > 0
+                    || z.id == focus
+                    || z.team != p.team && s.coop.is_none() && (z.p - p.p).len() > 12.
+                {
                     continue;
                 }
                 let q = screen(z.p * (1. / scale), 0.);
@@ -956,7 +1106,7 @@ impl Client {
                     } else if a.down > 0 {
                         0.8
                     } else {
-                        2.1
+                        a.role.tall()
                     },
             ) * span
                 + self.wh * 0.5;
@@ -968,7 +1118,7 @@ impl Client {
                 format!("✚ {}", a.down.div_ceil(HZ))
             } else if a.id == self.id {
                 "YOU".to_owned()
-            } else if (q + V(0., 40.) - self.mouse).len() < 60. {
+            } else if a.role != Role::Soldier || (q + V(0., 40.) - self.mouse).len() < 60. {
                 a.name.clone()
             } else {
                 String::new()
@@ -978,7 +1128,8 @@ impl Client {
             } else {
                 TEAM[a.team]
             };
-            self.labels.show(q, color, &name, Some((a.armor, a.hp)));
+            self.labels
+                .show(q, color, &name, Some((a.armor, a.health())));
         }
         for d in &s.drops {
             if d.timer > 0 {
@@ -1015,7 +1166,36 @@ impl Client {
                 );
             }
         }
-        if s.hill {
+        if let Some(c) = &s.coop {
+            let foes = s.players.iter().filter(|a| a.bot && a.dead == 0);
+            let left = foes.clone().count() + c.queued as usize;
+            let (title, rest) = match c.phase {
+                Phase::Gather => ("Camp".to_owned(), c.code.clone()),
+                Phase::Wave => (format!("Wave {}/{WAVES}", c.wave), format!("{left} left")),
+                Phase::Speakers => {
+                    let n = foes.clone().filter(|a| a.role == Role::Speaker).count();
+                    ("Speakers".to_owned(), format!("{n} left"))
+                }
+                Phase::Boss => ("Boss".to_owned(), s.level.name().to_owned()),
+                Phase::Won => ("Victory".to_owned(), s.level.name().to_owned()),
+                Phase::Lost => ("Overrun".to_owned(), String::new()),
+            };
+            let _ = write!(
+                hud,
+                "<div class='score coop' data-standings><div>{title}</div><div class=time>{rest}</div></div>"
+            );
+            let boss = foes
+                .filter(|a| matches!(a.role, Role::DjMarx | Role::HatchetLady))
+                .max_by_key(|a| a.full());
+            if let Some(b) = boss {
+                let _ = write!(
+                    hud,
+                    "<div class=boss><b>{}</b><div class=bar><i style='width:{}%'></i></div></div>",
+                    b.name,
+                    b.health()
+                );
+            }
+        } else if s.hill {
             let _ = write!(
                 hud,
                 "<div class=score data-standings><div>{}<small>left</small></div><div class=time>{}</div><div>{}<small>kills</small></div></div>",
@@ -1034,7 +1214,7 @@ impl Client {
                 s.scores[1].kills
             );
         }
-        if self.watching.is_none() && p.dead == 0 && p.streak >= 2 {
+        if self.watching.is_none() && p.dead == 0 && p.streak >= 2 && s.coop.is_none() {
             let _ = write!(hud, "<div class=streak>{} in a row</div>", p.streak);
         }
         hud.push_str("<div class=feed>");
@@ -1149,7 +1329,7 @@ impl Client {
             } else if s.hill && p.dead > 0 {
                 "You are in next round".into()
             } else if p.dead > 0 {
-                format!("Respawn in {}", p.dead.div_ceil(HZ))
+                format!("Respawn in {}", (p.dead + p.wait).div_ceil(HZ))
             } else if p.down > 0 {
                 format!("Get a kill or crawl to any supply · {}", clock(p.down))
             } else if p.rescue > 0 {
@@ -1176,6 +1356,14 @@ impl Client {
                     if p.speed > 0 { "Overdrive" } else { "" },
                     p.rapid.max(p.speed).div_ceil(HZ)
                 )
+            } else if let Some(c) = &s.coop {
+                match c.phase {
+                    Phase::Speakers => "Smash the speakers to cut the signal".into(),
+                    Phase::Boss if s.tick < c.until + 12 * HZ => {
+                        "Fly or climb over the shockwaves".into()
+                    }
+                    _ => String::new(),
+                }
             } else {
                 String::new()
             };
@@ -1183,8 +1371,19 @@ impl Client {
                 let _ = write!(hud, "<div class=message>{msg}</div>");
             }
         }
-        if s.pause > 0 || self.keys.contains("Tab") {
-            let title = if s.pause > 0 {
+        let over = s
+            .coop
+            .as_ref()
+            .filter(|c| matches!(c.phase, Phase::Won | Phase::Lost));
+        if s.pause > 0 || over.is_some() || self.keys.contains("Tab") {
+            let title = if let Some(c) = over {
+                let wait = c.until.saturating_sub(s.tick).div_ceil(HZ);
+                if c.phase == Phase::Won {
+                    format!("{} IS FREE · CAMP IN {wait}s", s.level.name())
+                } else {
+                    format!("OVERRUN · TRY AGAIN IN {wait}s")
+                }
+            } else if s.pause > 0 {
                 format!(
                     "{} · {} IN {}s",
                     if s.hill {
@@ -1234,14 +1433,18 @@ impl Client {
                     hud.push_str("</table>");
                 }
             } else {
-                for j in 0..2 {
+                for j in 0..if s.coop.is_some() { 1 } else { 2 } {
                     let mut list: Vec<_> = s.players.iter().filter(|a| a.team == j).collect();
                     list.sort_by_key(|a| std::cmp::Reverse((a.kills, a.saves)));
                     let _ = write!(
                         hud,
                         "<table style='color:{}'><tr><th>{} ({})</th><th>K</th><th title=Deaths>D</th><th>REV</th></tr>",
                         rgb(TEAM[j]),
-                        TEAMS[j],
+                        if s.coop.is_some() {
+                            "Independent Patriots"
+                        } else {
+                            TEAMS[j]
+                        },
                         list.len()
                     );
                     for a in list {
@@ -1296,6 +1499,47 @@ impl Client {
         self.click = false;
     }
 }
+const CALLSIGN: &str = "denver-rumble.callsign";
+fn field(id: &str) -> HtmlInputElement {
+    el(id).unchecked_into()
+}
+/// Leave the title screen: remember the callsign, wake the sound and ask to join.
+fn enter(a: &Rc<RefCell<Client>>, ws: &WebSocket, prefix: &str) {
+    let name = field("name").value();
+    let _ = el("deploy").set_attribute("disabled", "");
+    if let Ok(Some(s)) = win().local_storage() {
+        let _ = s.set_item(CALLSIGN, name.trim());
+    }
+    for id in ["name", "who", "code"] {
+        let _ = el(id).blur();
+    }
+    if a.borrow().touch.on {
+        fill_screen();
+    }
+    // Keep one audio context when retrying after a full match.
+    let silent = a.borrow().audio.is_none();
+    if let (true, Ok(ctx)) = (silent, AudioContext::new()) {
+        // Many shots at once would clip, so everything passes one limiter.
+        if let Ok(master) = ctx.create_dynamics_compressor() {
+            master.threshold().set_value(-9.);
+            master.ratio().set_value(12.);
+            master.attack().set_value(0.002);
+            master.release().set_value(0.12);
+            let _ = master.connect_with_audio_node(&ctx.destination());
+            let mut c = a.borrow_mut();
+            c.bank = sound::Bank::new(&ctx);
+            c.music = music::Deck::new(&ctx, &master).ok();
+            c.announcer = Some(voice::Announcer::new(&ctx, &master));
+            c.master = Some(master);
+            c.audio = Some(ctx);
+        }
+    }
+    // Phones start and return with the sound asleep.
+    if let Some(ctx) = &a.borrow().audio {
+        attempt(ctx, "resume", &JsValue::UNDEFINED);
+    }
+    let _ = ws.send_with_str(&format!("{prefix}{name}"));
+}
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
     el("version").set_text_content(Some(concat!("v", env!("CARGO_PKG_VERSION"))));
@@ -1336,7 +1580,6 @@ pub fn start() -> Result<(), JsValue> {
         }
     });
     let b = a.clone();
-    const CALLSIGN: &str = "denver-rumble.callsign";
     let storage = win().local_storage().ok().flatten();
     if let Some(saved) = storage.as_ref().and_then(|s| {
         let get = |key| s.get_item(key).ok().flatten();
@@ -1350,47 +1593,58 @@ pub fn start() -> Result<(), JsValue> {
     let ws = socket.clone();
     bind(&el("form"), "submit", move |e| {
         e.prevent_default();
-        let name = el("name").unchecked_into::<HtmlInputElement>().value();
-        let _ = el("deploy").set_attribute("disabled", "");
-        if let Some(s) = &storage {
-            let _ = s.set_item(CALLSIGN, name.trim());
-        }
-        let _ = el("name").blur();
-        if b.borrow().touch.on {
-            fill_screen();
-        }
-        // Keep one audio context when retrying after a full match.
-        let silent = b.borrow().audio.is_none();
-        if let (true, Ok(ctx)) = (silent, AudioContext::new()) {
-            // Many shots at once would clip, so everything passes one limiter.
-            if let Ok(master) = ctx.create_dynamics_compressor() {
-                master.threshold().set_value(-9.);
-                master.ratio().set_value(12.);
-                master.attack().set_value(0.002);
-                master.release().set_value(0.12);
-                let _ = master.connect_with_audio_node(&ctx.destination());
-                let mut c = b.borrow_mut();
-                c.bank = sound::Bank::new(&ctx);
-                c.music = music::Deck::new(&ctx, &master).ok();
-                c.announcer = Some(voice::Announcer::new(&ctx, &master));
-                c.master = Some(master);
-                c.audio = Some(ctx);
-            }
-        }
-        // Phones start and return with the sound asleep.
-        if let Some(ctx) = &b.borrow().audio {
-            attempt(ctx, "resume", &JsValue::UNDEFINED);
-        }
         let choice = b
             .borrow()
             .preview
             .and_then(|l| Level::ALL.iter().position(|&x| x == l));
         let mode = if b.borrow().hill { "hill:" } else { "" };
-        let payload = choice.map_or_else(
-            || format!("join:{mode}{name}"),
-            |n| format!("join:{mode}{n}:{name}"),
-        );
-        let _ = ws.send_with_str(&payload);
+        let prefix = choice.map_or_else(|| format!("join:{mode}"), |n| format!("join:{mode}{n}:"));
+        enter(&b, &ws, &prefix);
+    });
+    // Friends arrive on a link that ends in the code.
+    let invited = loc.hash().unwrap_or_default();
+    let invited = invited.trim_start_matches('#').to_owned();
+    if !invited.is_empty() {
+        field("code").set_value(&invited);
+        field("who").set_value(&field("name").value());
+        el("squad").set_hidden(false);
+    }
+    let campaign = {
+        let (b, ws) = (a.clone(), socket.clone());
+        Rc::new(move |code: &str| {
+            field("name").set_value(&field("who").value());
+            html("squadNote", "");
+            enter(&b, &ws, &format!("coop:{code}:"));
+        })
+    };
+    let go = campaign.clone();
+    bind(&el("found"), "click", move |_| go(""));
+    let go = campaign.clone();
+    bind(&el("byCode"), "submit", move |e| {
+        e.prevent_default();
+        let code = field("code").value();
+        // An empty code would open a new campaign.
+        if code.trim().is_empty() {
+            html("squadNote", "Type the code your friend sees");
+        } else {
+            go(&code.replace(':', ""));
+        }
+    });
+    bind(&el("open"), "click", move |e| {
+        let code = e
+            .target()
+            .and_then(|t| t.dyn_into::<Element>().ok())
+            .and_then(|t| t.get_attribute("data-code"));
+        if let Some(code) = code {
+            campaign(&code);
+        }
+    });
+    let ws = socket.clone();
+    bind(&el("camp"), "click", move |e| {
+        let on = e.target().and_then(|t| t.dyn_into::<Element>().ok());
+        if on.is_some_and(|t| t.closest("#begin").ok().flatten().is_some()) {
+            let _ = ws.send_with_str("start");
+        }
     });
     let b = a.clone();
     bind(&el("switchMode"), "click", move |_| {
@@ -1409,6 +1663,14 @@ pub fn start() -> Result<(), JsValue> {
     });
     for (id, shown) in [("thanks", true), ("enough", false)] {
         bind(&el(id), "click", move |_| el("credits").set_hidden(!shown));
+    }
+    for (id, shown) in [("squadUp", true), ("alone", false)] {
+        bind(&el(id), "click", move |_| {
+            if shown {
+                field("who").set_value(&field("name").value());
+            }
+            el("squad").set_hidden(!shown);
+        });
     }
     for (id, v) in [("guide", true), ("close", false)] {
         let b = a.clone();
@@ -1429,14 +1691,17 @@ pub fn start() -> Result<(), JsValue> {
     });
     for (id, pressed) in [("keydown", true), ("keyup", false)] {
         let b = a.clone();
+        let ws = socket.clone();
         bind(&win(), id, move |e| {
             let e = e.unchecked_into::<KeyboardEvent>();
             let mut a = b.borrow_mut();
             let code = e.code();
             if code == "Escape" && pressed && !e.repeat() {
-                if !el("credits").hidden() {
-                    el("credits").set_hidden(true);
-                    return;
+                for id in ["credits", "squad"] {
+                    if !el(id).hidden() {
+                        el(id).set_hidden(true);
+                        return;
+                    }
                 }
                 let v = !a.manual;
                 a.manual(v);
@@ -1460,6 +1725,11 @@ pub fn start() -> Result<(), JsValue> {
             }
             if code == "Tab" {
                 e.prevent_default()
+            }
+            let camped = |c: &Coop| c.phase == Phase::Gather;
+            if code == "Enter" && pressed && a.s.coop.as_ref().is_some_and(camped) {
+                e.prevent_default();
+                let _ = ws.send_with_str("start");
             }
             if pressed {
                 if code == "Space" {
@@ -1506,7 +1776,8 @@ pub fn start() -> Result<(), JsValue> {
     }
     // Runs before the page reacts to the same press.
     for id in [
-        "pad", "hud", "jet", "menu", "closer", "wider", "home", "manual", "credits",
+        "pad", "hud", "jet", "menu", "closer", "wider", "home", "manual", "credits", "squad",
+        "camp",
     ] {
         let b = a.clone();
         bind(&el(id), "pointerdown", move |e| {
@@ -1538,6 +1809,7 @@ pub fn start() -> Result<(), JsValue> {
     bind(&el("menu"), "click", move |_| b.borrow_mut().manual(true));
     // Closing the connection leaves the match. A fresh page is the title screen.
     bind(&el("leave"), "click", |_| {
+        let _ = win().location().set_hash("");
         let _ = win().location().reload();
     });
     for id in ["setMusic", "setSound", "setShake"] {

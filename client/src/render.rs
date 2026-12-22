@@ -559,6 +559,9 @@ impl Render {
             if p.dead > 0 && (p.point_blank || p.hit_weapon >= 4) {
                 continue;
             }
+            if p.role == Role::Speaker && p.dead > 0 {
+                continue;
+            }
             if visible(p.p, 3. + p.height) {
                 let age = (s.tick as f32 + sub_tick - p.hurt as f32) / HZ as f32;
                 let hurt = if p.hurt > 0 {
@@ -576,6 +579,10 @@ impl Render {
                         _ => 0.6,
                     })
                     .fold(0., f32::max);
+                if p.role == Role::Speaker {
+                    models::speaker(m, p, hurt, t);
+                    continue;
+                }
                 let act = models::Act { t, kick, hurt };
                 fighter(m, p, gait, act, id == p.id);
                 if p.power > 0 {
@@ -588,8 +595,14 @@ impl Render {
                 }
             }
         }
+        if s.coop.is_some() && s.level == Level::RedRocks {
+            models::booth(m, t);
+        }
         for b in &s.shots {
-            if !visible(b.end, RAID_RADIUS) && (b.kind >= 5 || !visible(b.p, 30.)) {
+            if b.kind != SHOCKWAVE
+                && !visible(b.end, RAID_RADIUS)
+                && (b.kind >= 5 || !visible(b.p, 30.))
+            {
                 continue;
             }
             effects::shot(m, puffs, b, sub_tick, t);

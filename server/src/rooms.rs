@@ -1,0 +1,203 @@
+// Every match on this server: the public arena, and one room per campaign.
+use crate::game::Game;
+use axum::extract::ws::Utf8Bytes;
+use rumble_sim::*;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
+
+/// Campaigns this server runs at once.
+const MOST: usize = 24;
+/// An empty campaign waits this long, so a dropped phone can come back.
+const GRACE: Duration = Duration::from_secs(180);
+/// Short words that are easy to call across a room and to type on a phone.
+const WORDS: [&str; 48] = [
+    "BEAR", "ELK", "MOOSE", "WOLF", "HAWK", "EAGLE", "BISON", "LYNX", "OTTER", "TROUT", "GOOSE",
+    "MULE", "PEAK", "MESA", "CREEK", "RIVER", "SNOW", "STORM", "PINE", "ASPEN", "ROCK", "GOLD",
+    "SILVER", "MINER", "TRAIN", "TRAM", "BRONCO", "RODEO", "SADDLE", "BOOTS", "LASSO", "CABIN",
+    "CAMP", "TRAIL", "RANCH", "WAGON", "CHILE", "TACO", "SALSA", "HONEY", "BACON", "MANGO",
+    "COMET", "ROCKET", "ALIEN", "LIZARD", "TUNNEL", "BUNKER",
+];
+#[derive(Clone, Default)]
+pub struct Frame {
+    pub state: Utf8Bytes,
+    pub round: u64,
+    pub stains: Arc<Vec<Stain>>,
+    pub expired: usize,
+}
+pub struct Room {
+    pub game: Mutex<Game>,
+    pub frames: watch::Sender<Frame>,
+}
+impl Room {
+    pub fn new(game: Game) -> Arc<Self> {
+        Arc::new(Self {
+            game: Mutex::new(game),
+            frames: watch::Sender::new(Frame {
+                state: "{}".into(),
+                ..Default::default()
+            }),
+        })
+    }
+    fn tick(&self) {
+        let mut g = self.game.lock().unwrap();
+        g.tick();
+        // The tick stands still during intermission, so alternate on its countdown.
+        if (g.s.tick + g.s.pause) % 2 == 0 {
+            self.frames.send_replace(Frame {
+                state: serde_json::to_string(&g.s).unwrap().into(),
+                round: g.round,
+                stains: g.stains.clone(),
+                expired: g.expired,
+            });
+        }
+    }
+}
+struct Camp {
+    room: Arc<Room>,
+    empty: Option<Instant>,
+}
+pub struct Rooms {
+    pub arena: Arc<Room>,
+    camps: Mutex<BTreeMap<String, Camp>>,
+    /// The open campaigns as JSON, for title screens.
+    pub list: watch::Sender<Utf8Bytes>,
+}
+impl Rooms {
+    pub fn new(arena: Game) -> Self {
+        Self {
+            arena: Room::new(arena),
+            camps: Mutex::default(),
+            list: watch::Sender::new("[]".into()),
+        }
+    }
+    /// Open a campaign and put its host inside. None when the server is full.
+    pub fn open(&self, name: &str) -> Option<(String, Arc<Room>, u32)> {
+        let mut camps = self.camps.lock().unwrap();
+        if camps.len() >= MOST {
+            return None;
+        }
+        // There are more words than rooms, so a free one is always found.
+        let start = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .subsec_nanos() as usize
+            / 1000;
+        let code = (0..WORDS.len())
+            .map(|i| WORDS[(start + i) % WORDS.len()])
+            .find(|w| !camps.contains_key(*w))?
+            .to_owned();
+        let mut game = Game::campaign(&code);
+        let id = game.enlist(name)?;
+        let room = Room::new(game);
+        camps.insert(
+            code.clone(),
+            Camp {
+                room: room.clone(),
+                empty: None,
+            },
+        );
+        Some((code, room, id))
+    }
+    /// Join by code, in any case and with stray spaces.
+    pub fn join(&self, code: &str, name: &str) -> Result<(String, Arc<Room>, u32), &'static str> {
+        let code = code.trim().to_ascii_uppercase();
+        let camps = self.camps.lock().unwrap();
+        let camp = camps.get(&code).ok_or("nocode")?;
+        let id = camp.room.game.lock().unwrap().enlist(name).ok_or("full")?;
+        Ok((code, camp.room.clone(), id))
+    }
+    pub fn tick(&self, now: Instant) {
+        self.arena.tick();
+        let mut camps = self.camps.lock().unwrap();
+        camps.retain(|_, c| {
+            if c.room.game.lock().unwrap().s.humans() > 0 {
+                c.empty = None;
+                c.room.tick();
+                return true;
+            }
+            // Nobody inside: time stands still until someone returns.
+            now.duration_since(*c.empty.get_or_insert(now)) < GRACE
+        });
+        let open: Vec<_> = camps
+            .iter()
+            .filter_map(|(code, c)| {
+                let g = c.room.game.lock().unwrap();
+                let coop = g.s.coop.as_ref()?;
+                let host = g.s.players.iter().find(|p| p.id == coop.host)?;
+                Some(Listing {
+                    code: code.clone(),
+                    host: host.name.clone(),
+                    stage: g.s.level.name().into(),
+                    players: g.s.humans(),
+                    waiting: coop.phase == Phase::Gather,
+                })
+            })
+            .collect();
+        drop(camps);
+        let text = serde_json::to_string(&open).unwrap();
+        self.list.send_if_modified(|old| {
+            let changed = old.as_str() != text;
+            if changed {
+                *old = text.into();
+            }
+            changed
+        });
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn listed(r: &Rooms) -> Vec<Listing> {
+        serde_json::from_str(&r.list.borrow()).unwrap()
+    }
+    #[test]
+    fn campaigns_run_side_by_side_and_friends_join_by_code() {
+        let r = Rooms::new(Game::with_level(0, Level::Mall));
+        let (a, first, host) = r.open("Ann").unwrap();
+        let (b, second, _) = r.open("Bob").unwrap();
+        assert_ne!(a, b);
+        let (_, same, _) = r.join(&format!(" {} ", a.to_lowercase()), "Cat").unwrap();
+        assert!(Arc::ptr_eq(&first, &same) && !Arc::ptr_eq(&first, &second));
+        assert_eq!(r.join("NOPE", "Dan").err(), Some("nocode"));
+        first.game.lock().unwrap().begin(host);
+        r.tick(Instant::now());
+        let list = listed(&r);
+        assert_eq!(list.len(), 2);
+        let of = |code: &str| list.iter().find(|l| l.code == code).unwrap();
+        assert_eq!((of(&a).players, of(&a).waiting), (2, false));
+        assert_eq!((of(&b).players, of(&b).waiting), (1, true));
+        assert_eq!(of(&b).host, "Bob");
+        for i in 2..SQUAD {
+            assert!(r.join(&a, &format!("P{i}")).is_ok());
+        }
+        assert_eq!(r.join(&a, "Late").err(), Some("full"));
+        assert_eq!(r.arena.game.lock().unwrap().s.humans(), 0);
+    }
+    #[test]
+    fn an_empty_campaign_waits_for_its_players_then_closes() {
+        let r = Rooms::new(Game::with_level(0, Level::Mall));
+        let (code, room, id) = r.open("Ann").unwrap();
+        let t = Instant::now();
+        r.tick(t);
+        room.game.lock().unwrap().leave(id);
+        let tick = room.game.lock().unwrap().s.tick;
+        r.tick(t);
+        r.tick(t + GRACE / 2);
+        assert_eq!(room.game.lock().unwrap().s.tick, tick, "time stands still");
+        assert!(listed(&r).is_empty());
+        let (_, _, back) = r.join(&code, "Ann").unwrap();
+        r.tick(t + GRACE * 2);
+        room.game.lock().unwrap().leave(back);
+        r.tick(t + GRACE * 2);
+        r.tick(t + GRACE * 4);
+        assert_eq!(r.join(&code, "Ann").err(), Some("nocode"));
+    }
+    #[test]
+    fn the_server_has_a_limit() {
+        let r = Rooms::new(Game::with_level(0, Level::Mall));
+        assert!((0..MOST).all(|_| r.open("Ann").is_some()));
+        assert!(r.open("Ann").is_none());
+    }
+}

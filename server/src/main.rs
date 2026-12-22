@@ -1,4 +1,5 @@
 mod game;
+mod rooms;
 use axum::{
     Router,
     extract::{
@@ -10,20 +11,14 @@ use axum::{
     routing::get,
 };
 use futures_util::{SinkExt, StreamExt};
-use std::sync::{Arc, Mutex};
-use tokio::sync::watch;
+use rooms::{Room, Rooms};
+use std::sync::Arc;
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
-#[derive(Clone, Default)]
-struct Frame {
-    state: axum::extract::ws::Utf8Bytes,
-    round: u64,
-    stains: Arc<Vec<rumble_sim::Stain>>,
-    expired: usize,
-}
 #[derive(Clone)]
 struct Hub {
-    game: Arc<Mutex<game::Game>>,
-    frames: watch::Receiver<Frame>,
+    rooms: Arc<Rooms>,
+    /// Where other devices on this network find the server.
+    lan: Arc<str>,
 }
 async fn ws(State(h): State<Hub>, socket: WebSocketUpgrade) -> impl IntoResponse {
     socket
@@ -31,9 +26,31 @@ async fn ws(State(h): State<Hub>, socket: WebSocketUpgrade) -> impl IntoResponse
         .max_frame_size(512)
         .on_upgrade(move |s| session(h, s))
 }
-async fn session(mut h: Hub, s: WebSocket) {
+/// Answer a title screen: join the arena, open a campaign or join one by code.
+fn admit(h: &Hub, text: &str) -> Result<Option<(Option<String>, Arc<Room>, u32)>, &'static str> {
+    if let Some(name) = text.strip_prefix("join:") {
+        let room = h.rooms.arena.clone();
+        let id = room.game.lock().unwrap().join(name).ok_or("full")?;
+        return Ok(Some((None, room, id)));
+    }
+    let Some((code, name)) = text.strip_prefix("coop:").and_then(|t| t.split_once(':')) else {
+        return Ok(None);
+    };
+    let (code, room, id) = if code.is_empty() {
+        h.rooms.open(name).ok_or("busy")?
+    } else {
+        h.rooms.join(code, name)?
+    };
+    Ok(Some((Some(code), room, id)))
+}
+async fn session(h: Hub, s: WebSocket) {
     let (mut tx, mut rx) = s.split();
     let mut me = None;
+    // Title screens watch the arena until they join something.
+    let mut room = h.rooms.arena.clone();
+    let mut frames = room.frames.subscribe();
+    let mut list = h.rooms.list.subscribe();
+    list.mark_changed();
     let (mut round, mut sent) = (0, 0);
     loop {
         tokio::select! {
@@ -41,21 +58,40 @@ async fn session(mut h: Hub, s: WebSocket) {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
                         if let Some(id) = me {
-                            if let Ok(cmd) = serde_json::from_str(&text) {
-                                h.game.lock().unwrap().input(id,cmd);
+                            if text.as_str() == "start" {
+                                room.game.lock().unwrap().begin(id);
+                            } else if let Ok(cmd) = serde_json::from_str(&text) {
+                                room.game.lock().unwrap().input(id,cmd);
                             }
-                        } else if let Some(name) = text.strip_prefix("join:") {
-                            me = h.game.lock().unwrap().join(name);
-                            let result = me.map_or("full".into(), |id| format!("id:{id}"));
-                            if tx.send(Message::Text(result.into())).await.is_err(){ break; }
+                            continue;
                         }
+                        let reply = match admit(&h, &text) {
+                            Ok(None) => continue,
+                            Err(why) => why.to_owned(),
+                            Ok(Some((code, joined, id))) => {
+                                me = Some(id);
+                                if let Some(code) = code {
+                                    room = joined;
+                                    frames = room.frames.subscribe();
+                                    (round, sent) = (0, 0);
+                                    let hello = format!("room:{code} {}", h.lan);
+                                    if tx.send(Message::Text(hello.into())).await.is_err() { break; }
+                                }
+                                format!("id:{id}")
+                            }
+                        };
+                        if tx.send(Message::Text(reply.into())).await.is_err(){ break; }
                     }
                     None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
                     _ => {}
                 }
             }
-            _ = h.frames.changed() => {
-                let frame = h.frames.borrow_and_update().clone();
+            _ = list.changed(), if me.is_none() => {
+                let text = format!("rooms:{}", *list.borrow_and_update());
+                if tx.send(Message::Text(text.into())).await.is_err() { break; }
+            }
+            _ = frames.changed() => {
+                let frame = frames.borrow_and_update().clone();
                 // Backfill late arrivals, then send only new decals, even if a snapshot was skipped.
                 let send = async {
                     tx.send(Message::Text(frame.state)).await?;
@@ -77,7 +113,7 @@ async fn session(mut h: Hub, s: WebSocket) {
         }
     }
     if let Some(id) = me {
-        h.game.lock().unwrap().leave(id)
+        room.game.lock().unwrap().leave(id)
     }
 }
 /// This computer's address on its network. Choosing a route sends nothing.
@@ -93,40 +129,32 @@ async fn main() {
         .ok()
         .and_then(|x| x.parse().ok())
         .unwrap_or(6);
-    let game = Arc::new(Mutex::new(game::Game::with_level(
+    let rooms = Arc::new(Rooms::new(game::Game::with_level(
         bots,
         rumble_sim::Level::Mall,
     )));
-    let (tx, frames) = watch::channel(Frame {
-        state: "{}".into(),
-        ..Default::default()
-    });
-    let hub = Hub {
-        game: game.clone(),
-        frames,
-    };
+    let running = rooms.clone();
     let simulation = tokio::spawn(async move {
         let mut timer = tokio::time::interval(std::time::Duration::from_nanos(
             1_000_000_000 / rumble_sim::HZ as u64,
         ));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            timer.tick().await;
-            let mut g = game.lock().unwrap();
-            g.tick();
-            // The tick stands still during intermission, so alternate on its countdown.
-            if (g.s.tick + g.s.pause) % 2 == 0 {
-                tx.send_replace(Frame {
-                    state: serde_json::to_string(&g.s).unwrap().into(),
-                    round: g.round,
-                    stains: g.stains.clone(),
-                    expired: g.expired,
-                });
-            }
+            running.tick(timer.tick().await.into_std());
         }
     });
     let web = std::env::var_os("RUMBLE_WEB")
         .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../web").into());
+    let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let lan = match lan_address() {
+        Some(ip) if at.ip().is_unspecified() => format!("http://{ip}:{}", at.port()),
+        _ => String::new(),
+    };
+    let hub = Hub {
+        rooms,
+        lan: lan.as_str().into(),
+    };
     let app = Router::new()
         .route("/ws", get(ws))
         .fallback_service(ServeDir::new(web))
@@ -136,14 +164,9 @@ async fn main() {
             HeaderValue::from_static("no-cache"),
         ))
         .with_state(hub);
-    let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
-    let at = listener.local_addr().unwrap();
     println!("Denver Rumble http://127.0.0.1:{}/", at.port());
-    if let (true, Some(ip)) = (at.ip().is_unspecified(), lan_address()) {
-        println!(
-            "Phones and computers on this Wi-Fi: http://{ip}:{}/",
-            at.port()
-        );
+    if !lan.is_empty() {
+        println!("Phones and computers on this Wi-Fi: {lan}/");
     }
     // A dead simulation would leave a frozen page online. Exit instead.
     tokio::select! {

@@ -1,5 +1,6 @@
 use rumble_sim::*;
 use std::sync::Arc;
+mod coop;
 pub struct Game {
     pub s: State,
     pub stains: Arc<Vec<Stain>>,
@@ -80,6 +81,13 @@ fn start_reload(a: &mut Player) {
     } else if a.load == 0 {
         a.load = RELOAD[k];
     }
+}
+/// Names reach every browser, so keep only harmless characters.
+fn callsign(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || "_-".contains(*c))
+        .take(14)
+        .collect()
 }
 /// Hand over a bag and say what was in it.
 fn plunder(a: &mut Player, bag: &Bag) -> String {
@@ -181,7 +189,16 @@ impl Game {
             .subsec_nanos() as usize
             / 1000;
         let track = (self.s.track + 1 + random % (TRACKS.len() - 1)) % TRACKS.len();
+        let coop = self.s.coop.take().map(|c| Coop {
+            code: c.code,
+            host: c.host,
+            ..Default::default()
+        });
+        if coop.is_some() {
+            players.retain(|p| !p.bot);
+        }
         self.s = State {
+            coop,
             level: self.s.level,
             track,
             players,
@@ -302,6 +319,9 @@ impl Game {
         }
     }
     fn fill(&mut self) {
+        if self.s.coop.is_some() {
+            return;
+        }
         let n = self.s.humans();
         let goal = if self.bots == 0 {
             0
@@ -379,11 +399,7 @@ impl Game {
         let team = usize::from(!self.s.hill && a > n - a);
         self.seq += 1;
         let id = self.seq;
-        let name: String = name
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || "_-".contains(*c))
-            .take(14)
-            .collect();
+        let name = callsign(name);
         let locked = self.s.hill && n > 0 && (self.s.tick >= FLIGHT || self.s.pause > 0);
         let bot = self
             .s
@@ -458,6 +474,7 @@ impl Game {
     pub fn leave(&mut self, id: u32) {
         self.s.players.retain(|p| p.id != id);
         self.s.drops.retain(|d| d.owner != id);
+        self.promote();
         if self.s.hill && self.s.humans() == 0 {
             self.s.players.clear();
             self.s.hill = false;
@@ -502,8 +519,11 @@ impl Game {
                 } else {
                     0.67
                 };
-        self.wet.push_back((self.s.tick + BLOOD, center, v.height));
-        Arc::make_mut(&mut self.stains).push(Stain {
+        let machine = v.role == Role::Speaker;
+        if !machine {
+            self.wet.push_back((self.s.tick + BLOOD, center, v.height));
+        }
+        let mark = Stain {
             print: 0,
             victim: v.id,
             team: v.team,
@@ -513,10 +533,16 @@ impl Game {
             p: v.p,
             dir: v.fall,
             height: v.height,
-        });
+        };
+        if !machine {
+            Arc::make_mut(&mut self.stains).push(mark);
+        }
         v.eliminated = self.s.tick;
         v.deaths += 1;
         v.dead = RESPAWN;
+        if self.s.coop.is_some() && !v.bot {
+            v.wait = SIT_OUT;
+        }
         v.moving = false;
         v.sprinting = false;
         v.load = 0;
@@ -526,6 +552,8 @@ impl Game {
         let name = v.name.clone();
         if self.s.hill {
             self.spill(i);
+        } else if self.s.coop.is_some() {
+            self.reward(i);
         }
         if by == 0 {
             self.news(format!("ZONE × {name}"));
@@ -545,7 +573,12 @@ impl Game {
                     get_up(a);
                 }
                 a.streak += 1;
-                if a.streak % STREAK == 0 && !a.bot {
+                let goal = if self.s.coop.is_some() {
+                    SQUAD_STREAK
+                } else {
+                    STREAK
+                };
+                if a.streak % goal == 0 && !a.bot {
                     earned = true;
                 }
             }
@@ -651,9 +684,19 @@ impl Game {
         let used = p.armor.min(amount * 2 / 3);
         p.armor -= used;
         p.hp -= amount - used;
-        if limb && p.hp <= 23 && p.down == 0 {
+        // In the campaign players always go down first, and enemies never do.
+        let squad = self.s.coop.is_some();
+        let falls = if squad {
+            !p.bot && p.hp <= 0
+        } else {
+            limb && p.hp <= 23
+        };
+        if falls && p.down == 0 {
             p.flying = false;
-            p.down = BLEED;
+            if squad {
+                p.safe = HZ;
+            }
+            p.down = if squad { LAST_STAND } else { BLEED };
             p.hp = 35;
             p.hit_by = by;
             p.load = 0;
@@ -665,7 +708,11 @@ impl Game {
     }
     fn blast(&mut self, shot: Shot) {
         let r = radius(shot.kind);
-        let power = if shot.kind == 6 { 260. } else { 155. };
+        let power = match shot.kind {
+            6 => 260.,
+            RECORD => 60.,
+            _ => 155.,
+        };
         for i in 0..self.s.players.len() {
             let offset = self.s.players[i].p - shot.end;
             let d = offset.len();
@@ -677,7 +724,7 @@ impl Game {
                     (power * (1. - 0.72 * d / r)) as i32,
                     false,
                     if d < 0.01 { shot.end - shot.p } else { offset },
-                    shot.kind,
+                    if shot.kind == RECORD { 5 } else { shot.kind },
                 )
             }
         }
@@ -738,7 +785,10 @@ impl Game {
                 for t in &self.s.players {
                     let v = t.p - p;
                     let h = v.dot(dir);
-                    if t.opponent(id, team, self.s.hill) && h > 0. && (v - dir * h).len() < 0.65 {
+                    if t.opponent(id, team, self.s.hill)
+                        && h > 0.
+                        && (v - dir * h).len() < 0.65 * t.role.bulk()
+                    {
                         range = range.min(h);
                     }
                 }
@@ -774,7 +824,7 @@ impl Game {
                 let side = (v - d * h).len();
                 if h >= 0.
                     && h < range
-                    && side < 0.67
+                    && side < 0.67 * t.role.bulk()
                     && ray(&self.walls, p, d, h, altitude, t.height) >= h
                 {
                     shot.end_h = t.height;
@@ -794,7 +844,11 @@ impl Game {
                     16
                 };
                 if bot {
-                    amount = amount * 2 / 3
+                    amount = if self.s.coop.is_some() {
+                        amount / 2
+                    } else {
+                        amount * 2 / 3
+                    }
                 }
                 self.damage(j, id, team, amount, limb, d, k as u8);
             }
@@ -813,6 +867,10 @@ impl Game {
         let mut fire = false;
         for t in &self.s.players {
             if t.dead > 0 || t.id == a.id || t.aboard || t.chute {
+                continue;
+            }
+            // Campaign enemies leave the wounded to their friends.
+            if self.s.coop.is_some() && t.down > 0 {
                 continue;
             }
             let v = t.p - p;
@@ -861,6 +919,9 @@ impl Game {
             };
         } else if a.down > 0 {
             mv = mv * (-1.)
+        }
+        if a.role == Role::HatchetLady {
+            fire = false;
         }
         let preferred = if dest.len() < 6. { 3 } else { 2 };
         let slot = if a.load > 0 {
@@ -960,6 +1021,13 @@ impl Game {
             if s.hill && a.dead == 1 {
                 return;
             }
+            if a.wait > 0 {
+                // The body falls first, then the wait.
+                if a.dead == 1 {
+                    a.wait -= 1;
+                    return;
+                }
+            }
             a.dead -= 1;
             if a.dead == 0 {
                 // Preserve exact quantities, including empty magazines and unspent reloads.
@@ -1057,6 +1125,8 @@ impl Game {
             1.35
         } else if a.speed > 0 {
             9.
+        } else if a.role == Role::HatchetLady {
+            5.7
         } else if a.bot {
             4.5
         } else {
@@ -1130,7 +1200,7 @@ impl Game {
         if (cmd.aim - pos).len() > 0.01 {
             a.dir = (cmd.aim - pos).unit();
         }
-        if a.height == 0. {
+        if a.height == 0. && !(a.bot && s.coop.is_some()) {
             for d in &mut s.drops {
                 if d.timer > 0 || (a.p - d.p).len() >= 1.25 || (d.owner != 0 && d.owner != a.id) {
                     continue;
@@ -1256,7 +1326,7 @@ impl Game {
         let mut blasts = vec![];
         self.s.shots.retain_mut(|x| {
             x.time -= 1;
-            if x.time == 0 && (4..=6).contains(&x.kind) {
+            if x.time == 0 && matches!(x.kind, 4..=6 | RECORD) {
                 blasts.push(*x)
             }
             x.time > 0
@@ -1267,10 +1337,17 @@ impl Game {
         let n = self.s.players.len();
         for j in 0..n {
             let i = (j + self.s.tick as usize) % n;
+            if self.s.players[i].role.scripted() {
+                continue;
+            }
             if self.s.players[i].bot {
                 self.s.players[i].input = self.ai(i);
             }
             self.update(i);
+        }
+        if self.s.coop.is_some() {
+            self.direct();
+            return;
         }
         self.s.left -= 1;
         if self.s.hill && self.s.tick % HZ == 0 {

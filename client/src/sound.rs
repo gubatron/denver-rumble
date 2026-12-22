@@ -118,7 +118,8 @@ impl Bank {
                 let duration = match shot.kind {
                     2..=3 => 3,
                     4 => ((shot.p - shot.end).len() * 1.4) as u32 + 2,
-                    5 => 42,
+                    5 | RECORD => 42,
+                    SHOCKWAVE => SHOCKWAVE_TICKS,
                     6 => RAID_TICKS,
                     _ => 14,
                 };
@@ -132,7 +133,8 @@ impl Bank {
                 };
                 let delta = pos - me.p;
                 let d = delta.len();
-                let raid = shot.kind == 7 && shot.p.0 >= RAID_RADIUS;
+                // A shockwave leaves with the same boom as an air raid.
+                let raid = shot.kind == SHOCKWAVE || shot.kind == 7 && shot.p.0 >= RAID_RADIUS;
                 if d > 30. && !raid {
                     continue;
                 }
@@ -140,7 +142,11 @@ impl Bank {
                     return;
                 };
                 src.set_buffer(Some(
-                    &self.samples[if raid { 6 } else { shot.kind as usize - 2 }],
+                    &self.samples[match shot.kind {
+                        _ if raid => 6,
+                        RECORD => 3,
+                        k => k as usize - 2,
+                    }],
                 ));
                 src.playback_rate().set_value(if raid {
                     0.93
