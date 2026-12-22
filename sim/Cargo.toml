@@ -1,5 +1,5 @@
 [package]
-name="relay-sim"
+name="rumble-sim"
 version.workspace = true
 edition="2024"
 [dependencies]

@@ -1,5 +1,5 @@
 // Procedural one-shots. Build once after a user gesture, then reuse the PCM.
-use relay_sim::*;
+use rumble_sim::*;
 use web_sys::{AudioBuffer, AudioContext, AudioNode};
 pub struct Bank {
     samples: Vec<AudioBuffer>,

@@ -1,7 +1,7 @@
 // Two thumbs instead of a mouse and keyboard. The left half of the screen moves,
 // the right half aims and shoots. Both sticks appear wherever the thumb lands.
 use crate::render::unproject;
-use relay_sim::*;
+use rumble_sim::*;
 
 /// Share of a stick's travel that a resting thumb may use up.
 const DEAD: f32 = 0.24;

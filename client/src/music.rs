@@ -1,7 +1,7 @@
 // Eight generated songs. Rust synthesizes every note as its own recording, with
 // filters, plucked strings and detuned layers. Web Audio mixes them through a
 // shared room, echo, sidechain and compressor on the audio thread.
-use relay_sim::TRACKS;
+use rumble_sim::TRACKS;
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use web_sys::*;

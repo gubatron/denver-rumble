@@ -495,31 +495,31 @@ dependencies = [
 ]
 
 [[package]]
-name = "relay-client"
-version = "0.1.26"
+name = "rumble-client"
+version = "0.1.27"
 dependencies = [
  "js-sys",
- "relay-sim",
+ "rumble-sim",
  "serde_json",
  "wasm-bindgen",
  "web-sys",
 ]
 
 [[package]]
-name = "relay-server"
-version = "0.1.26"
+name = "rumble-server"
+version = "0.1.27"
 dependencies = [
  "axum",
  "futures-util",
- "relay-sim",
+ "rumble-sim",
  "serde_json",
  "tokio",
  "tower-http",
 ]
 
 [[package]]
-name = "relay-sim"
-version = "0.1.26"
+name = "rumble-sim"
+version = "0.1.27"
 dependencies = [
  "serde",
 ]

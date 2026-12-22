@@ -1,4 +1,4 @@
-use relay_sim::*;
+use rumble_sim::*;
 use wasm_bindgen::JsCast;
 use web_sys::{
     HtmlCanvasElement, WebGl2RenderingContext as Gl, WebGlBuffer, WebGlUniformLocation,

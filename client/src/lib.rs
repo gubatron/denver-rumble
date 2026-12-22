@@ -4,7 +4,7 @@ mod sound;
 mod touch;
 mod voice;
 use render::*;
-use relay_sim::*;
+use rumble_sim::*;
 use std::{cell::RefCell, collections::HashSet, fmt::Write, rc::Rc};
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::*;
@@ -690,7 +690,7 @@ impl Client {
             win()
                 .document()
                 .unwrap()
-                .set_title(&format!("Iron Relay — {}", shown.name()));
+                .set_title(&format!("Denver Rumble — {}", shown.name()));
         }
         self.s = next;
         self.received = now();

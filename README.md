@@ -1,8 +1,8 @@
-# Iron Relay
+# Denver Rumble
 
-A 25v25 isometric shooter for desktop browsers. Rust runs the authoritative match server and the WebAssembly client. The game builds its 3D arenas, music and weapon sounds in code, with no asset downloads or third-party services.
+A 25v25 isometric shooter for browsers on computers, tablets and phones. Rust runs the authoritative match server and the WebAssembly client. The game builds its 3D arenas, music and weapon sounds in code, with no asset downloads or third-party services.
 
-![Iron Relay title screen featuring the Union Station clock and sign](docs/union-station.png)
+![Denver Rumble title screen featuring the Union Station clock and sign](docs/union-station.png)
 
 ## Arenas
 
@@ -44,7 +44,7 @@ Every arena is built twice: a small one for Team Deathmatch and a huge one, five
 
 ## Launch
 
-Use stable Rust with the wasm32-unknown-unknown target and wasm-bindgen-cli 0.2.114 (matching Cargo.lock). Use a desktop browser with WebGL 2, keyboard and mouse.
+Use stable Rust with the wasm32-unknown-unknown target and wasm-bindgen-cli 0.2.114 (matching Cargo.lock). Play in any browser with WebGL 2, with a keyboard and mouse or with two thumbs.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -52,15 +52,15 @@ cargo install wasm-bindgen-cli --version 0.2.114 --locked
 ./run.sh
 ```
 
-Skip the first two commands if the tools are installed. Open http://127.0.0.1:8090/ in one or more tabs. Each deployed tab is a player. Deploying remembers your callsign in this browser for the same server address. The menu shows a live spectator view. The first human deployment resets the demo and starts the real round. Close a tab to disconnect. Ctrl+C stops the server.
+Skip the first two commands if the tools are installed. Open http://127.0.0.1:8090/ in one or more tabs. Each deployed tab is a player. Deploying remembers your callsign in this browser for the same server address. The menu shows a live spectator view. The first human deployment resets the demo and starts the real round. To leave a match, open the menu (Escape, or ☰ on a phone) and choose **Leave match**, or close the tab. Ctrl+C stops the server.
 
-For trusted LAN play, stop the previous instance, then run:
+Phones and computers on the same Wi-Fi can join. The server prints the address to open on them when it starts, such as http://192.168.1.20:8090/. Type the `http://` too, because some phones try `https://` first. To keep the game on this computer only, run:
 
 ```sh
-RELAY_ADDR=0.0.0.0:8090 ./run.sh
+RUMBLE_ADDR=127.0.0.1:8090 ./run.sh
 ```
 
-Other players use http://<host-LAN-IP>:8090/ on the same network. Default binding is loopback only. The prototype uses guest names and plain HTTP locally. It does not provide accounts, TLS termination, matchmaking, persistence or public-server abuse protections. The browser chooses wss on an HTTPS host.
+The prototype uses guest names and plain HTTP locally. It does not provide accounts, TLS termination, matchmaking, persistence or public-server abuse protections. The browser chooses wss on an HTTPS host.
 
 ## Match rules
 
@@ -72,17 +72,28 @@ Solo survival on five times the ground area of Deathmatch. Press Space during th
 
 Every minute, the safe rectangle loses ten percentage points of its original area. The final minute uses the central ten percent. The green line on the radar and ground marks the boundary. Red terrain costs 10 HP per second. A kill or any supply can still save you while downed. After elimination, use **←** and **→** to follow the previous or next survivor. The camera automatically follows another survivor if your target dies or leaves.
 
+Whoever falls leaves a bag with everything they carried: armor, spare packs, a started magazine and air raids. Walk over it to loot it. White diamonds mark bags on the radar. Bots loot too.
+
 The last survivor wins. At ten minutes, surviving players rank by kills, then remaining health plus armor. Identical results draw. Eliminated players rank by survival time, then kills. Hold Tab to see individual standings and deaths.
 
 ### Team Deathmatch
 
-One five-minute round, 25 per team, followed by a 60-second results break and automatic restart. Incoming humans join the smaller human roster, replacing bots first. By default bots maintain at least six combatants per side and can fill an odd slot. Set RELAY_BOTS=0 for a human-only match or RELAY_BOTS=25 for full teams. Bots score normally. Humans are never switched during a match.
+One five-minute round, 25 per team, followed by a 60-second results break and automatic restart. Incoming humans join the smaller human roster, replacing bots first. By default bots maintain at least six combatants per side and can fill an odd slot. Set RUMBLE_BOTS=0 for a human-only match or RUMBLE_BOTS=25 for full teams. Bots score normally. Humans are never switched during a match.
 
 Kills decide the winner. If tied, more revives wins. Equal kills and revives means a draw. Team points are shown separately (100 per kill, 25 per revive). Friendly fire and self-damage are off. Downing alone does not score a kill.
 
+### Touch controls
+
+- Left thumb moves. Push all the way to sprint.
+- Right thumb aims and shoots. Drag to aim, with help from the game to settle on an enemy near the line. Tap or hold without dragging to shoot the nearest enemy in the open.
+- Rockets, grenades and air raids fire on release, and the drag sets how far a grenade or air raid goes. Slide back to the middle to cancel.
+- Tap FLY to take off and LAND to come down. Tap a weapon to pick it, and the score for the standings.
+- Zoom with + and −, or pinch with two fingers on one side of the screen. ☰ opens the menu, with switches for music, sound and shake.
+- The game works upright and sideways. Where the browser allows it, deploying fills the screen and turns it sideways. On an iPhone, add the page to the Home Screen to hide the address bar.
+
 ### Controls and equipment
 
-- WASD moves relative to the screen. Scroll the mouse wheel to zoom in up to 2.3× or back out to the standard view. Hold Shift while moving for 1.55× speed for up to five seconds. Endurance recovers over ten seconds after a one-second delay. At exhaustion you need a third of the bar to sprint again. Aim with the mouse and hold left click to attack. Aim bullets at the torso and explosives at the ground.
+- WASD moves relative to the screen. Scroll the mouse wheel to zoom. Hold Shift while moving for 1.55× speed for up to five seconds. Endurance recovers over ten seconds after a one-second delay. At exhaustion you need a third of the bar to sprint again. Aim with the mouse and hold left click to attack. Aim bullets at the torso and explosives at the ground.
 - 1 machine gun, 2 shotgun, 3 rocket launcher, 4 grenade, 5 air raid. Shotgun pellets deal up to 80 damage each with exponential falloff. Lethal shotgun hits within three units trigger directional breakup. Each round starts with one loaded magazine and one spare per gun, including one grenade refill. Empty weapons reload automatically when a spare is available. When a weapon has no rounds or spares left, you switch to the leftmost weapon that does. Switching guns cancels the reload without consuming a spare. Weapon-specific ammo boxes add one matching spare even with a full magazine and respawn after 18 seconds. Pale diamonds on the map show supplies for the selected weapon even when fully loaded. The number on each weapon slot counts its spare packs. Each completed reload spends one pack. Air raids require a supply pickup.
 - Kills without dying build a streak, counted under the score. An announcer calls out every kill from the second on. Five is "¡Vergatario!". Every fifth kill drops a gold star near the victim that only you can see and collect, marked in gold on the radar. Grab it within 30 seconds to turn to gold and take no damage, from players or the zone, for 30 seconds. You can still attack. The gold blinks for the last three seconds. Bots build streaks but never earn stars.
 - Supplies work the moment you touch them. A medkit heals to 100 HP, and stays put if you are already healthy. Armor adds 100 with no limit. Overdrive and rapid fire last ten more seconds each. Loaded rounds, spare packs and air raids survive respawns and reset each round. Rapid fire bypasses cooldowns and reload delays for every weapon. Hold fire to spend one round per server tick, including grenades and stored air raids. Air raids stack and use slot 5. The map shows your position and heading, the area on screen, allies, nearby opponents and available air-raid pickups.
@@ -101,7 +112,7 @@ Gunshots leave directional marks, while explosive eliminations scatter stylized 
 
 - sim — shared arena collision geometry (`arenas/` holds the layouts, one small and one huge file per arena except for the first six small ones, which live in `lib.rs`, with scenery to match in `client/src/render/arenas/`), constants, wire types, scoring and win rules.
 - server — Axum WebSockets at /ws. One authoritative 30 Hz simulation. The server accepts input intent, resolves movement, hits, pickups, timers, bots and scores, and broadcasts JSON snapshots at 15 Hz during play. Slow clients skip obsolete snapshots.
-- client — Rust compiled to WebAssembly. WebGL 2 renderer styled as a tabletop miniature, isometric camera, interpolation, DOM HUD and Web Audio. `render/gpu.rs` runs the frame: sun shadow map, physically based lighting with up to 24 point lights into a multisampled HDR target, ambient occlusion, soft particles, tilt-shift lens blur, bloom and a filmic grade. Shaders live in `render/shaders`, time of day and lights per arena in `render/light.rs`. Fighters are jointed models posed twelve times a second, like stop-motion. A slow machine first loses resolution, then anti-aliasing, occlusion and lens blur. `music.rs` synthesizes each note, then Web Audio adds reverb, echo, sidechain and compression. HTML/CSS supply the page shell and styling. The only JS is WebAssembly loading and generated bindings.
+- client — Rust compiled to WebAssembly. WebGL 2 renderer styled as a tabletop miniature, isometric camera, interpolation, DOM HUD and Web Audio. `render/gpu.rs` runs the frame: sun shadow map, physically based lighting with up to 24 point lights into a multisampled HDR target, ambient occlusion, soft particles, tilt-shift lens blur, bloom and a filmic grade. Shaders live in `render/shaders`, time of day and lights per arena in `render/light.rs`. Fighters stand two units tall, like the people and cars around them. They are jointed models posed twelve times a second, like stop-motion. A slow machine first loses resolution, then anti-aliasing, occlusion and lens blur. `music.rs` synthesizes each note, then Web Audio adds reverb, echo, sidechain and compression. HTML/CSS supply the page shell and styling. The only JS is WebAssembly loading and generated bindings.
 - web/pkg — generated by run.sh, ignored by Git.
 
 Run `cargo test --workspace` to test mechanics and generated audio. Run `cargo fmt --check` for formatting. After changing client or shared Rust code, rebuild the client with run.sh and reload the browser.

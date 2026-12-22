@@ -1,4 +1,4 @@
-use relay_sim::*;
+use rumble_sim::*;
 use std::sync::Arc;
 pub struct Game {
     pub s: State,

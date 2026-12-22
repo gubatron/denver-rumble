@@ -17,7 +17,7 @@ use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 struct Frame {
     state: axum::extract::ws::Utf8Bytes,
     round: u64,
-    stains: Arc<Vec<relay_sim::Stain>>,
+    stains: Arc<Vec<rumble_sim::Stain>>,
     expired: usize,
 }
 #[derive(Clone)]
@@ -88,14 +88,14 @@ fn lan_address() -> Option<std::net::IpAddr> {
 }
 #[tokio::main]
 async fn main() {
-    let addr = std::env::var("RELAY_ADDR").unwrap_or_else(|_| "0.0.0.0:8090".into());
-    let bots = std::env::var("RELAY_BOTS")
+    let addr = std::env::var("RUMBLE_ADDR").unwrap_or_else(|_| "0.0.0.0:8090".into());
+    let bots = std::env::var("RUMBLE_BOTS")
         .ok()
         .and_then(|x| x.parse().ok())
         .unwrap_or(6);
     let game = Arc::new(Mutex::new(game::Game::with_level(
         bots,
-        relay_sim::Level::Mall,
+        rumble_sim::Level::Mall,
     )));
     let (tx, frames) = watch::channel(Frame {
         state: "{}".into(),
@@ -107,7 +107,7 @@ async fn main() {
     };
     let simulation = tokio::spawn(async move {
         let mut timer = tokio::time::interval(std::time::Duration::from_nanos(
-            1_000_000_000 / relay_sim::HZ as u64,
+            1_000_000_000 / rumble_sim::HZ as u64,
         ));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -125,7 +125,7 @@ async fn main() {
             }
         }
     });
-    let web = std::env::var_os("RELAY_WEB")
+    let web = std::env::var_os("RUMBLE_WEB")
         .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../web").into());
     let app = Router::new()
         .route("/ws", get(ws))
@@ -138,7 +138,7 @@ async fn main() {
         .with_state(hub);
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
     let at = listener.local_addr().unwrap();
-    println!("Iron Relay http://127.0.0.1:{}/", at.port());
+    println!("Denver Rumble http://127.0.0.1:{}/", at.port());
     if let (true, Some(ip)) = (at.ip().is_unspecified(), lan_address()) {
         println!(
             "Phones and computers on this Wi-Fi: http://{ip}:{}/",
