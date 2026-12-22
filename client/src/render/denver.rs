@@ -261,6 +261,27 @@ pub(super) fn street_cover(m: &mut Mesh, Cover(p, r, k): Cover) {
         _ => {}
     }
 }
+/// Compass rose let into the paving, four units in radius.
+pub(super) fn compass(m: &mut Mesh, center: V) {
+    m.drum(center, 0.008, 0.005, 4., 0x98867b, 48);
+    for r in [1.3, 3.65, 3.94] {
+        m.ring(center, 0.019, r, 0.09, TRIM, 48);
+    }
+    for i in 0..8 {
+        let d = V(1., 0.).rot(i as f32 * std::f32::consts::FRAC_PI_4);
+        // Long points sit over short ones.
+        let y = if i % 2 == 0 { 0.031 } else { 0.021 } + i as f32 * 0.001;
+        for f in [-1., 1.] {
+            m.tri(
+                pt(center, y),
+                pt(center + d * if i % 2 == 0 { 3.45 } else { 2.25 }, y),
+                pt(center + d.rot(f * 0.91) * 0.91, y),
+                if f > 0. { 0xf6ce83 } else { 0x475562 },
+                1.,
+            );
+        }
+    }
+}
 pub(super) fn plaza(walls: &[Cover]) -> Mesh {
     let mut m = Mesh(vec![], vec![], Finish::Scenery, vec![]);
     m.bx([0., -0.41, 0.], [170., 0.7, 170.], 0x494f54);
@@ -334,25 +355,7 @@ pub(super) fn plaza(walls: &[Cover]) -> Mesh {
         }
     }
     // Inlaid compass and two flush fountains keep the middle lane open.
-    let center = V(0., 0.);
-    m.drum(center, 0.008, 0.005, 4., 0x98867b, 48);
-    for r in [1.3, 3.65, 3.94] {
-        m.ring(center, 0.019, r, 0.09, TRIM, 48);
-    }
-    for i in 0..8 {
-        let d = V(1., 0.).rot(i as f32 * std::f32::consts::FRAC_PI_4);
-        // Long points sit over short ones.
-        let y = if i % 2 == 0 { 0.031 } else { 0.021 } + i as f32 * 0.001;
-        for f in [-1., 1.] {
-            m.tri(
-                pt(center, y),
-                pt(d * if i % 2 == 0 { 3.45 } else { 2.25 }, y),
-                pt(d.rot(f * 0.91) * 0.91, y),
-                if f > 0. { 0xf6ce83 } else { 0x475562 },
-                1.,
-            );
-        }
-    }
+    compass(&mut m, V(0., 0.));
     for side in [-1., 1.] {
         let q = V(side * 16., 4.);
         m.drum(q, 0.008, 0.008, 2., 0x428c9c, 24);
