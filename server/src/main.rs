@@ -5,18 +5,20 @@ use axum::{
         State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
+    http::{HeaderValue, header},
     response::IntoResponse,
     routing::get,
 };
 use futures_util::{SinkExt, StreamExt};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
-use tower_http::services::ServeDir;
+use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 #[derive(Clone, Default)]
 struct Frame {
     state: axum::extract::ws::Utf8Bytes,
     round: u64,
     stains: Arc<Vec<relay_sim::Stain>>,
+    expired: usize,
 }
 #[derive(Clone)]
 struct Hub {
@@ -58,10 +60,13 @@ async fn session(mut h: Hub, s: WebSocket) {
                 let send = async {
                     tx.send(Message::Text(frame.state)).await?;
                     if round!=frame.round {round=frame.round;sent=0;}
-                    if frame.stains.len()>sent {
-                        let delta=serde_json::to_string(&frame.stains[sent..]).unwrap();
+                    // Indices count every mark this round, including the expired ones.
+                    let total=frame.expired+frame.stains.len();
+                    if total>sent {
+                        let fresh=&frame.stains[sent.saturating_sub(frame.expired)..];
+                        let delta=serde_json::to_string(fresh).unwrap();
                         tx.send(Message::Text(format!("stains:{delta}").into())).await?;
-                        sent=frame.stains.len();
+                        sent=total;
                     }
                     Ok::<(),axum::Error>(())
                 };
@@ -94,7 +99,7 @@ async fn main() {
         game: game.clone(),
         frames,
     };
-    tokio::spawn(async move {
+    let simulation = tokio::spawn(async move {
         let mut timer = tokio::time::interval(std::time::Duration::from_nanos(
             1_000_000_000 / relay_sim::HZ as u64,
         ));
@@ -103,11 +108,13 @@ async fn main() {
             timer.tick().await;
             let mut g = game.lock().unwrap();
             g.tick();
-            if g.s.tick % 2 == 0 || g.s.pause > 0 {
+            // The tick stands still during intermission, so alternate on its countdown.
+            if (g.s.tick + g.s.pause) % 2 == 0 {
                 tx.send_replace(Frame {
                     state: serde_json::to_string(&g.s).unwrap().into(),
                     round: g.round,
                     stains: g.stains.clone(),
+                    expired: g.expired,
                 });
             }
         }
@@ -117,8 +124,17 @@ async fn main() {
     let app = Router::new()
         .route("/ws", get(ws))
         .fallback_service(ServeDir::new(web))
+        // Browsers must ask before reusing a file, or a refresh keeps the old client.
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache"),
+        ))
         .with_state(hub);
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
     println!("Iron Relay http://{addr}");
-    axum::serve(listener, app).await.unwrap();
+    // A dead simulation would leave a frozen page online. Exit instead.
+    tokio::select! {
+        served = axum::serve(listener, app) => served.unwrap(),
+        stopped = simulation => stopped.unwrap(),
+    }
 }
