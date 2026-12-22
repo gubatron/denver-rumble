@@ -397,13 +397,10 @@ pub struct Input {
     pub mv: V,
     pub aim: V,
     pub fire: bool,
-    pub help: bool,
     #[serde(default)]
     pub sprint: bool,
     #[serde(default)]
     pub thrust: bool,
-    #[serde(default)]
-    pub use_items: u8,
     pub slot: u8,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -451,8 +448,6 @@ pub struct Player {
     pub flying: bool,
     pub height: f32,
     #[serde(skip)]
-    pub pending_items: u8,
-    #[serde(skip)]
     pub bloody_steps: u8,
     #[serde(skip)]
     pub recoil: V,
@@ -464,7 +459,6 @@ pub struct Player {
     pub left_foot: bool,
     #[serde(skip)]
     pub wet_until: u32,
-    pub stash: [u16; 4],
     #[serde(skip)]
     pub lift: f32,
     pub sprinting: bool,

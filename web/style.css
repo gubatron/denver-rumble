@@ -32,7 +32,13 @@ aside{position:absolute;right:5vw;bottom:6vh;text-align:right;font:normal 44px/1
 #shout.a{animation:slam 1.7s both}#shout.b{animation:slam2 1.7s both}
 @keyframes slam{0%{opacity:0;transform:scale(3.2) rotate(-9deg)}12%{opacity:1;transform:scale(.92) rotate(-4deg)}18%{transform:scale(1.08) rotate(-3deg)}24%,80%{opacity:1;transform:scale(1) rotate(-3deg)}100%{opacity:0;transform:scale(1.12) rotate(-3deg)}}
 @keyframes slam2{0%{opacity:0;transform:scale(3.2) rotate(9deg)}12%{opacity:1;transform:scale(.92) rotate(4deg)}18%{transform:scale(1.08) rotate(3deg)}24%,80%{opacity:1;transform:scale(1) rotate(3deg)}100%{opacity:0;transform:scale(1.12) rotate(3deg)}}
-@media(prefers-reduced-motion:reduce){#shout.a,#shout.b{animation-name:fade}@keyframes fade{0%,80%{opacity:1}100%{opacity:0}}}
+#died{position:fixed;top:19%;left:0;right:0;padding:16px 24px 20px;text-align:center;pointer-events:none;opacity:0;background:linear-gradient(90deg,#0000,#1a0206e0 22%,#1a0206e0 78%,#0000);text-transform:uppercase}
+#died b{display:block;font:400 clamp(64px,10vw,150px)/1 var(--display);letter-spacing:.05em;color:#ff2f45;text-shadow:0 5px 0 #5c0612,0 14px 34px #000}
+#died span{display:block;margin-top:8px;font:400 clamp(24px,2.7vw,40px)/1.15 var(--display);color:#fff}
+#died.a{animation:die 3.6s both}#died.b{animation:die2 3.6s both}
+@keyframes die{0%{opacity:0;transform:scale(1.5)}7%,85%{opacity:1;transform:none}100%{opacity:0}}
+@keyframes die2{0%{opacity:0;transform:scale(1.5)}7%,85%{opacity:1;transform:none}100%{opacity:0}}
+@media(prefers-reduced-motion:reduce){#died.a,#died.b{animation-name:fade}#shout.a,#shout.b{animation-name:fade}@keyframes fade{0%,80%{opacity:1}100%{opacity:0}}}
 .zone{position:absolute;top:110px;left:50%;transform:translateX(-50%);font-size:22px;color:#8bf9dc;white-space:nowrap}
 .zone.danger{background:#c01f35;border-radius:6px;padding:8px 16px;color:#fff;font-size:26px}
 .life{position:absolute;left:24px;bottom:22px;width:250px}
@@ -50,7 +56,7 @@ aside{position:absolute;right:5vw;bottom:6vh;text-align:right;font:normal 44px/1
 .ammo b{font:normal 64px/1 var(--display)}
 .ammo .wait{font-size:36px;color:#ffd1a1}
 .dock{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px}
-.gear,.stash{display:flex;gap:6px}
+.gear{display:flex;gap:6px}
 .gear div{position:relative;width:74px;height:58px;border-radius:7px;background:#091119c4;display:flex;align-items:center;justify-content:center;color:#fff}
 .gear .glyph{width:40px;height:30px}
 .gear b,.gear span{position:absolute;font-size:16px;text-shadow:none}
@@ -58,8 +64,6 @@ aside{position:absolute;right:5vw;bottom:6vh;text-align:right;font:normal 44px/1
 .gear span{right:7px;bottom:4px}
 .gear .active{background:var(--acid);color:#0a1218}
 .gear .empty{opacity:.4}
-.stash span{display:flex;align-items:center;gap:5px;font-size:20px;background:#091119c4;border-radius:7px;padding:5px 11px}
-.stash b{color:#fff}
 .message{position:absolute;bottom:150px;left:50%;transform:translateX(-50%);font-size:26px;color:var(--acid);white-space:nowrap}
 .glyph{height:22px;width:28px;color:inherit;fill:currentColor;vertical-align:middle}
 

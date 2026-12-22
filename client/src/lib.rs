@@ -23,6 +23,13 @@ fn shout(text: &str, streak: u32) {
     // Swapping between two identical animations restarts it.
     e.set_class_name(if e.class_name() == "a" { "b" } else { "a" });
 }
+/// The death banner, with the joke the announcer is telling.
+fn obituary(joke: &str) {
+    el("shout").set_class_name("");
+    let e = el("died");
+    html("died", &format!("<b>You died</b><span>{joke}</span>"));
+    e.set_class_name(if e.class_name() == "a" { "b" } else { "a" });
+}
 /// The arena on the radar, drawn once per map. Taller cover is lighter.
 fn chart(s: &State) -> String {
     let mut out = String::from(
@@ -185,7 +192,10 @@ impl Labels {
         }
         let text = if let Some((armor, hp)) = vitals {
             let shield = if armor > 0 {
-                format!("<span class='shield'><i style='width:{armor}%'></i></span>")
+                format!(
+                    "<span class='shield'><i style='width:{}%'></i></span>",
+                    armor.min(100)
+                )
             } else {
                 String::new()
             };
@@ -294,7 +304,6 @@ struct Client {
     wh: V,
     online: bool,
     click: bool,
-    items: u8,
     music: Option<music::Deck>,
     quiet: bool,
     kick: f32,
@@ -305,6 +314,8 @@ struct Client {
     /// Streak and star time in the last snapshot, to announce changes once.
     prev_streak: u32,
     prev_power: u32,
+    prev_deaths: u32,
+    jokes: voice::Jokes,
     announcer: Option<voice::Announcer>,
     last_hud: String,
 }
@@ -335,7 +346,6 @@ impl Client {
         self.keys.clear();
         self.fire = false;
         self.click = false;
-        self.items = 0;
         el("manual").set_hidden(!v);
         win()
             .document()
@@ -356,7 +366,6 @@ impl Client {
             self.radar_at = 0.;
             self.prev_hp = 0;
             self.click = false;
-            self.items = 0;
         }
     }
     fn receive(&mut self, data: String) {
@@ -406,7 +415,12 @@ impl Client {
             if p.dead == 0 {
                 self.slot = p.usable_slot(self.slot);
             }
-            let news = if p.power > self.prev_power {
+            let died = p.deaths > self.prev_deaths;
+            let news = if died {
+                let (line, joke) = self.jokes.next(js_sys::Math::random);
+                obituary(joke);
+                Some((line, String::new()))
+            } else if p.power > self.prev_power {
                 Some((voice::INVINCIBLE, "Invincible!".to_owned()))
             } else if p.streak > self.prev_streak {
                 voice::line(p.streak).map(|n| {
@@ -420,8 +434,11 @@ impl Client {
                 None
             };
             (self.prev_streak, self.prev_power) = (p.streak, p.power);
+            self.prev_deaths = p.deaths;
             if let Some((line, text)) = news {
-                shout(&text, p.streak);
+                if !died {
+                    shout(&text, p.streak);
+                }
                 if let (false, Some(a)) = (self.muted, &mut self.announcer) {
                     a.say(line);
                 }
@@ -617,12 +634,12 @@ impl Client {
             (h / 28.).min(w / 37.) / (1. + a.height * 0.086)
         } else if me.is_some() {
             (h / 28.).min(w / 37.) * self.zoom
+        } else if let Some(b) = render::scene(s.level, s.hill) {
+            (h / b.reach).min(w / (b.reach * 1.3))
         } else if matches!(s.level, Level::Mall | Level::MeowWolf) {
             (h / 34.).min(w / 46.)
         } else if s.level == Level::RedRocks {
             (h / 27.).min(w / 34.)
-        } else if let Some(b) = render::scene(s.level, s.hill) {
-            (h / b.reach).min(w / (b.reach * 1.3))
         } else {
             (h / 17.).min(w / 22.)
         };
@@ -640,14 +657,16 @@ impl Client {
                 }
             }
         } else {
+            let built = render::scene(s.level, s.hill);
             let focus = match s.level {
+                _ if built.is_some() => built.unwrap().focus,
                 Level::Coors => V(-1.6, -22.6),
                 Level::RedRocks => V(-5.4, -27.2),
                 Level::Mall => V(-3., -5.),
                 Level::MeowWolf => V(-5., -4.),
                 Level::WashPark => V(-4., -27.),
                 Level::Denver => V(-1.35, -22.7),
-                level => render::scene(level, s.hill).map_or(V(0., 0.), |b| b.focus),
+                _ => V(0., 0.),
             };
             focus * unit + V((t * 0.11).cos() * 0.48, (t * 0.11).sin() * 0.4)
         };
@@ -719,7 +738,7 @@ impl Client {
             for d in &s.drops {
                 let wanted = matches!(d.kind, 4 | STAR_KIND)
                     || d.kind == p.slot as usize + 4
-                    || (p.down > 0 && d.kind == 1);
+                    || (p.down > 0);
                 if d.timer > 0 || !wanted {
                     continue;
                 }
@@ -921,20 +940,7 @@ impl Client {
             } else {
                 let _ = write!(hud, "<b>{}</b>", p.ammo[k]);
             }
-            hud.push_str("</div><div class=dock><div class=stash>");
-            for (i, key) in ["Q", "H", "F", "T"].iter().enumerate() {
-                if p.stash[i] > 0 {
-                    let _ = write!(
-                        hud,
-                        "<span title='{}' style='color:{}'><b>{key}</b>{}{}</span>",
-                        LOOT[i],
-                        rgb(PICK[i]),
-                        icon(i),
-                        p.stash[i]
-                    );
-                }
-            }
-            hud.push_str("</div><div class=gear>");
+            hud.push_str("</div><div class=dock><div class=gear>");
             for i in 2..=6usize {
                 let (packs, kind) = if i == 6 {
                     (p.ammo[6] as u16, 4)
@@ -969,10 +975,8 @@ impl Client {
                 "You are in next round".into()
             } else if p.dead > 0 {
                 format!("Respawn in {}", p.dead.div_ceil(HZ))
-            } else if p.down > 0 && p.stash[1] > 0 {
-                format!("Press H for medkit · {}", clock(p.down))
             } else if p.down > 0 {
-                format!("Crawl to a medkit · {}", clock(p.down))
+                format!("Get a kill or crawl to any supply · {}", clock(p.down))
             } else if p.rescue > 0 {
                 format!("Reviving {}%", p.rescue * 100 / 60)
             } else if s
@@ -980,7 +984,7 @@ impl Client {
                 .iter()
                 .any(|b| b.team == p.team && b.down > 0 && (p.p - b.p).len() < 2.7)
             {
-                "Hold E to revive".into()
+                "Stay close to revive".into()
             } else if p.power > 0 {
                 format!("Invincible · {}", p.power.div_ceil(HZ))
             } else if let Some(d) = s.drops.iter().find(|d| d.kind == STAR_KIND) {
@@ -1103,13 +1107,10 @@ impl Client {
             fire: (self.fire || self.click) && !self.manual,
             slot: self.slot,
             thrust: self.keys.contains("Space"),
-            use_items: self.items,
             sprint: key("ShiftLeft") + key("ShiftRight") > 0.,
-            help: key("KeyE") > 0.,
         };
         let _ = ws.send_with_str(&serde_json::to_string(&input).unwrap());
         self.click = false;
-        self.items = 0;
     }
 }
 #[wasm_bindgen(start)]
@@ -1266,15 +1267,6 @@ pub fn start() -> Result<(), JsValue> {
                 if code == "Space" {
                     e.prevent_default();
                 }
-                if !e.repeat() {
-                    a.items |= match code.as_str() {
-                        "KeyQ" => 1,
-                        "KeyH" => 2,
-                        "KeyF" => 4,
-                        "KeyT" => 8,
-                        _ => 0,
-                    };
-                }
                 if code == "KeyB" && !e.repeat() {
                     a.quiet = !a.quiet;
                 }
@@ -1302,7 +1294,6 @@ pub fn start() -> Result<(), JsValue> {
     bind(&win(), "blur", move |_| {
         let mut a = b.borrow_mut();
         a.keys.clear();
-        a.items = 0;
         a.fire = false;
         a.click = false;
     });

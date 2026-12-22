@@ -110,15 +110,13 @@ fn start_reload(a: &mut Player) {
         a.load = RELOAD[k];
     }
 }
-fn use_medkit(a: &mut Player) {
-    if a.down > 0 {
-        a.down = 0;
-        a.hit_by = 0;
-        a.safe = 45;
-        a.rescue = 0;
-    }
-    a.hp = 100;
-    a.stash[1] -= 1;
+/// Put a downed player back on their feet.
+fn get_up(a: &mut Player) {
+    a.down = 0;
+    a.hit_by = 0;
+    a.hp = 60;
+    a.safe = 45;
+    a.rescue = 0;
 }
 fn soldier(level: Level, id: u32, team: usize, bot: bool, name: String) -> Player {
     Player {
@@ -487,7 +485,6 @@ impl Game {
             if input.slot != p.input.slot {
                 p.fire_pending = false;
             }
-            p.pending_items |= input.use_items;
             p.fire_pending |= input.fire;
             p.input = input;
             p.last = self.s.tick;
@@ -549,6 +546,9 @@ impl Game {
             who = a.name.clone();
             // A trade kill after your own death does not start the next streak.
             if a.dead == 0 {
+                if a.down > 0 {
+                    get_up(a);
+                }
                 a.streak += 1;
                 if a.streak % STREAK == 0 && !a.bot {
                     earned = true;
@@ -855,11 +855,9 @@ impl Game {
         Input {
             sprint: false,
             thrust: false,
-            use_items: 0,
             mv,
             aim: aim + V(phase.sin(), (phase * 2.).cos()) * 1.23,
             fire,
-            help,
             slot,
         }
     }
@@ -942,7 +940,6 @@ impl Game {
                     fuel: a.fuel,
                     ammo: a.ammo,
                     reserve: a.reserve,
-                    stash: a.stash,
                     slot: a.slot,
                     input: Input {
                         slot: a.slot,
@@ -977,7 +974,6 @@ impl Game {
                 ..Default::default()
             }
         }
-        let use_items = std::mem::take(&mut a.pending_items);
         a.flying = a.input.thrust && a.down == 0 && a.fuel > 0;
         if a.flying {
             a.fuel -= 1;
@@ -1094,15 +1090,18 @@ impl Game {
         }
         if a.height == 0. {
             for d in &mut s.drops {
-                if d.timer > 0
-                    || (a.p - d.p).len() >= 1.25
-                    || (a.down > 0 && d.kind != 1)
-                    || (d.owner != 0 && d.owner != a.id)
-                {
+                if d.timer > 0 || (a.p - d.p).len() >= 1.25 || (d.owner != 0 && d.owner != a.id) {
                     continue;
                 }
+                let was_down = a.down > 0;
                 match d.kind {
-                    0..=3 => a.stash[d.kind] += 1,
+                    // Armor has no limit.
+                    0 => a.armor = a.armor.saturating_add(100),
+                    // The healthy leave medkits for someone who needs them.
+                    1 if a.hp >= 100 => continue,
+                    1 => {}
+                    2 => a.speed += 10 * HZ,
+                    3 => a.rapid += 10 * HZ,
                     4 if !a.bot => a.ammo[6] += 1,
                     STAR_KIND => {
                         a.power = INVINCIBLE;
@@ -1113,14 +1112,17 @@ impl Game {
                     _ => continue,
                 }
                 d.timer = if d.kind == 4 { 45 * HZ } else { 18 * HZ };
-                if a.down > 0 {
-                    use_medkit(a);
+                // Any supply gets a crawling player up.
+                if was_down {
+                    get_up(a);
+                }
+                if d.kind == 1 {
+                    a.hp = 100;
+                }
+                if was_down {
                     return;
                 }
             }
-        }
-        if (use_items & 2 != 0 || a.bot) && a.stash[1] > 0 && a.hp < 100 {
-            use_medkit(a);
         }
         if a.down > 0 {
             start_reload(a);
@@ -1129,19 +1131,11 @@ impl Game {
             }
             return;
         }
-        if (use_items & 1 != 0 || a.bot) && a.stash[0] > 0 && a.armor < 100 {
-            a.armor = 100;
-            a.stash[0] -= 1;
-        }
-        for (i, timer) in [(2, &mut a.speed), (3, &mut a.rapid)] {
-            if a.stash[i] > 0 && (use_items & (1 << i) != 0 || (a.bot && *timer == 0)) {
-                *timer += 10 * HZ;
-                a.stash[i] -= 1;
-            }
-        }
         start_reload(a);
         let team = a.team;
-        if !s.hill && cmd.help && grounded {
+        // Standing by a downed teammate revives them. Shooting meanwhile is fine.
+        let mut helping = false;
+        if !s.hill && grounded {
             if let Some(j) = s.players.iter().position(|t| {
                 t.team == team
                     && t.down > 0
@@ -1158,6 +1152,7 @@ impl Game {
             }) {
                 let id = s.players[j].id;
                 let a = &mut s.players[i];
+                helping = true;
                 if a.target != id {
                     a.target = id;
                     a.rescue = 0
@@ -1169,16 +1164,15 @@ impl Game {
                     let name = a.name.clone();
                     s.scores[team].saves += 1;
                     let t = &mut s.players[j];
-                    t.down = 0;
-                    t.hp = 60;
-                    t.safe = 45;
+                    get_up(t);
                     let who = t.name.clone();
                     self.news(format!("{name}  +  {who}"));
                 }
-                return;
             }
         }
-        self.s.players[i].rescue = 0;
+        if !helping {
+            self.s.players[i].rescue = 0;
+        }
         if cmd.fire {
             self.fire(i);
         }
@@ -1377,6 +1371,62 @@ mod tests {
         assert!(g.s.shots[0].start_h < 0.);
     }
     #[test]
+    fn supplies_get_a_downed_player_up() {
+        // Kind, then the expected health and armor.
+        for (kind, up) in [
+            (0, (60, 100)),
+            (1, (100, 0)),
+            (4, (60, 0)),
+            (6, (60, 0)),
+            (9, (60, 0)),
+            (2, (60, 0)),
+            (3, (60, 0)),
+        ] {
+            let mut g = trio();
+            g.s.players.truncate(1);
+            g.s.players[0].armor = 0;
+            g.damage(0, 2, 1, 85, true, V(1., 0.), 2);
+            assert_eq!(g.s.players[0].down, BLEED);
+            g.s.drops.truncate(1);
+            g.s.drops[0].kind = kind;
+            g.s.drops[0].timer = 0;
+            g.s.drops[0].p = g.s.players[0].p;
+            g.tick();
+            let a = &g.s.players[0];
+            assert_eq!((a.down, (a.hp, a.armor)), (0, up), "kind {kind}");
+            assert!(a.safe > 0 && g.s.drops[0].timer > 0);
+        }
+    }
+    #[test]
+    fn medkits_heal_on_touch_and_wait_for_the_wounded() {
+        let mut g = trio();
+        g.s.players.truncate(1);
+        g.s.drops.truncate(1);
+        g.s.drops[0].kind = 1;
+        g.s.drops[0].p = g.s.players[0].p;
+        for (hp, left) in [(40, false), (100, true)] {
+            g.s.players[0].hp = hp;
+            g.s.drops[0].timer = 0;
+            g.tick();
+            let a = &g.s.players[0];
+            assert_eq!((a.hp, g.s.drops[0].timer == 0), (100, left));
+        }
+    }
+    #[test]
+    fn a_kill_gets_a_downed_player_up() {
+        let mut g = trio();
+        g.damage(0, 2, 1, 85, true, V(1., 0.), 2);
+        g.kill(1, 1);
+        let a = &g.s.players[0];
+        assert_eq!((a.down, a.hp, a.streak), (0, 60, 1));
+        // The dead stay dead when a late shot of theirs lands.
+        let mut g = trio();
+        g.kill(0, 2);
+        g.kill(1, 1);
+        assert!(g.s.players[0].dead > 0);
+        assert_eq!(g.s.players[0].hp, 0);
+    }
+    #[test]
     fn low_limb_crawl_and_revive() {
         let mut g = trio();
         g.damage(0, 2, 1, 85, true, V(1., 0.), 2);
@@ -1393,13 +1443,7 @@ mod tests {
         assert!(g.s.players[0].p.0 < 0.06 && g.s.players[0].p.0 > 0.);
         assert!(!g.s.shots.is_empty());
         for _ in 0..60 {
-            g.input(
-                3,
-                Input {
-                    help: true,
-                    ..Default::default()
-                },
-            );
+            g.input(3, Input::default());
             g.tick();
         }
         assert_eq!(g.s.players[0].down, 0);
@@ -1411,7 +1455,6 @@ mod tests {
     fn respawn_keeps_inventory_until_round_reset() {
         let mut g = trio();
         let a = &mut g.s.players[0];
-        a.stash = [2, 3, 4, 5];
         a.ammo = [0, 0, 17, 0, 0, 1, 3];
         a.reserve = [0, 0, 0, 4, 0, 2, 0];
         a.slot = 3;
@@ -1424,7 +1467,6 @@ mod tests {
         }
         let a = &g.s.players[0];
         assert_eq!(a.dead, 0);
-        assert_eq!(a.stash, before.stash);
         assert_eq!(a.ammo, before.ammo);
         assert_eq!(a.reserve, before.reserve);
         assert_eq!(a.slot, 3);
@@ -1435,7 +1477,6 @@ mod tests {
         assert_eq!(g.s.players[0].reserve[3], 3);
         g.reset();
         let a = &g.s.players[0];
-        assert_eq!(a.stash, [0; 4]);
         assert_eq!(a.ammo, MAGS);
         assert_eq!(a.reserve, [0, 0, 1, 1, 1, 1, 0]);
     }
@@ -1453,6 +1494,8 @@ mod tests {
     #[test]
     fn bleed_and_respawn() {
         let mut g = trio();
+        // No teammate close enough to help.
+        g.s.players[2].p = V(-20., -18.);
         g.damage(0, 2, 1, 150, true, V(1., 0.), 2);
         for _ in 0..BLEED - 1 {
             g.tick()
@@ -1933,7 +1976,7 @@ mod tests {
     }
 
     #[test]
-    fn hold_release_and_stash() {
+    fn hold_release_and_instant_supplies() {
         let mut g = trio();
         for _ in 0..8 {
             g.input(
@@ -1954,6 +1997,8 @@ mod tests {
             g.tick();
         }
         assert_eq!(g.s.players[0].height, 0.);
+        // Everything works the moment it is touched.
+        g.s.players[0].hp = 40;
         g.s.players[0].armor = 100;
         for _ in 0..2 {
             for kind in 0..=4 {
@@ -1966,39 +2011,9 @@ mod tests {
                 g.tick();
             }
         }
-        assert_eq!(g.s.players[0].stash, [2; 4]);
-        assert_eq!(g.s.players[0].ammo[6], 2);
-        g.input(
-            1,
-            Input {
-                use_items: 15,
-                ..Default::default()
-            },
-        );
-        g.tick();
-        assert_eq!(g.s.players[0].stash, [2, 2, 1, 1]);
-        g.s.players[0].armor = 0;
-        g.damage(0, 2, 1, 85, true, V(1., 0.), 2);
-        g.input(
-            1,
-            Input {
-                use_items: 2,
-                ..Default::default()
-            },
-        );
-        g.tick();
-        assert_eq!(g.s.players[0].down, 0);
-        assert_eq!(g.s.players[0].hp, 100);
-        g.input(
-            1,
-            Input {
-                use_items: 1,
-                ..Default::default()
-            },
-        );
-        g.tick();
-        assert_eq!(g.s.players[0].armor, 100);
-        assert_eq!(g.s.players[0].stash, [1; 4]);
+        let a = &g.s.players[0];
+        assert_eq!((a.hp, a.armor, a.ammo[6]), (100, 300, 2));
+        assert!(a.speed > 19 * HZ && a.rapid > 19 * HZ, "boosts add up");
         g.kill(0, 2);
         assert_eq!(g.s.players[0].dead, 2 * HZ);
     }
