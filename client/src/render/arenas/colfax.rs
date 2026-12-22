@@ -1,0 +1,2619 @@
+use super::*;
+use crate::render::denver::lettering;
+use crate::render::light::{light, toward};
+/// Late on East Colfax. Scenery is written in a wall's own frame: a point on the
+/// ground, the way the wall reads from left to right, then along, up and out.
+pub(super) const ARENA: Arena = Arena {
+    area: "East Colfax, Denver",
+    focus: V(-5.2, -20.4),
+    reach: 22.,
+    ground: ROAD,
+    env,
+    signs: &[
+        (0., -14.6, 3.6, 13., 0x60b8ff),
+        (-21., -17.4, 3.4, 11., 0xff4a90),
+        (21., -17.4, 3.4, 11., 0x70ff90),
+        (-25., 13., 3.2, 10., 0xffc860),
+        (25., 13., 3.2, 10., 0xff7050),
+        (0., 19., 3.4, 11., 0xffb050),
+        (-12.5, 5.6, 3.9, 13., 0xffb060),
+        (12.5, 5.6, 3.9, 13., 0xffb060),
+    ],
+    build,
+    live,
+};
+pub(super) const E: V = V(1., 0.);
+/// Walls that face west, towards the camera's other side.
+pub(super) const W: V = V(0., 1.);
+/// Signs turned square to the camera.
+pub(super) const CAM: V = V(0.8, 0.6);
+pub(super) const ROAD: u32 = 0x404851;
+pub(super) const LOT: u32 = 0x56505a;
+pub(super) const WALK: u32 = 0x8d8880;
+pub(super) const GLASS: u32 = 0x254458;
+pub(super) const LIT: u32 = 0xffd682;
+pub(super) const STEEL: u32 = 0x91959c;
+pub(super) const CREAM: u32 = 0xe7d7bb;
+pub(super) const INK: u32 = 0x1b1c24;
+pub(super) const RUST: u32 = 0x7a4630;
+pub(super) const PINK: u32 = 0xff3a8c;
+pub(super) const AQUA: u32 = 0x35f0dc;
+pub(super) const RED: u32 = 0xff3a2a;
+pub(super) const AMBER: u32 = 0xffa030;
+pub(super) const LIME: u32 = 0x6cff5a;
+
+pub(super) const TAPE: u32 = 0xffd21c;
+/// The arena is stretched sideways when it is loaded. Round things undo that.
+pub(super) const SLIM: f32 = 0.82;
+
+pub(super) fn env() -> Env {
+    Env {
+        sun: toward(-0.55, 1.15, 0.5),
+        sun_color: [1.6, 1.5, 1.95],
+        sky: [0.21, 0.21, 0.40],
+        ground: [0.30, 0.19, 0.17],
+        backdrop: [0.01, 0.008, 0.02],
+        exposure: 1.15,
+        wet: 0.95,
+        lamps: 2.1,
+        tints: [[0.98, 0.98, 1.08], [1.06, 1.0, 0.93]],
+    }
+}
+/// Small props keep their shape when the arena grows for King of the Hill. They are
+/// drawn for the usual stretch, so widen them by the same amount first.
+pub(super) fn prop(m: &mut Mesh, at: Pt, draw: impl FnOnce(&mut Mesh)) {
+    m.rigid(at, |m| {
+        let start = m.0.len();
+        draw(m);
+        for v in m.0[start..].chunks_exact_mut(6) {
+            for (i, k) in [(0, 1.11), (1, 0.905), (2, 1.11)] {
+                v[i] = at[i] + (v[i] - at[i]) * k;
+            }
+        }
+    });
+}
+pub(super) fn out(f: V) -> V {
+    V(-f.1, f.0)
+}
+pub(super) fn on(q: V, f: V, x: f32, z: f32) -> V {
+    q + f * x + out(f) * z
+}
+/// Box at (along, up, out) from `q`.
+pub(super) fn part(m: &mut Mesh, q: V, f: V, [x, y, z]: Pt, size: Pt, k: u32) {
+    m.oriented(pt(on(q, f, x, z), y), size, k, f);
+}
+pub(super) fn say(m: &mut Mesh, q: V, f: V, [x, y, z]: Pt, text: &str, size: f32, k: u32) {
+    lettering(m, pt(on(q, f, x, z), y), f, text, size, k);
+}
+/// Tapered round bar between two points. It makes tubes, limbs and barrels.
+pub(super) fn bar(m: &mut Mesh, a: Pt, b: Pt, ra: f32, rb: f32, k: u32, n: usize) {
+    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-4);
+    let d = d.map(|v| v / l);
+    let flat = (d[0] * d[0] + d[2] * d[2]).sqrt();
+    let u = if flat < 0.01 {
+        [1., 0., 0.]
+    } else {
+        [-d[2] / flat, 0., d[0] / flat]
+    };
+    let v = [
+        d[1] * u[2] - d[2] * u[1],
+        d[2] * u[0] - d[0] * u[2],
+        d[0] * u[1] - d[1] * u[0],
+    ];
+    let rim = |c: Pt, r: f32, i: usize| {
+        let (s, t) = (i as f32 * std::f32::consts::TAU / n as f32).sin_cos();
+        [
+            c[0] + (u[0] * t + v[0] * s) * r * SLIM,
+            c[1] + (u[1] * t + v[1] * s) * r,
+            c[2] + (u[2] * t + v[2] * s) * r * SLIM,
+        ]
+    };
+    for i in 0..n {
+        let (p, q) = (i, i + 1);
+        m.quad(
+            [rim(a, ra, p), rim(a, ra, q), rim(b, rb, q), rim(b, rb, p)],
+            k,
+            1.,
+        );
+        m.tri(b, rim(b, rb, p), rim(b, rb, q), k, 1.);
+        m.tri(a, rim(a, ra, q), rim(a, ra, p), k, 1.);
+    }
+}
+pub(super) fn ball(m: &mut Mesh, c: Pt, r: f32, k: u32) {
+    let (around, down) = if r > 0.13 { (8, 5) } else { (6, 4) };
+    let at = |i: usize, j: usize| {
+        let (s, t) = (i as f32 * std::f32::consts::TAU / around as f32).sin_cos();
+        let (y, w) = (j as f32 * std::f32::consts::PI / down as f32).sin_cos();
+        [
+            c[0] + t * y * r * SLIM,
+            c[1] + w * r,
+            c[2] + s * y * r * SLIM,
+        ]
+    };
+    for j in 0..down {
+        for i in 0..around {
+            m.quad(
+                [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)],
+                k,
+                1.,
+            );
+        }
+    }
+}
+/// Glowing tube bent through points on a wall.
+pub(super) fn neon(m: &mut Mesh, q: V, f: V, z: f32, points: &[(f32, f32)], k: u32) {
+    m.glow(|m| {
+        for w in points.windows(2) {
+            let p = |(x, y): (f32, f32)| pt(on(q, f, x, z), y);
+            bar(m, p(w[0]), p(w[1]), 0.05, 0.05, k, 4);
+        }
+    });
+}
+/// Light bulb as one square turned to the camera.
+pub(super) fn bulb(m: &mut Mesh, c: Pt, r: f32, k: u32) {
+    let a = CAM * r;
+    let p = |s: f32, y: f32| [c[0] + a.0 * s - 0.05, c[1] + y * r, c[2] + a.1 * s + 0.07];
+    m.quad([p(-1., -1.), p(1., -1.), p(1., 1.), p(-1., 1.)], k, 1.);
+}
+pub(super) fn neon_box(m: &mut Mesh, q: V, f: V, [x, y, z]: Pt, w: f32, h: f32, k: u32) {
+    let (a, b) = (w / 2., h / 2.);
+    let p = [
+        (x - a, y - b),
+        (x + a, y - b),
+        (x + a, y + b),
+        (x - a, y + b),
+        (x - a, y - b),
+    ];
+    neon(m, q, f, z, &p, k);
+}
+
+// People. They are clay miniatures in dull colors, and never stand on the open road.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Act {
+    Wait,
+    Hip,
+    Lean,
+    Sit,
+    Doze,
+    Lie,
+    Argue,
+    Preach,
+}
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Hat {
+    Bare,
+    Long,
+    Big,
+    Beanie,
+    Brim,
+}
+#[derive(Clone, Copy)]
+pub(super) struct Wear {
+    top: u32,
+    legs: u32,
+    shoes: u32,
+    skin: u32,
+    hair: u32,
+    hat: Hat,
+    /// How far a coat hangs below the hips.
+    coat: f32,
+    heels: bool,
+    fur: bool,
+}
+const fn wear(top: u32, legs: u32, skin: u32, hair: u32, hat: Hat) -> Wear {
+    Wear {
+        top,
+        legs,
+        shoes: 0x2a2427,
+        skin,
+        hair,
+        hat,
+        coat: 0.12,
+        heels: false,
+        fur: false,
+    }
+}
+pub(super) const FUR: Wear = Wear {
+    coat: 0.42,
+    heels: true,
+    fur: true,
+    shoes: 0x9c2f3a,
+    ..wear(0xa88768, 0x4a3a4c, 0x8a5a40, 0x3a2420, Hat::Big)
+};
+pub(super) const LEOPARD: Wear = Wear {
+    coat: 0.3,
+    heels: true,
+    shoes: 0x35303a,
+    ..wear(0x86705a, 0x33303a, 0xc99a7c, 0x8c3a30, Hat::Long)
+};
+pub(super) const PLUM: Wear = Wear {
+    coat: 0.36,
+    heels: true,
+    shoes: 0xa89a90,
+    ..wear(0x6a4a5c, 0x54464c, 0x6b4634, 0x1f1a1c, Hat::Big)
+};
+pub(super) const LAPELS: Wear = Wear {
+    coat: 0.4,
+    ..wear(0x54465e, 0x54465e, 0x7a4e38, 0x6e6248, Hat::Brim)
+};
+pub(super) const PARKA: Wear = Wear {
+    coat: 0.25,
+    ..wear(0x5d6648, 0x4a4a50, 0xb98a70, 0x8a4238, Hat::Beanie)
+};
+pub(super) const TWEED: Wear = Wear {
+    coat: 0.45,
+    ..wear(0x6d5a48, 0x3f3c40, 0xc79c80, 0x9a948c, Hat::Bare)
+};
+pub(super) const PUNK: Wear = wear(0x34313a, 0x7b3a3c, 0xc99c84, 0x9c4a78, Hat::Long);
+pub(super) const DENIM: Wear = wear(0x54606a, 0x474c55, 0x8c5e46, 0x2a2220, Hat::Bare);
+pub(super) const COP: Wear = wear(0x39404c, 0x30353f, 0xb98c74, 0x262b36, Hat::Brim);
+pub(super) const ROBE: Wear = Wear {
+    coat: 0.55,
+    shoes: 0xb08c94,
+    ..wear(0xa8747c, 0xb98a70, 0xc79c80, 0xb8b0a0, Hat::Big)
+};
+pub(super) fn person(m: &mut Mesh, q: V, h: f32, f: V, w: Wear, act: Act, t: f32) {
+    let seat = if matches!(act, Act::Sit | Act::Doze) {
+        0.55
+    } else {
+        0.
+    };
+    prop(m, pt(q, h + seat), |m| figure(m, q, h, f, w, act, t));
+}
+pub(super) fn figure(m: &mut Mesh, q: V, h: f32, f: V, w: Wear, act: Act, t: f32) {
+    let old = std::mem::replace(&mut m.2, Finish::Prop);
+    let f = f.unit();
+    // Forward, up and to the side, on a body about 1.85 high.
+    let lie = act == Act::Lie;
+    let p = |[x, y, z]: Pt| {
+        let (x, y) = if lie { (y - 0.9, 0.2 - x) } else { (x, y) };
+        pt(q + (f * x + out(f) * z) * SLIM, h + y * 1.04)
+    };
+    let sit = matches!(act, Act::Sit | Act::Doze);
+    let (hip, lean) = match act {
+        Act::Sit => (0.62, 0.02),
+        Act::Doze => (0.62, 0.2),
+        Act::Lean => (0.95, 0.48),
+        _ => (0.95, 0.03),
+    };
+    let chest = hip + if act == Act::Lean { 0.36 } else { 0.5 };
+    let heel = if w.heels { 0.1 } else { 0. };
+    for s in [-1., 1.] {
+        let (knee, foot) = if sit {
+            ([0.42, hip, s * 0.13], [0.45, 0.08, s * 0.14])
+        } else {
+            let step = if s > 0. { 0.1 } else { -0.05 };
+            ([step + 0.03, 0.5, s * 0.12], [step, 0.09 + heel, s * 0.13])
+        };
+        bar(m, p([0., hip, s * 0.1]), p(knee), 0.12, 0.085, w.legs, 7);
+        bar(
+            m,
+            p(knee),
+            p(foot),
+            0.085,
+            0.06,
+            if w.heels { w.shoes } else { w.legs },
+            7,
+        );
+        let toe = [foot[0] + 0.2, 0.06, foot[2]];
+        bar(
+            m,
+            p([foot[0] - 0.05, foot[1], foot[2]]),
+            p(toe),
+            0.075,
+            0.055,
+            w.shoes,
+            6,
+        );
+        // Arms: elbow, then hand.
+        let up = [lean, chest - 0.02, s * 0.24];
+        let (elbow, hand) = match act {
+            Act::Hip if s > 0. => ([-0.06, chest - 0.26, 0.42], [0.08, hip + 0.06, 0.22]),
+            Act::Lean => (
+                [lean + 0.2, chest - 0.22, s * 0.3],
+                [lean + 0.42, chest - 0.2, s * 0.12],
+            ),
+            Act::Sit => ([0.05, chest - 0.28, s * 0.3], [0.32, hip + 0.12, s * 0.16]),
+            Act::Doze => ([0.2, chest - 0.27, s * 0.26], [0.36, hip + 0.1, -s * 0.05]),
+            Act::Argue => {
+                let k = 0.12 * (t * 9. + s).sin();
+                (
+                    [0.2, chest - 0.06, s * 0.4],
+                    [0.44, chest + 0.2 + k, s * 0.42],
+                )
+            }
+            Act::Preach if s > 0. => {
+                let k = 0.1 * (t * 4.).sin();
+                ([0.08, chest + 0.2, 0.36], [0.16 + k, chest + 0.56, 0.3 + k])
+            }
+            Act::Preach => ([0.14, chest - 0.2, -0.3], [0.36, chest - 0.08, -0.14]),
+            _ => ([0., chest - 0.28, s * 0.3], [0.12, chest - 0.52, s * 0.25]),
+        };
+        bar(m, p(up), p(elbow), 0.095, 0.08, w.top, 7);
+        bar(m, p(elbow), p(hand), 0.08, 0.06, w.top, 7);
+        ball(m, p(hand), 0.065, w.skin);
+    }
+    let waist = [lean * 0.4, hip + 0.16, 0.];
+    bar(m, p([0., hip - 0.05, 0.]), p(waist), 0.2, 0.17, w.top, 9);
+    bar(m, p(waist), p([lean, chest, 0.]), 0.17, 0.23, w.top, 9);
+    bar(
+        m,
+        p([lean, chest, 0.]),
+        p([lean + 0.01, chest + 0.12, 0.]),
+        0.23,
+        0.08,
+        w.top,
+        9,
+    );
+    if !sit {
+        bar(
+            m,
+            p([0., hip - w.coat, 0.]),
+            p([0., hip + 0.1, 0.]),
+            0.25,
+            0.19,
+            w.top,
+            9,
+        );
+    }
+    if w.fur {
+        // A collar and cuffs of clay pompoms.
+        for i in 0..7 {
+            let a = V(0.19, 0.).rot(i as f32 * 0.9);
+            ball(m, p([lean + a.0, chest + 0.08, a.1]), 0.09, 0xc9b294);
+        }
+    }
+    let nod = if act == Act::Doze { 0.14 } else { 0.03 };
+    let head = [
+        lean + nod,
+        chest + if act == Act::Doze { 0.22 } else { 0.29 },
+        0.,
+    ];
+    bar(m, p([lean, chest, 0.]), p(head), 0.075, 0.07, w.skin, 6);
+    ball(m, p(head), 0.155, w.skin);
+    let top = |x: f32, y: f32| p([head[0] + x, head[1] + y, 0.]);
+    match w.hat {
+        Hat::Bare => ball(m, top(-0.035, 0.045), 0.155, w.hair),
+        Hat::Long => {
+            ball(m, top(-0.04, 0.05), 0.17, w.hair);
+            bar(m, top(-0.09, 0.05), top(-0.13, -0.32), 0.15, 0.1, w.hair, 7);
+        }
+        Hat::Big => ball(m, top(-0.08, 0.09), 0.23, w.hair),
+        Hat::Beanie => {
+            bar(m, top(0., 0.03), top(-0.03, 0.17), 0.17, 0.11, w.hair, 8);
+            ball(m, top(-0.04, 0.2), 0.06, CREAM);
+        }
+        Hat::Brim => {
+            bar(m, top(0.02, 0.07), top(0.02, 0.095), 0.24, 0.24, w.hair, 10);
+            bar(m, top(0., 0.09), top(0., 0.23), 0.15, 0.13, w.hair, 8);
+        }
+    }
+    m.2 = old;
+}
+
+// Buildings.
+/// Window with a frame, sill and lintel, centered on (along, up).
+pub(super) fn window(m: &mut Mesh, q: V, f: V, x: f32, y: f32, w: f32, h: f32, trim: u32) {
+    part(m, q, f, [x, y, 0.02], [w, h, 0.08], GLASS);
+    for s in [-1., 1.] {
+        part(m, q, f, [x + s * w / 2., y, 0.07], [0.1, h, 0.16], trim);
+    }
+    part(m, q, f, [x, y, 0.08], [w, 0.07, 0.09], trim);
+    part(
+        m,
+        q,
+        f,
+        [x, y + h / 2. + 0.09, 0.07],
+        [w + 0.24, 0.2, 0.2],
+        trim,
+    );
+    part(
+        m,
+        q,
+        f,
+        [x, y - h / 2. - 0.06, 0.1],
+        [w + 0.24, 0.12, 0.28],
+        trim,
+    );
+}
+pub(super) fn windows(m: &mut Mesh, q: V, f: V, w: f32, floors: std::ops::Range<usize>, trim: u32) {
+    let n = (w / 1.75) as usize;
+    for floor in floors {
+        for i in 0..n {
+            let x = (i as f32 + 0.5) / n as f32 * w - w / 2.;
+            window(
+                m,
+                q,
+                f,
+                x,
+                4.55 + (floor as f32 - 1.) * 2.5,
+                0.92,
+                1.45,
+                trim,
+            );
+        }
+    }
+}
+/// Shell with a flat roof, parapet, cornice and rooftop clutter. `q` is the middle
+/// of its front wall.
+pub(super) fn shell(m: &mut Mesh, q: V, f: V, [w, h, d]: Pt, wall: u32, trim: u32) {
+    part(m, q, f, [0., h / 2., -d / 2.], [w, h, d], wall);
+    part(
+        m,
+        q,
+        f,
+        [0., h + 0.02, -d / 2.],
+        [w - 0.4, 0.1, d - 0.4],
+        0x4b4b55,
+    );
+    part(
+        m,
+        q,
+        f,
+        [0., 0.2, -d / 2.],
+        [w + 0.1, 0.4, d + 0.1],
+        0x67615e,
+    );
+    for (x, z, a, b) in [
+        (0., -0.1, w + 0.16, 0.28),
+        (0., -d + 0.1, w + 0.16, 0.28),
+        (-w / 2. + 0.08, -d / 2., 0.28, d),
+        (w / 2. - 0.08, -d / 2., 0.28, d),
+    ] {
+        part(m, q, f, [x, h + 0.14, z], [a, 0.42, b], trim);
+    }
+    part(m, q, f, [0., h - 0.42, 0.06], [w + 0.1, 0.16, 0.26], trim);
+    for i in 0..(w / 0.55) as usize {
+        let x = i as f32 * 0.55 - w / 2. + 0.3;
+        part(m, q, f, [x, h - 0.2, 0.09], [0.2, 0.24, 0.24], trim);
+    }
+    for i in 1..(d / 1.6) as usize {
+        part(
+            m,
+            q,
+            f,
+            [0., h + 0.075, i as f32 * -1.6],
+            [w - 0.6, 0.02, 0.09],
+            0x33323c,
+        );
+    }
+    for i in 0..(w * d / 22.) as usize {
+        // Patches from other summers.
+        let a = i as f32 * 2.4 + q.0;
+        let at = [
+            a.sin() * w * 0.36,
+            h + 0.09 + i as f32 * 0.008,
+            d * (0.38 * (a * 1.7).cos() - 0.5),
+        ];
+        part(
+            m,
+            q,
+            f,
+            at,
+            [1.5, 0.02, 1.1],
+            [0x5c5a62, 0x3c3a44, 0x68605c][i % 3],
+        );
+    }
+    let seed = (q.0 * 1.7 + q.1 * 0.6).sin();
+    let (x, z) = (w * 0.24 * seed.signum(), -d * 0.55);
+    part(m, q, f, [x, h + 0.55, z], [1.7, 0.9, 1.3], 0x92a1a6);
+    m.drum(on(q, f, x, z), h + 1., 0.08, 0.42, INK, 12);
+    part(
+        m,
+        q,
+        f,
+        [x - 1.6, h + 0.3, z + 0.2],
+        [1.6, 0.3, 0.35],
+        0x83949b,
+    );
+    part(m, q, f, [-x, h + 0.5, z - 0.6], [0.8, 1., 0.8], RUST);
+    for i in 0..3 {
+        let c = pt(on(q, f, -x * 0.6 + i as f32 * 0.7, z + 1.2), h);
+        bar(m, c, [c[0], h + 0.6, c[2]], 0.09, 0.09, STEEL, 6);
+    }
+}
+/// Shop front: lit panes over a stall riser, with a door in one bay.
+pub(super) fn front(m: &mut Mesh, q: V, f: V, w: f32, door: i32, frame: u32, lit: u32) {
+    let n = (w / 1.5) as i32;
+    let b = w / n as f32;
+    for i in 0..n {
+        let x = (i as f32 + 0.5) * b - w / 2.;
+        if i == door {
+            part(m, q, f, [x, 1.2, 0.03], [b - 0.3, 2.4, 0.1], frame);
+            part(m, q, f, [x, 1.4, 0.1], [b - 0.62, 1.7, 0.06], LIT);
+            part(m, q, f, [x + b * 0.26, 1.1, 0.16], [0.06, 0.4, 0.08], STEEL);
+            part(m, q, f, [x, 0.03, 0.6], [b, 0.05, 0.9], 0x4a3438);
+        } else {
+            part(m, q, f, [x, 0.35, 0.05], [b, 0.7, 0.16], frame);
+            m.glow(|m| part(m, q, f, [x, 1.65, 0.02], [b - 0.14, 1.8, 0.06], lit));
+            // Goods in the window.
+            for j in 0..4 {
+                let k = [0x5b2a2c, 0x2f4a3c, 0x37304c, 0x6b5a2c][((i + j) % 4) as usize];
+                let tall = 0.4 + 0.22 * ((i * 3 + j * 5) % 4) as f32;
+                let at = [x + (j as f32 - 1.5) * 0.28, 0.8 + tall / 2., 0.08];
+                part(m, q, f, at, [0.2, tall, 0.05], k);
+            }
+        }
+        part(m, q, f, [x - b / 2., 1.4, 0.08], [0.12, 2.8, 0.16], frame);
+    }
+    part(m, q, f, [w / 2., 1.4, 0.08], [0.12, 2.8, 0.16], frame);
+    part(m, q, f, [0., 2.72, 0.08], [w + 0.1, 0.24, 0.2], frame);
+}
+pub(super) fn awning(m: &mut Mesh, q: V, f: V, x: f32, w: f32, y: f32, ks: [u32; 2]) {
+    let n = (w / 0.5) as i32;
+    let b = w / n as f32;
+    for i in 0..n {
+        let k = ks[(i % 2) as usize];
+        let l = x + i as f32 * b - w / 2.;
+        let p = |x: f32, y: f32, z: f32| pt(on(q, f, x, z), y);
+        m.quad(
+            [
+                p(l, y + 0.6, 0.1),
+                p(l + b, y + 0.6, 0.1),
+                p(l + b, y, 1.1),
+                p(l, y, 1.1),
+            ],
+            k,
+            1.,
+        );
+        m.quad(
+            [
+                p(l, y, 1.1),
+                p(l + b, y, 1.1),
+                p(l + b, y - 0.24, 1.1),
+                p(l, y - 0.24, 1.1),
+            ],
+            k,
+            0.9,
+        );
+    }
+}
+pub(super) fn fire_escape(m: &mut Mesh, q: V, f: V, x: f32, floors: usize) {
+    for i in 0..floors {
+        let y = 3.5 + i as f32 * 2.5;
+        part(m, q, f, [x, y, 0.5], [3., 0.07, 0.8], 0x3a3438);
+        for h in [0.4, 0.8] {
+            part(m, q, f, [x, y + h, 0.9], [3., 0.05, 0.05], 0x3a3438);
+        }
+        for j in 0..7 {
+            part(
+                m,
+                q,
+                f,
+                [x - 1.5 + j as f32 * 0.5, y + 0.4, 0.9],
+                [0.04, 0.8, 0.04],
+                0x3a3438,
+            );
+        }
+        if i > 0 {
+            for s in [0., 0.4] {
+                let a = pt(on(q, f, x - 1.1 + s, 0.65), y - 2.5);
+                bar(
+                    m,
+                    a,
+                    pt(on(q, f, x + 0.7 + s, 0.65), y),
+                    0.03,
+                    0.03,
+                    0x3a3438,
+                    4,
+                );
+            }
+        }
+    }
+}
+/// Letters down a blade sign, one under the other.
+pub(super) fn blade(m: &mut Mesh, q: V, f: V, y: f32, text: &str, size: f32, back: u32, k: u32) {
+    let step = size * 13.;
+    let h = step * text.len() as f32 + 0.5;
+    part(m, q, f, [0., y, 0.], [size * 9., h, 0.3], back);
+    neon_box(m, q, f, [0., y, 0.18], size * 8.2, h - 0.2, k);
+    for (i, c) in text.chars().enumerate() {
+        let y = y + h / 2. - 0.25 - step * (i as f32 + 0.5);
+        say(m, q, f, [0., y, 0.17], &c.to_string(), size, 0xfff0d0);
+    }
+}
+/// The theater that everything else on the block leans against.
+pub(super) fn bluebird(m: &mut Mesh) {
+    let q = V(0., -18.);
+    let tan = 0xbda384;
+    shell(m, q, E, [12., 9.8, 14.], tan, CREAM);
+    // Three bays between pilasters with terra cotta capitals.
+    for x in [-5.7, -2.1, 2.1, 5.7] {
+        part(m, q, E, [x, 4.6, 0.12], [0.62, 9.2, 0.3], 0xc49474);
+        for (y, w) in [(8.6, 0.8), (8.85, 0.95), (0.5, 0.85)] {
+            part(m, q, E, [x, y, 0.16], [w, 0.22, 0.44], CREAM);
+        }
+        part(m, q, E, [x, 8.2, 0.3], [0.34, 0.42, 0.1], 0x3f7d8c);
+    }
+    for x in [-3.9, 0., 3.9] {
+        for dx in [-0.95, 0., 0.95] {
+            window(m, q, E, x + dx, 6.7, 0.72, 1.7, CREAM);
+        }
+        part(m, q, E, [x, 8., 0.1], [2.7, 0.3, 0.12], 0x8a5a3a);
+        // Diamond brickwork.
+        for i in -3..=3 {
+            let y = 9.0 + if i % 2 == 0 { 0.1 } else { -0.05 };
+            part(
+                m,
+                q,
+                E,
+                [x + i as f32 * 0.38, y, 0.05],
+                [0.2, 0.2, 0.1],
+                0x8a5a3a,
+            );
+        }
+    }
+    part(m, q, E, [0., 10.35, -0.15], [4.6, 0.9, 0.5], tan);
+    part(m, q, E, [0., 10.85, -0.15], [4.9, 0.18, 0.66], CREAM);
+    // Water tank, skylight and a ghost sign down the long wall.
+    let c = |x: f32, y: f32| pt(on(q, E, x, -6.2), y);
+    for (x, z) in [(-0.8, -5.4), (0.8, -5.4), (-0.8, -7.), (0.8, -7.)] {
+        part(m, q, E, [x + 2.6, 10.8, z], [0.14, 2., 0.14], RUST);
+    }
+    bar(m, c(2.6, 11.7), c(2.6, 14.), 1.5, 1.42, 0xbb8851, 18);
+    for y in [12., 12.8, 13.6] {
+        bar(m, c(2.6, y), c(2.6, y + 0.07), 1.53, 1.53, INK, 18);
+    }
+    bar(m, c(2.6, 14.), c(2.6, 14.9), 1.62, 0.1, 0x4a5458, 18);
+    part(m, q, E, [-3., 10.1, -4.6], [2.6, 0.5, 1.7], CREAM);
+    for x in [-3.8, -3., -2.2] {
+        m.glow(|m| part(m, q, E, [x, 10.38, -4.6], [0.7, 0.06, 1.4], 0xb88848));
+    }
+    let wall = V(-6., -21.4);
+    part(m, wall, W, [0., 6.6, 0.02], [5.4, 3.6, 0.06], 0x35566a);
+    part(m, wall, W, [0., 6.6, 0.04], [5.1, 3.3, 0.06], 0xa89468);
+    for (y, line, size) in [(7.35, "NERVE", 0.125), (5.8, "TONIC", 0.125)] {
+        say(m, wall, W, [0., y, 0.1], line, size, 0x3a1410);
+    }
+    // Lobby doors, box office and posters.
+    part(m, q, E, [0., 1.6, 0.05], [10.6, 3.2, 0.12], 0x2b2a38);
+    for x in [-2.9, -1.9, 1.9, 2.9] {
+        part(m, q, E, [x, 1.25, 0.13], [0.86, 2.4, 0.08], 0x7a2f34);
+        m.glow(|m| part(m, q, E, [x, 1.55, 0.19], [0.5, 1.4, 0.04], LIT));
+        part(m, q, E, [x + 0.3, 1.1, 0.24], [0.05, 0.5, 0.05], 0xffc569);
+    }
+    part(m, q, E, [0., 1.3, 0.3], [1.7, 2.6, 0.6], 0x2f6275);
+    m.glow(|m| part(m, q, E, [0., 1.7, 0.62], [1.2, 1., 0.05], 0xffe0a0));
+    part(m, q, E, [0., 1.12, 0.72], [1.5, 0.1, 0.3], CREAM);
+    for (x, k) in [(-4.5, 0xd0683c), (4.5, 0x5a8fa0)] {
+        part(m, q, E, [x, 1.65, 0.12], [1.3, 1.9, 0.08], 0xffc569);
+        part(m, q, E, [x, 1.65, 0.17], [1.1, 1.7, 0.05], k);
+        m.drum(on(q, E, x, 0.2), 1.5, 0.02, 0.2, INK, 8);
+        part(m, q, E, [x, 1.95, 0.21], [0.5, 0.5, 0.03], INK);
+        part(m, q, E, [x, 1.1, 0.21], [0.8, 0.14, 0.03], CREAM);
+    }
+    // Pie-shaped marquee from the 1930s, a name on each side.
+    let (l, r, tip) = (V(-5.9, -17.7), V(5.9, -17.7), V(0., -13.4));
+    let slab = |m: &mut Mesh, y: f32, h: f32, grow: f32, k: u32| {
+        let c = V(0., -16.3);
+        let v = [l, tip, r].map(|p| c + (p - c) * grow);
+        m.tri(pt(v[0], y + h), pt(v[1], y + h), pt(v[2], y + h), k, 1.);
+        m.tri(pt(v[0], y), pt(v[2], y), pt(v[1], y), k, 1.);
+        for i in 0..2 {
+            let (a, b) = (v[i], v[i + 1]);
+            m.quad([pt(a, y), pt(b, y), pt(b, y + h), pt(a, y + h)], k, 1.);
+        }
+    };
+    slab(m, 3.42, 0.3, 1.04, 0x2a4a60);
+    m.glow(|m| slab(m, 3.72, 1.02, 1., 0xe8d8b0));
+    slab(m, 4.74, 0.24, 1.04, 0x2a4a60);
+    slab(m, 4.98, 1.55, 0.98, 0x16305a);
+    slab(m, 6.53, 0.16, 1.03, 0x2a4a60);
+    for i in -5..=5 {
+        let x = i as f32 * 0.95;
+        let z = -13.7 - x.abs() * 0.68;
+        m.line(V(x, -17.7), V(x, z), 6.7, 0.07, 0x5a9ac0);
+    }
+    for (a, b, line) in [(l, tip, "SOLD OUT AGAIN"), (tip, r, "NO REFUNDS")] {
+        let f = (b - a).unit();
+        let c = (a + b) * 0.5;
+        say(m, c, f, [0., 4.23, 0.09], line, 0.068, 0x18141c);
+        say(m, c, f, [0., 5.74, 0.14], "BLUEBIRD", 0.138, 0x9fe4ff);
+        neon_box(m, c, f, [0., 5.74, 0.12], 6.9, 1.36, PINK);
+    }
+    // The bird itself, on a mast over the point of the marquee.
+    let q = V(0., -14.2);
+    for y in [6.6, 7.2] {
+        part(m, q, CAM, [0., y, 0.], [0.12, 1., 0.12], INK);
+    }
+    let bird = [
+        (-1.5, 8.2),
+        (-0.7, 8.1),
+        (0., 7.5),
+        (0.7, 7.6),
+        (1.15, 8.2),
+        (1.6, 8.35),
+        (1.15, 8.55),
+        (0.8, 8.8),
+        (0.35, 8.55),
+        (-0.5, 9.5),
+        (-0.6, 8.6),
+        (-1.5, 8.2),
+    ];
+    let c = pt(on(q, CAM, 0.1, 0.), 8.2);
+    for w in bird.windows(2) {
+        let p = |(x, y): (f32, f32)| pt(on(q, CAM, x, 0.), y);
+        m.tri(c, p(w[0]), p(w[1]), 0x1c4f96, 1.);
+    }
+    neon(m, q, CAM, 0.05, &bird, 0x58b4ff);
+    neon(
+        m,
+        q,
+        CAM,
+        0.07,
+        &[(-0.5, 8.3), (0.1, 8.1), (0.4, 8.35)],
+        0xa8ecff,
+    );
+    m.glow(|m| ball(m, pt(on(q, CAM, 0.85, 0.1), 8.45), 0.09, 0xfff0c0));
+}
+/// The Ogden: brick, arched windows and a red tile brow.
+pub(super) fn ogden(m: &mut Mesh, q: V) {
+    shell(m, q, E, [13., 8.6, 12.], 0xc49474, CREAM);
+    for x in [-4., 0., 4.] {
+        part(m, q, E, [x, 5.7, 0.03], [2.1, 2.4, 0.08], GLASS);
+        for i in 0..=10 {
+            let v = V(1.18, 0.).rot(i as f32 * 0.3142);
+            part(
+                m,
+                q,
+                E,
+                [x + v.0, 6.6 + v.1, 0.1],
+                [0.32, 0.32, 0.22],
+                CREAM,
+            );
+        }
+        for dx in [-0.5, 0.5] {
+            part(m, q, E, [x + dx, 5.9, 0.08], [0.07, 2.7, 0.07], CREAM);
+        }
+        part(m, q, E, [x, 4.45, 0.12], [2.6, 0.16, 0.34], CREAM);
+    }
+    for i in 0..26 {
+        let c = |z, y| pt(on(q, E, i as f32 * 0.5 - 6.25, z), y);
+        bar(m, c(-0.3, 9.2), c(0.7, 8.7), 0.2, 0.2, 0xa8452e, 6);
+    }
+    front(m, q, E, 11., 3, 0x4a2c30, 0xe8a860);
+    part(m, q, E, [0., 3.6, 1.3], [9., 1.1, 2.6], 0x7a1f26);
+    m.glow(|m| part(m, q, E, [0., 3.6, 2.62], [8.5, 0.8, 0.05], 0xe8d8b0));
+    say(m, q, E, [0., 3.6, 2.7], "THE BAND IS LATE", 0.075, 0x18141c);
+    neon_box(m, q, E, [0., 3.6, 2.68], 8.8, 1., AMBER);
+    say(m, q, E, [0., 7.95, 0.25], "OGDEN", 0.1, 0xffc060);
+    blade(
+        m,
+        q + V(-5.8, 0.6),
+        CAM,
+        6.6,
+        "OGDEN",
+        0.105,
+        0x7a1f26,
+        AMBER,
+    );
+}
+/// The Fillmore: a barrel-roofed hall that started as a roller rink.
+pub(super) fn fillmore(m: &mut Mesh, q: V) {
+    shell(m, q, E, [15., 5.6, 13.], 0xad5438, 0xa89a90);
+    for i in 0..16 {
+        let a = |i: usize| V(6.9, 0.).rot(i as f32 * std::f32::consts::PI / 16.);
+        let (u, v) = (a(i), a(i + 1));
+        let p = |v: V, z: f32| pt(on(q, E, v.0, z), 5.7 + v.1 * 0.42);
+        m.quad(
+            [p(u, -0.6), p(v, -0.6), p(v, -12.6), p(u, -12.6)],
+            0x5a5660,
+            1.,
+        );
+        m.tri(
+            pt(on(q, E, 0., -0.6), 5.7),
+            p(u, -0.6),
+            p(v, -0.6),
+            0x904c39,
+            1.,
+        );
+    }
+    front(m, q, E, 13., 4, 0x37304c, 0xb878d0);
+    part(m, q, E, [0., 4., 0.9], [11.5, 1.6, 1.8], 0x35204c);
+    say(m, q, E, [0., 4.02, 1.88], "FILLMORE", 0.19, 0xff70d0);
+    neon_box(m, q, E, [0., 4., 1.86], 11.2, 1.75, 0x9060ff);
+}
+pub(super) fn dive_bar(m: &mut Mesh, q: V) {
+    shell(m, q, E, [9., 4.4, 4.6], 0x904c39, 0x4a3438);
+    part(m, q, E, [0., 1.7, 0.05], [8.6, 3.3, 0.12], 0x2b2630);
+    // Glass block so that nobody can see who is inside.
+    for i in 0..10 {
+        for j in 0..5 {
+            for s in [-2.7, 2.7] {
+                let at = [s + (i as f32 - 4.5) * 0.25, 1.2 + j as f32 * 0.27, 0.12];
+                let k = [0xc05a4a, 0xd08048, 0xa84860][(i * 3 + j * 5) % 3];
+                m.glow(|m| part(m, q, E, at, [0.21, 0.23, 0.06], k));
+            }
+        }
+    }
+    part(m, q, E, [0., 1.25, 0.14], [1.2, 2.5, 0.1], 0x8a2430);
+    m.glow(|m| part(m, q, E, [0., 1.8, 0.2], [0.34, 0.34, 0.04], AMBER));
+    awning(m, q, E, 0., 2.6, 2.75, [0x5c1c26, 0x5c1c26]);
+    part(m, q, E, [0., 5.65, -0.4], [8.7, 1.8, 0.25], 0x241a26);
+    for x in [-3.6, 0., 3.6] {
+        part(m, q, E, [x, 4.8, -0.8], [0.12, 1., 0.9], RUST);
+    }
+    say(m, q, E, [-0.9, 5.65, -0.24], "LAST CALL", 0.115, 0xff6aa8);
+    neon_box(m, q, E, [0., 5.65, -0.24], 8.4, 1.55, AQUA);
+    // Martini with an olive.
+    neon(
+        m,
+        q,
+        E,
+        -0.2,
+        &[
+            (3.1, 5.1),
+            (3.7, 5.1),
+            (3.4, 5.1),
+            (3.4, 5.6),
+            (2.9, 6.2),
+            (3.9, 6.2),
+            (3.4, 5.6),
+        ],
+        AQUA,
+    );
+    m.glow(|m| ball(m, pt(on(q, E, 3.45, -0.15), 5.98), 0.12, LIME));
+}
+pub(super) fn liquor(m: &mut Mesh, q: V) {
+    shell(m, q, E, [9., 4.4, 4.6], 0xb8a04c, 0x3f5a48);
+    front(m, q, E, 8.4, 4, 0x2e4c3c, 0xd8c890);
+    // Shelves of bottles behind bars.
+    for x in 0..34 {
+        for y in [0.86, 1.5, 2.1] {
+            let k = [0x3c6a34, 0x7a4a1c, 0x9c3a2c, 0x44607a][(x * 7 + y as usize * 3) % 4];
+            let at = [x as f32 * 0.24 - 4., y + 0.14, 0.14];
+            if (at[0] - 2.5).abs() > 0.8 {
+                part(m, q, E, at, [0.12, 0.36, 0.05], k);
+            }
+        }
+        if x % 2 == 0 {
+            part(
+                m,
+                q,
+                E,
+                [x as f32 * 0.24 - 4., 1.7, 0.24],
+                [0.035, 1.9, 0.035],
+                STEEL,
+            );
+        }
+    }
+    awning(m, q, E, 0., 8.8, 2.9, [0x2f6a44, CREAM]);
+    part(m, q, E, [0., 5.7, -0.4], [8.7, 1.9, 0.25], 0x1c2a24);
+    for x in [-3.6, 0., 3.6] {
+        part(m, q, E, [x, 4.8, -0.8], [0.12, 1., 0.9], RUST);
+    }
+    // One letter gave up years ago. `live` flickers it.
+    say(m, q, E, [0., 5.72, -0.23], "LIQ ORS", 0.17, 0x8cff70);
+    neon_box(m, q, E, [0., 5.7, -0.24], 8.4, 1.65, RED);
+}
+/// Taller neighbors behind the gaps in the front row.
+pub(super) fn tattoo(m: &mut Mesh, q: V, w: f32) {
+    front(m, q, E, w - 1., 1, 0x2d2430, 0x9a5a90);
+    part(m, q, E, [0., 3.25, 0.2], [w - 1.6, 1., 0.3], 0x241a26);
+    say(m, q, E, [0., 3.25, 0.38], "TATTOO", 0.105, 0xff5060);
+    neon(
+        m,
+        q,
+        E,
+        0.4,
+        &[
+            (-3.6, 2.95),
+            (-4., 3.4),
+            (-3.8, 3.6),
+            (-3.6, 3.45),
+            (-3.4, 3.6),
+            (-3.2, 3.4),
+            (-3.6, 2.95),
+        ],
+        RED,
+    );
+    neon(
+        m,
+        q,
+        E,
+        0.4,
+        &[
+            (3.6, 2.95),
+            (3.2, 3.4),
+            (3.4, 3.6),
+            (3.6, 3.45),
+            (3.8, 3.6),
+            (4., 3.4),
+            (3.6, 2.95),
+        ],
+        RED,
+    );
+}
+pub(super) fn pawn(m: &mut Mesh, q: V, w: f32) {
+    front(m, q, E, w - 1., 4, 0x4c3a20, 0xc8a058);
+    part(m, q, E, [0., 3.25, 0.2], [w - 1.6, 1., 0.3], 0x3a2a14);
+    say(m, q, E, [0., 3.25, 0.38], "PAWN", 0.115, 0xffc040);
+    // Three gold balls.
+    for (x, y) in [(-4.2, 5.2), (-3.4, 5.2), (-3.8, 4.6)] {
+        let c = pt(on(q, E, x, 0.9), y);
+        bar(m, c, [c[0], 5.9, c[2]], 0.03, 0.03, INK, 4);
+        ball(m, c, 0.32, 0xffc040);
+    }
+    part(m, q, E, [-3.8, 5.9, 0.5], [1.4, 0.08, 1.], INK);
+}
+pub(super) fn hotel_signs(m: &mut Mesh) {
+    fire_escape(m, V(-22.2, -24.6), E, 2.2, 3);
+    blade(m, V(-27.6, -23.6), CAM, 7.2, "HOTEL", 0.115, 0x3c1420, RED);
+    blade(m, V(17.2, -23.8), CAM, 8.4, "ROOMS", 0.09, 0x17324a, AQUA);
+}
+pub(super) fn walk_up(m: &mut Mesh, q: V, size: Pt, wall: u32, trim: u32, floors: usize) {
+    let [w, _, d] = size;
+    shell(m, q, E, size, wall, trim);
+    windows(m, q, E, w, 1..floors, trim);
+    windows(m, on(q, E, -w / 2., -d / 2.), W, d - 1., 1..floors, trim);
+}
+pub(super) fn north(m: &mut Mesh) {
+    for (x, w, h, wall, trim, floors) in [
+        (-11.4, 10.6, 7.2, 0x975645, CREAM, 2),
+        (11.4, 10.6, 7.6, 0x896062, 0xb9ae98, 2),
+        (-22.2, 10.6, 9.8, 0xa85440, 0xb9ae98, 3),
+        (22.2, 10.6, 10.2, 0xc49474, 0x5c5048, 3),
+    ] {
+        let q = V(x, -24.6);
+        walk_up(m, q, [w, h, 9.], wall, trim, floors);
+    }
+    tattoo(m, V(-11.4, -24.6), 10.6);
+    pawn(m, V(11.4, -24.6), 10.6);
+    hotel_signs(m);
+    // The block behind, mostly roofs.
+    for i in -4..=4 {
+        let x = i as f32 * 11.4;
+        let h = 6.4 + (i * i * 5 % 4) as f32 * 1.4;
+        let wall = [0x975645, 0xbda384, 0x896062, 0x904c39][(i + 4) as usize % 4];
+        let q = V(x, -38.);
+        shell(m, q, E, [10., h, 9.], wall, 0xa89a88);
+        windows(m, q, E, 10., 1..3, 0xa89a88);
+    }
+}
+/// Park-in motel along the east side, seen from its balcony doors.
+pub(super) fn motel(m: &mut Mesh, q: V) {
+    let (w, wall) = (29., 0xb88c78);
+    shell(m, q, W, [w, 5.6, 7.], wall, 0x3f8a88);
+    part(m, q, W, [0., 2.85, 0.4], [w, 0.18, 0.8], 0xa89a90);
+    part(m, q, W, [0., 5.6, 0.1], [w + 0.4, 0.2, 0.5], 0x3f8a88);
+    for h in [0.45, 0.9] {
+        part(m, q, W, [0., 2.95 + h, 0.76], [w, 0.06, 0.06], CREAM);
+    }
+    for i in 0..58 {
+        part(
+            m,
+            q,
+            W,
+            [i as f32 * 0.5 - 14.3, 3.4, 0.76],
+            [0.04, 0.9, 0.04],
+            CREAM,
+        );
+    }
+    for i in 0..9 {
+        let x = i as f32 * 3.2 - 12.8;
+        part(m, q, W, [x - 1.5, 2.8, 0.76], [0.12, 5.6, 0.12], CREAM);
+        for y in [0., 2.95] {
+            let odd = (i + y as i32) % 2 == 0;
+            let door = if odd { 0x3f8a88 } else { 0xb0563c };
+            part(m, q, W, [x - 0.9, y + 1.1, 0.04], [0.95, 2.1, 0.12], door);
+            ball(m, pt(on(q, W, x - 0.6, 0.14), y + 1.05), 0.05, 0xffc040);
+            part(m, q, W, [x + 0.6, y + 1.35, 0.03], [1.5, 1.2, 0.1], CREAM);
+            if (i * 5 + y as i32) % 3 != 1 {
+                m.glow(|m| {
+                    part(
+                        m,
+                        q,
+                        W,
+                        [x + 0.6, y + 1.35, 0.06],
+                        [1.3, 1., 0.08],
+                        0xd89048,
+                    )
+                });
+                for c in [-0.5, 0.5] {
+                    part(
+                        m,
+                        q,
+                        W,
+                        [x + 0.6 + c, y + 1.35, 0.12],
+                        [0.34, 1., 0.05],
+                        0x8a4a44,
+                    );
+                }
+            } else {
+                part(m, q, W, [x + 0.6, y + 1.35, 0.06], [1.3, 1., 0.08], GLASS);
+            }
+            part(m, q, W, [x + 0.6, y + 0.5, 0.2], [0.8, 0.42, 0.4], 0x83949b);
+            m.glow(|m| {
+                part(
+                    m,
+                    q,
+                    W,
+                    [x - 0.2, y + 1.9, 0.14],
+                    [0.14, 0.2, 0.14],
+                    0xffd090,
+                )
+            });
+        }
+    }
+    // Ice machine and a vending machine that keeps the change.
+    part(m, q, W, [-14.1, 0.9, 0.9], [0.9, 1.8, 0.7], 0x92a1a6);
+    m.glow(|m| part(m, q, W, [12.6, 1., 1.2], [0.8, 1.5, 0.05], 0xc04848));
+    part(m, q, W, [12.6, 0.95, 0.85], [0.95, 1.9, 0.66], 0x3a2430);
+}
+/// Roadside sign with an arrow full of bulbs.
+pub(super) fn motel_sign(m: &mut Mesh, q: V) {
+    for x in [-2., 2.] {
+        part(m, q, CAM, [x, 3.2, 0.], [0.22, 6.4, 0.22], RUST);
+    }
+    part(m, q, CAM, [0., 7.6, 0.], [7.2, 1.5, 0.36], 0x8a2a38);
+    part(m, q, CAM, [0., 5.95, 0.], [6.4, 1.7, 0.36], 0x1f5a60);
+    part(m, q, CAM, [0., 4.65, 0.], [5.2, 0.8, 0.3], 0x201c28);
+    part(m, q, CAM, [0.5, 8.95, -0.02], [7.2, 0.62, 0.2], 0x5c1c26);
+    let p = |x: f32, y: f32| pt(on(q, CAM, x, 0.09), y);
+    m.tri(p(-3., 8.2), p(-3., 9.7), p(-4.3, 8.95), 0x5c1c26, 1.);
+    say(m, q, CAM, [0., 7.62, 0.24], "VISTA", 0.12, 0xffe090);
+    neon_box(m, q, CAM, [0., 7.6, 0.24], 6.9, 1.3, AMBER);
+    say(m, q, CAM, [0., 5.97, 0.24], "MO EL", 0.155, 0xff5a9c);
+    neon_box(m, q, CAM, [0., 5.95, 0.24], 6.1, 1.5, AQUA);
+    say(m, q, CAM, [0.6, 4.65, 0.2], "VACANCY", 0.062, 0xff5040);
+    say(m, q, CAM, [-1.95, 4.65, 0.2], "NO", 0.062, 0x3a1414);
+}
+pub(super) fn festoon(m: &mut Mesh, a: V, b: V) {
+    for i in 0..14 {
+        let at = |i: i32| {
+            let u = i as f32 / 14.;
+            pt(a + (b - a) * u, 3.95 - 2.8 * u * (1. - u))
+        };
+        bar(m, at(i), at(i + 1), 0.015, 0.015, INK, 3);
+        let c = at(i);
+        m.glow(|m| {
+            ball(
+                m,
+                [c[0], c[1] - 0.1, c[2]],
+                0.07,
+                [0xffd070, 0xff7050, 0x70c0ff][i as usize % 3],
+            )
+        });
+    }
+}
+pub(super) fn car_sign(m: &mut Mesh, q: V) {
+    for x in [-2.8, 2.8] {
+        part(m, q, E, [x, 1.6, 0.], [0.16, 3.2, 0.16], RUST);
+    }
+    part(m, q, E, [0., 3.5, 0.], [7.6, 1.8, 0.24], 0x243a5a);
+    say(m, q, E, [0., 3.85, 0.16], "E-Z CARS", 0.12, 0xffc040);
+    say(
+        m,
+        q,
+        E,
+        [0., 3., 0.16],
+        "MOST OF THEM START",
+        0.05,
+        0xe0e0d0,
+    );
+}
+/// Used cars under party lights, on the west side.
+pub(super) fn car_lot(m: &mut Mesh) {
+    m.bx([-43.4, -0.01, 0.], [15., 0.05, 27.], LOT);
+    let paints = [0x7a3a34, 0x6a7480, 0x8c7c4c, 0x3f5a50, 0x9a948a, 0x4c4460];
+    for i in 0..3 {
+        for j in 0..5 {
+            let q = V(-37.8 - i as f32 * 4.9, -9.2 + j as f32 * 4.4);
+            if (i, j) == (0, 2) || (i, j) == (1, 4) {
+                continue;
+            }
+            let k = paints[(i * 2 + j * 5) % 6];
+            street::car(m, q, V(1., 0.35).unit(), k, 0.03, false);
+            m.line(q + V(-2.3, 2.1), q + V(2.3, 2.1), 0.03, 0.1, 0xc9c2ac);
+        }
+    }
+    for x in [-36.2, -43.5, -50.5] {
+        for z in [-12.5, 0., 12.5] {
+            part(m, V(x, z), E, [0., 2., 0.], [0.1, 4., 0.1], RUST);
+        }
+    }
+    for x in [-36.2, -43.5, -50.5] {
+        festoon(m, V(x, -12.5), V(x, 0.));
+        festoon(m, V(x, 0.), V(x, 12.5));
+    }
+    for z in [-12.5, 0., 12.5] {
+        festoon(m, V(-50.5, z), V(-43.5, z));
+        festoon(m, V(-43.5, z), V(-36.2, z));
+    }
+    let q = V(-41., 12.2);
+    shell(m, q, E, [5., 2.8, 2.6], 0xa89a7c, 0x8a2a38);
+    window(m, q, E, -1.2, 1.5, 1.5, 1.1, CREAM);
+    part(m, q, E, [1.3, 1.1, 0.05], [0.95, 2.1, 0.1], 0x8a2a38);
+    car_sign(m, V(-41.6, -13.4));
+}
+/// Backs of the south side: a diner car, a laundry, sheds and bungalows.
+/// Stainless diner. Its windows face the back street.
+pub(super) fn diner(m: &mut Mesh, q: V) {
+    shell(m, q, E, [15., 3., 5.4], 0x8c3a34, STEEL);
+    front(m, q, E, 13.4, 4, STEEL, 0xe8a860);
+    for (y, k) in [(0.3, STEEL), (2.95, 0xb03a34), (3.2, STEEL)] {
+        part(m, q, E, [0., y, 0.16], [15.2, 0.2, 0.26], k);
+    }
+    for x in [-7., 7.] {
+        bar(
+            m,
+            pt(on(q, E, x, -0.1), 0.),
+            pt(on(q, E, x, -0.1), 3.2),
+            0.5,
+            0.5,
+            STEEL,
+            12,
+        );
+    }
+    let q = q - V(0., 3.);
+    for x in [-3.6, 3.6] {
+        part(m, q, E, [x, 3.7, -0.3], [0.12, 1.2, 0.5], RUST);
+    }
+    part(m, q, E, [0., 4.6, 0.], [9.6, 1.6, 0.24], 0x203a4c);
+    say(m, q, E, [-1.35, 4.62, 0.16], "DINER", 0.16, 0xffe0a0);
+    say(m, q, E, [3.1, 4.62, 0.16], "24HR", 0.09, RED);
+    neon_box(m, q, E, [0., 4.6, 0.16], 9.3, 1.4, AQUA);
+}
+/// Laundry with a wall of dryers.
+pub(super) fn laundry(m: &mut Mesh, q: V) {
+    shell(m, q, E, [15., 3.1, 5.4], 0x7f98a0, 0xc8c0b0);
+    front(m, q, E, 13.4, 6, 0x4a6a78, 0xb8d8d8);
+    for i in 0..9 {
+        let c = |z| pt(on(q, E, i as f32 * 1.4 - 5.6, z), 1.6);
+        bar(m, c(0.05), c(0.12), 0.42, 0.42, STEEL, 12);
+        bar(m, c(0.1), c(0.15), 0.3, 0.3, INK, 12);
+    }
+    let q = q - V(0., 3.);
+    part(m, q, E, [0., 4.4, 0.], [8., 1.4, 0.24], 0x2a4a6a);
+    say(m, q, E, [0., 4.4, 0.16], "COIN WASH", 0.105, 0xb0f0ff);
+    neon_box(m, q, E, [0., 4.4, 0.16], 7.7, 1.2, 0x5090ff);
+}
+pub(super) fn bungalow(m: &mut Mesh, q: V, i: usize) {
+    let wall = [0x975645, 0xc49474, 0xad5438][i % 3];
+    part(m, q, E, [0., 1.4, -3.], [6.8, 2.8, 6.], wall);
+    let p = |x: f32, y: f32, z: f32| pt(on(q, E, x, z), y);
+    for s in [-1., 1.] {
+        let k = [0x4f4a52, 0x5c4a44, 0x46525a][i % 3];
+        m.quad(
+            [
+                p(s * 3.8, 2.6, 0.5),
+                p(0., 4.6, 0.5),
+                p(0., 4.6, -6.5),
+                p(s * 3.8, 2.6, -6.5),
+            ],
+            k,
+            1.,
+        );
+    }
+    m.tri(p(-3.4, 2.8, 0.), p(3.4, 2.8, 0.), p(0., 4.5, 0.), CREAM, 1.);
+    window(m, q, E, -1.4, 1.5, 1.2, 1.2, CREAM);
+    part(m, q, E, [1.4, 1.1, 0.05], [0.9, 2., 0.1], 0x3f5a50);
+}
+pub(super) fn south(m: &mut Mesh) {
+    // Alley fence and power poles.
+    for i in 0..24 {
+        let x = i as f32 * 2.2 - 25.3;
+        if (-4.5..4.5).contains(&x) {
+            continue;
+        }
+        part(m, V(x, 24.6), E, [0., 0.7, 0.], [0.07, 1.4, 0.07], STEEL);
+        for y in [0.35, 0.7, 1.05, 1.38] {
+            part(m, V(x, 24.6), E, [1.1, y, 0.], [2.2, 0.025, 0.025], STEEL);
+        }
+    }
+    let poles = [-46., -29., -4.8, 4.8, 28.4, 46.];
+    for (i, &x) in poles.iter().enumerate() {
+        let q = V(x, 25.4);
+        part(m, q, E, [0., 3., 0.], [0.24, 6., 0.24], 0x603e26);
+        part(m, q, E, [0., 5.5, 0.], [0.14, 0.14, 2.], 0x603e26);
+        bar(
+            m,
+            [x + 0.3, 4.2, 25.5],
+            [x + 0.3, 5., 25.5],
+            0.2,
+            0.2,
+            STEEL,
+            8,
+        );
+        if let Some(&n) = poles.get(i + 1) {
+            for dz in [-0.8, 0.8] {
+                for j in 0..8 {
+                    let at = |j: i32| {
+                        let u = j as f32 / 8.;
+                        [x + (n - x) * u, 5.55 - 3. * u * (1. - u), 25.4 + dz]
+                    };
+                    bar(m, at(j), at(j + 1), 0.018, 0.018, INK, 3);
+                }
+            }
+        }
+    }
+    diner(m, V(-14.5, 31.4));
+    laundry(m, V(14.5, 31.4));
+    for (x, w, wall, trim) in [
+        (-42., 12., 0x9a8468, 0x6a4a3c),
+        (42., 12., 0x896062, 0xa89a88),
+    ] {
+        let q = V(x, 31.4);
+        shell(m, q, E, [w, 3.1, 5.4], wall, trim);
+        front(m, q, E, w - 1.6, 2, 0x4a3c34, 0xc89858);
+        awning(m, q, E, 0., w - 1., 2.7, [trim, CREAM]);
+    }
+    // Denver bungalows on the next street.
+    m.bx([0., -0.02, 45.], [110., 0.05, 12.], 0x558b44);
+    m.bx([0., -0.01, 35.4], [110., 0.05, 6.4], 0x454853);
+    for i in -4..=4 {
+        let q = V(i as f32 * 10.5, 46.);
+        bungalow(m, q, (i + 4) as usize);
+        models::tree(m, q + V(5.2, -1.), 1.3 + 0.3 * (i as f32).sin());
+    }
+}
+pub(super) fn ground(m: &mut Mesh) {
+    // The road is the ground itself. Everything else is laid on top.
+    for (z, d) in [(-26.5, 29.), (8.3, 4.6)] {
+        m.bx([0., -0.09, z], [54., 0.2, d], WALK);
+        // Only the north side has more pavement past the side streets.
+        for s in [-1., 1.].into_iter().filter(|_| z < 0.) {
+            m.bx([s * 44.5, -0.09, z], [20., 0.2, d], WALK);
+        }
+        for s in [0., -1., 1.].into_iter().take(if z < 0. { 3 } else { 1 }) {
+            let (a, b) = if s == 0. { (-27., 27.) } else { (34.5, 54.5) };
+            let edge = if z < 0. { -12.05 } else { 6.05 };
+            let (a, b) = if s < 0. { (-b, -a) } else { (a, b) };
+            m.line(V(a, edge), V(b, edge), 0.022, 0.26, 0xb4ada0);
+            let mut x = a + 2.;
+            while x < b {
+                m.line(V(x, z - d / 2.), V(x, z + d / 2.), 0.016, 0.05, 0x5e5a56);
+                x += 2.;
+            }
+            let mut y = z - d / 2. + 2.;
+            while y < z + d / 2. - 0.5 {
+                m.line(V(a, y), V(b, y), 0.016, 0.05, 0x5e5a56);
+                y += 2.;
+            }
+        }
+    }
+    // Parking lot and alley south of the avenue.
+    m.bx([0., -0.095, 18.], [54., 0.2, 14.8], LOT);
+    for i in -7..=7 {
+        let x = i as f32 * 3.4;
+        m.line(V(x, 12.2), V(x, 16.8), 0.014, 0.1, 0xb9b29a);
+    }
+    m.line(V(-23.8, 12.2), V(23.8, 12.2), 0.02, 0.1, 0xb9b29a);
+    // Avenue: two lanes each way around a turn lane.
+    {
+        let (a, b) = (-27., 27.);
+        for z in [-4.9, -4.65, -1.35, -1.1] {
+            let k = if z < -4.7 || z > -1.2 {
+                0xd8a030
+            } else {
+                0xc89428
+            };
+            m.line(V(a, z), V(b, z), 0.012, 0.11, k);
+        }
+        let n = ((b - a) / 3.) as i32;
+        for i in 0..n {
+            let x = a + i as f32 * 3. + 0.8;
+            for z in [-8.4, 2.4] {
+                m.line(V(x, z), V(x + 1.4, z), 0.012, 0.11, PAINT);
+            }
+        }
+    }
+    for s in [-1., 1.] {
+        // Zebra crossings at the side streets.
+        for i in 0..11 {
+            let z = -11.2 + i as f32 * 1.65;
+            m.line(V(s * 26., z), V(s * 28.6, z), 0.014, 0.75, 0xd2d0c0);
+        }
+        m.line(V(s * 25., -11.8), V(s * 25., 5.8), 0.013, 0.3, 0xd2d0c0);
+        for z in [-13.4, 7.3] {
+            for i in 0..4 {
+                let x = s * (28.9 + i as f32 * 1.4);
+                m.line(V(x, z - 1.1), V(x, z + 1.1), 0.014, 0.65, 0xd2d0c0);
+            }
+        }
+        for i in 0..5 {
+            let z = 11. + i as f32 * 3.;
+            m.line(V(s * 31., z), V(s * 31., z + 1.6), 0.013, 0.11, 0xd8a030);
+        }
+        // Bus lane letters painted on the road.
+        for i in 0..3 {
+            let q = V(s * 19.5 + i as f32 * 1.2, 4.3);
+            m.line(q, q + V(0.7, 0.), 0.015, 1.2, 0x9c4a3c);
+        }
+    }
+    // Oil, patches, gum and litter.
+    for i in 0..46 {
+        let f = i as f32;
+        let q = V((f * 17.3) % 62. - 31., (f * 9.7) % 44. - 21.);
+        let h = 0.024 + 0.0003 * f;
+        let v = E.rot(f * 1.9);
+        match i % 4 {
+            0 => m.line(q, q + v * 0.5, h, 0.36, 0xc9c2ac),
+            1 => m.line(q, q + v * 0.34, h, 0.24, 0xa8584a),
+            2 => m.line(q, q + v * 0.9, h, 0.5, 0x8c8a78),
+            _ => {
+                let c = pt(q, h + 0.03);
+                bar(
+                    m,
+                    c,
+                    pt(q + v * 0.3, h + 0.03),
+                    0.07,
+                    0.07,
+                    [0x4c7a48, 0x8a5a2c][i / 4 % 2],
+                    6,
+                );
+            }
+        }
+    }
+    for q in MANHOLES {
+        m.drum(q, 0.01, 0.012, 0.62, 0x4c4a4e, 28);
+        m.ring(q, 0.03, 0.5, 0.05, 0x2c2a30, 20);
+        m.ring(q, 0.03, 0.28, 0.05, 0x2c2a30, 16);
+    }
+}
+pub(super) const MANHOLES: [V; 4] = [V(-3.6, -9.6), V(12.4, 1.2), V(-20., 0.8), V(3.6, 20.6)];
+/// Where somebody had a worse night than the rest.
+pub(super) fn crime_scene(m: &mut Mesh) {
+    let c = V(0., -4.6);
+    let corner = [V(-4.6, -3.1), V(4.6, -3.1), V(4.6, 3.), V(-4.6, 3.)].map(|v| c + v);
+    for q in corner {
+        bar(m, pt(q, 0.), pt(q, 1.15), 0.05, 0.05, 0xb8b0a0, 6);
+        bar(m, pt(q, 0.), pt(q, 0.1), 0.26, 0.2, 0xd0683c, 10);
+    }
+    for i in 0..4 {
+        let (a, b) = (corner[i], corner[(i + 1) % 4]);
+        for j in 0..18 {
+            // The west side came loose and trails on the road.
+            let at = |j: i32, dy: f32| {
+                let u = j as f32 / 18.;
+                let sag = if i == 3 { 2.6 } else { 0.9 } * u * (1. - u);
+                let twist = 0.05 * (u * 23.).sin();
+                let p = a + (b - a) * u + out((b - a).unit()) * twist;
+                pt(p, 1.02 - sag + dy)
+            };
+            let k = if j % 3 == 2 { INK } else { TAPE };
+            m.quad(
+                [at(j, -0.1), at(j + 1, -0.1), at(j + 1, 0.1), at(j, 0.1)],
+                k,
+                1.,
+            );
+        }
+    }
+    // Chalk outline, and one for the scooter.
+    let body = [
+        (-0.3, 1.75),
+        (0., 1.95),
+        (0.3, 1.75),
+        (0.22, 1.42),
+        (0.95, 1.7),
+        (1.3, 1.45),
+        (0.5, 0.95),
+        (0.42, 0.2),
+        (0.95, -0.95),
+        (0.62, -1.1),
+        (0.05, -0.15),
+        (-0.5, -1.),
+        (-1.1, -0.7),
+        (-0.95, -0.42),
+        (-0.55, -0.55),
+        (-0.4, 0.3),
+        (-0.5, 1.),
+        (-1.2, 0.5),
+        (-1.4, 0.75),
+        (-0.65, 1.42),
+        (-0.22, 1.42),
+        (-0.3, 1.75),
+    ];
+    let q = c + V(-1.2, 0.1);
+    let turn = |(x, y): (f32, f32)| q + V(x, -y).rot(0.9) * 0.95;
+    for w in body.windows(2) {
+        m.line(turn(w[0]), turn(w[1]), 0.034, 0.1, 0xf4f2ea);
+    }
+    let q = c + V(2.2, 1.);
+    let ride = [(-0.8, 0.), (0.7, 0.), (0.95, 1.1), (0.6, 1.1), (1.25, 1.1)];
+    for w in ride.windows(2) {
+        let p = |(x, y): (f32, f32)| q + V(x, -y).rot(-0.4);
+        m.line(p(w[0]), p(w[1]), 0.034, 0.1, 0xf4f2ea);
+    }
+    for (x, y) in [(-0.8, 0.), (0.7, 0.)] {
+        m.ring(q + V(x, -y).rot(-0.4), 0.036, 0.22, 0.07, 0xf4f2ea, 14);
+    }
+    for (i, (x, z)) in [
+        (-3.6, 1.9),
+        (-3.3, -1.9),
+        (0.6, -1.5),
+        (0.7, 1.9),
+        (3.7, -1.4),
+        (3.8, 2.1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let q = c + V(x, z);
+        prop(m, pt(q, 0.), |m| {
+            part(m, q, CAM, [0., 0.2, 0.], [0.32, 0.4, 0.22], TAPE);
+            say(
+                m,
+                q,
+                CAM,
+                [0., 0.22, 0.13],
+                &(i + 1).to_string(),
+                0.034,
+                0x100c08,
+            );
+        });
+    }
+    // Exhibit three: a burrito, still warm.
+    bar(
+        m,
+        pt(c + V(0.9, -1.1), 0.09),
+        pt(c + V(1.4, -0.9), 0.09),
+        0.09,
+        0.08,
+        0xc8b8a0,
+        8,
+    );
+}
+
+// Cover. Each piece fills its footprint and reaches its roof height.
+pub(super) fn cruiser(m: &mut Mesh, p: V) {
+    let f = if p.0 < 0. { E } else { V(-1., 0.) };
+    street::car(m, p, f, 0xd8dcde, 0., false);
+    part(m, p, f, [-0.15, 1.6, 0.], [0.44, 0.08, 1.3], INK);
+    for s in [-1., 1.] {
+        part(m, p, f, [0., 0.76, s * 0.93], [2.5, 0.13, 0.05], 0x2c4c8c);
+        part(m, p, f, [2.32, 0.5, s * 0.42], [0.12, 0.62, 0.1], INK);
+    }
+    part(m, p, f, [2.36, 0.62, 0.], [0.1, 0.12, 1.2], INK);
+}
+pub(super) fn dumpster(m: &mut Mesh, p: V, w: f32, d: f32) {
+    let k = if p.1 < 0. { 0x3d5c48 } else { 0x44546c };
+    part(m, p, E, [0., 0.72, 0.], [w, 1.24, d], k);
+    for i in 0..6 {
+        let x = (i as f32 - 2.5) * w / 6.2;
+        part(m, p, E, [x, 0.72, d / 2.], [0.09, 1.1, 0.1], 0x2e3c38);
+    }
+    part(m, p, E, [0., 1.33, 0.], [w + 0.08, 0.1, d + 0.08], 0x2e3c38);
+    part(
+        m,
+        p,
+        E,
+        [-w * 0.25, 1.66, -d * 0.1],
+        [w * 0.46, 0.08, d * 0.8],
+        INK,
+    );
+    for x in [-0.9, 0.9] {
+        part(m, p, E, [x, 0.08, 0.], [0.2, 0.16, d * 0.8], INK);
+    }
+    // Overflow.
+    for i in 0..9 {
+        let f = i as f32;
+        let q = p + V((f * 1.7).sin() * w * 0.36, (f * 2.9).sin() * d * 0.3);
+        ball(m, pt(q, 1.42), 0.28, [0x23232c, 0x35323c, 0x8c8a84][i % 3]);
+    }
+    part(m, p, E, [0.5, 1.5, 0.1], [0.8, 0.36, 0.6], 0xa07a50);
+    for (x, z, r, k) in [
+        (-0.75, 0.3, 0.3, 0x3c3a46),
+        (-0.3, 0.34, 0.36, 0x4c4a58),
+        (0.05, 0.24, 0.24, 0x3c3a46),
+    ] {
+        ball(m, pt(p + V(x, d / 2. + z), r * 0.8), r, k);
+    }
+}
+pub(super) fn sofa(m: &mut Mesh, p: V, w: f32, d: f32) {
+    let (k, dark) = if p.0 < 0. {
+        (0x7c6a3c, 0x5c4e2c)
+    } else {
+        (0x7a4a4c, 0x5a3438)
+    };
+    part(m, p, E, [0., 0.26, 0.], [w, 0.4, d], dark);
+    part(m, p, E, [0., 0.76, -d * 0.36], [w, 0.88, d * 0.28], k);
+    for s in [-1., 1.] {
+        part(m, p, E, [s * (w / 2. - 0.16), 0.5, 0.], [0.32, 0.84, d], k);
+        part(m, p, E, [s * 0.52, 0.56, 0.14], [0.98, 0.24, d * 0.62], k);
+    }
+    // Stuffing, a stain and an offer nobody took.
+    ball(m, pt(p + V(0.7, 0.3), 0.7), 0.12, CREAM);
+    if p.0 > 0. {
+        part(m, p, E, [-0.4, 0.92, 0.02], [1.1, 0.5, 0.05], 0xc8b890);
+        say(m, p, E, [-0.4, 0.92, 0.06], "FREE", 0.036, 0x18141c);
+        // A cat has accepted.
+        bar(
+            m,
+            pt(p + V(0.4, 0.15), 0.8),
+            pt(p + V(0.8, 0.1), 0.8),
+            0.14,
+            0.15,
+            0x3a3436,
+            8,
+        );
+        ball(m, pt(p + V(0.32, 0.2), 0.88), 0.12, 0x3a3436);
+    }
+}
+pub(super) fn news_boxes(m: &mut Mesh, p: V, w: f32) {
+    for i in 0..5 {
+        let x = (i as f32 - 2.) * w / 5.;
+        let k = [0x8a2a38, 0x2f5a7a, 0xa8843c, 0x3f6a4c, 0x6a6470][i as usize];
+        part(m, p, E, [x, 0.74, 0.], [w / 5. - 0.05, 0.92, 0.9], k);
+        part(m, p, E, [x, 0.15, 0.], [0.14, 0.3, 0.5], INK);
+        part(m, p, E, [x, 0.88, 0.46], [0.4, 0.4, 0.05], 0xb8b4a4);
+        part(m, p, E, [x, 0.6, 0.47], [0.3, 0.06, 0.06], STEEL);
+    }
+}
+pub(super) fn van(m: &mut Mesh, p: V, w: f32, d: f32) {
+    let left = p.0 <= 0.;
+    let medics = p.0 == 0.;
+    let f = if left { V(-1., 0.) } else { E };
+    let (body, band) = if medics {
+        (0xd0ccc0, 0xc8642c)
+    } else if left {
+        (0xb8b2a4, 0x8a2a38)
+    } else {
+        (0x5f7a86, 0xc88a3c)
+    };
+    part(m, p, f, [-0.7, 1.36, 0.], [w - 1.4, 2.06, d], body);
+    part(
+        m,
+        p,
+        f,
+        [w / 2. - 0.72, 0.86, 0.],
+        [1.44, 1.06, d * 0.94],
+        body,
+    );
+    part(
+        m,
+        p,
+        f,
+        [w / 2. - 1., 1.72, 0.],
+        [0.86, 0.74, d * 0.88],
+        GLASS,
+    );
+    part(
+        m,
+        p,
+        f,
+        [w / 2. - 1.05, 2.13, 0.],
+        [0.94, 0.12, d * 0.9],
+        body,
+    );
+    part(m, p, f, [-0.7, 0.72, 0.], [w - 1.36, 0.2, d + 0.04], band);
+    part(m, p, f, [w / 2. - 0.06, 0.5, 0.], [0.16, 0.24, d], INK);
+    for x in [-w / 2. + 0.95, w / 2. - 0.95] {
+        for s in [-1., 1.] {
+            let c = |z: f32| pt(on(p, f, x, s * z), 0.42);
+            bar(m, c(d / 2. - 0.3), c(d / 2. + 0.02), 0.42, 0.42, INK, 14);
+            bar(m, c(d / 2.), c(d / 2. + 0.05), 0.2, 0.2, STEEL, 10);
+        }
+    }
+    for s in [-1., 1.] {
+        m.glow(|m| {
+            part(
+                m,
+                p,
+                f,
+                [w / 2., 0.92, s * 0.72],
+                [0.06, 0.2, 0.3],
+                0xffe8b0,
+            );
+            part(
+                m,
+                p,
+                f,
+                [-w / 2., 0.8, s * 0.86],
+                [0.06, 0.3, 0.16],
+                0xb02418,
+            );
+        });
+    }
+    let text = if medics {
+        "PARAMEDICS"
+    } else if left {
+        "FLOWERS BY WIRETAP"
+    } else {
+        "ACE MOVERS"
+    };
+    let size = if medics {
+        0.055
+    } else if left {
+        0.032
+    } else {
+        0.058
+    };
+    let at = if left { 0.7 } else { -0.7 };
+    say(
+        m,
+        p,
+        E,
+        [at, 1.55, d / 2. + 0.05],
+        text,
+        size,
+        if left { 0x7a2c34 } else { 0xe8c070 },
+    );
+    if left && !medics {
+        // Nothing suspicious about the dish.
+        bar(
+            m,
+            pt(p, 2.3),
+            pt(p + V(-0.2, 0.1), 2.62),
+            0.06,
+            0.36,
+            STEEL,
+            12,
+        );
+    }
+}
+pub(super) fn barriers(m: &mut Mesh, p: V, w: f32) {
+    for s in [-1., 0., 1.] {
+        let q = p + V(s * w / 3., 0.);
+        part(m, q, E, [0., 0.16, 0.], [w / 3. - 0.06, 0.32, 1.], 0x9a948a);
+        part(
+            m,
+            q,
+            E,
+            [0., 0.45, 0.],
+            [w / 3. - 0.06, 0.34, 0.66],
+            0x9a948a,
+        );
+        part(
+            m,
+            q,
+            E,
+            [0., 0.86, 0.],
+            [w / 3. - 0.06, 0.68, 0.4],
+            0xa8a298,
+        );
+        for j in -2..=2 {
+            let k = if j % 2 == 0 { 0xc8642c } else { 0xd8d2c4 };
+            part(m, q, E, [j as f32 * 0.31, 0.92, 0.21], [0.3, 0.26, 0.04], k);
+        }
+    }
+    for x in [-w / 2. + 0.25, w / 2. - 0.25] {
+        m.glow(|m| ball(m, pt(p + V(x, 0.), 1.26), 0.11, AMBER));
+    }
+}
+pub(super) fn pipes(m: &mut Mesh, p: V, w: f32, d: f32) {
+    // Water main that has been going in since spring.
+    for (z, y) in [(-1., 0.5), (0., 0.5), (1., 0.5), (-0.5, 1.2), (0.5, 1.2)] {
+        let z = z * d / 3.;
+        let c = |x: f32| pt(p + V(x, z), y);
+        bar(m, c(-w / 2.), c(w / 2.), 0.5, 0.5, 0x9c968c, 16);
+        for s in [-1., 1.] {
+            bar(
+                m,
+                c(s * (w / 2. - 0.3)),
+                c(s * (w / 2. + 0.01)),
+                0.56,
+                0.56,
+                0xaaa498,
+                16,
+            );
+            bar(
+                m,
+                c(s * w / 2.),
+                c(s * (w / 2. + 0.02)),
+                0.38,
+                0.38,
+                INK,
+                16,
+            );
+        }
+    }
+    for x in [-1., 1.] {
+        part(m, p, E, [x, 0.06, 0.], [0.16, 0.12, d], 0x6a4e39);
+        part(m, p, E, [x, 1.68, 0.], [0.1, 0.04, d * 0.6], 0xc88a3c);
+    }
+}
+pub(super) fn cone(m: &mut Mesh, q: V) {
+    part(m, q, E, [0., 0.03, 0.], [0.4, 0.05, 0.4], 0xc8642c);
+    bar(m, pt(q, 0.05), pt(q, 0.72), 0.17, 0.04, 0xd0683c, 10);
+    bar(m, pt(q, 0.36), pt(q, 0.5), 0.118, 0.09, 0xe0dccc, 10);
+}
+pub(super) fn shelter(m: &mut Mesh, p: V, w: f32, d: f32) {
+    let k = 0x3c4450;
+    for x in [-w / 2. + 0.08, 0., w / 2. - 0.08] {
+        for z in [-d / 2. + 0.08, d / 2. - 0.08] {
+            part(m, p, E, [x, 1.15, z], [0.1, 2.3, 0.1], k);
+        }
+    }
+    part(m, p, E, [0., 2.3, 0.], [w, 0.2, d], k);
+    part(m, p, E, [0., 0.05, 0.], [w, 0.08, d], 0x77736e);
+    for s in [-1., 1.] {
+        part(
+            m,
+            p,
+            E,
+            [s * w / 4., 1.25, -d / 2. + 0.08],
+            [w / 2. - 0.2, 1.7, 0.05],
+            0x5a7a84,
+        );
+        part(
+            m,
+            p,
+            E,
+            [s * w / 4., 1.25, -d / 2. + 0.12],
+            [0.8, 0.05, 0.03],
+            0xb0a48c,
+        );
+    }
+    // Advertising panel at one end.
+    part(m, p, E, [w / 2. - 0.09, 1.2, 0.], [0.16, 1.9, d - 0.2], k);
+    m.glow(|m| {
+        part(
+            m,
+            p,
+            E,
+            [w / 2. - 0.19, 1.25, 0.],
+            [0.05, 1.6, d - 0.44],
+            0x7898a8,
+        )
+    });
+    part(m, p, E, [-0.4, 0.5, -0.24], [2.4, 0.1, 0.5], 0xbb7244);
+    for x in [-1.4, 0.6] {
+        part(m, p, E, [x, 0.25, -0.24], [0.1, 0.5, 0.4], k);
+    }
+    m.glow(|m| part(m, p, E, [0., 2.17, 0.], [w - 0.5, 0.05, 0.14], 0xffe0b0));
+    part(
+        m,
+        p,
+        E,
+        [-w / 2. - 0.02, 2.65, d / 2.],
+        [0.7, 0.62, 0.07],
+        0x9c2c34,
+    );
+    say(
+        m,
+        p,
+        E,
+        [-w / 2. - 0.02, 2.65, d / 2. + 0.06],
+        "15",
+        0.05,
+        0xfff0e0,
+    );
+}
+pub(super) fn bench(m: &mut Mesh, p: V, w: f32, d: f32) {
+    part(m, p, E, [0., 0.55, 0.05], [w, 0.12, d * 0.8], 0xbb8851);
+    part(
+        m,
+        p,
+        E,
+        [0., 0.86, -d / 2. + 0.12],
+        [w, 0.68, 0.2],
+        0xa89a7c,
+    );
+    let ad = if p.0 < 0. {
+        "INJURED? CALL ED"
+    } else {
+        "THIS BENCH 4 RENT"
+    };
+    say(m, p, E, [0., 0.94, -d / 2. + 0.25], ad, 0.026, 0x8a2a38);
+    for x in [-w / 2. + 0.12, w / 2. - 0.12] {
+        part(m, p, E, [x, 0.4, 0.], [0.2, 0.8, d], 0x77736e);
+    }
+}
+pub(super) fn trolley(m: &mut Mesh, q: V, f: V) {
+    prop(m, pt(q, 0.), |m| cart(m, q, f));
+}
+pub(super) fn cart(m: &mut Mesh, q: V, f: V) {
+    let p = |x: f32, y: f32, z: f32| pt(on(q, f, x, z), y);
+    for i in 0..=5 {
+        let x = i as f32 * 0.17 - 0.45;
+        for z in [-0.28, 0.28] {
+            bar(m, p(x, 0.45, z), p(x, 0.95, z), 0.014, 0.014, STEEL, 3);
+        }
+    }
+    for y in [0.45, 0.62, 0.8, 0.95] {
+        for z in [-0.28, 0.28] {
+            bar(m, p(-0.47, y, z), p(0.44, y, z), 0.018, 0.018, STEEL, 4);
+        }
+        for x in [-0.47, 0.44] {
+            bar(m, p(x, y, -0.28), p(x, y, 0.28), 0.018, 0.018, STEEL, 4);
+        }
+    }
+    part(m, q, f, [0., 0.44, 0.], [0.9, 0.03, 0.54], STEEL);
+    bar(
+        m,
+        p(-0.62, 1.05, -0.28),
+        p(-0.62, 1.05, 0.28),
+        0.035,
+        0.035,
+        0x9c2c34,
+        6,
+    );
+    for (x, z) in [(-0.38, -0.24), (-0.38, 0.24), (0.38, -0.24), (0.38, 0.24)] {
+        ball(m, p(x, 0.09, z), 0.09, INK);
+        bar(m, p(x, 0.12, z), p(x, 0.45, z), 0.02, 0.02, STEEL, 4);
+    }
+    // Worldly goods.
+    for (x, y, r, k) in [
+        (-0.2, 0.8, 0.27, 0x4c5a68),
+        (0.18, 0.78, 0.25, 0x6a5a48),
+        (0., 1.02, 0.2, 0x8a7a54),
+    ] {
+        ball(m, p(x, y, 0.), r, k);
+    }
+}
+pub(super) fn trolleys(m: &mut Mesh, p: V, w: f32, d: f32) {
+    // Three carts nose to tail against a pallet stack that sets the height.
+    for i in 0..6 {
+        part(
+            m,
+            p,
+            E,
+            [-w / 2. + 0.65, 0.1 + i as f32 * 0.2, 0.],
+            [1.3, 0.09, d],
+            0xbb7244,
+        );
+        for x in [-0.55, 0., 0.55] {
+            part(
+                m,
+                p,
+                E,
+                [-w / 2. + 0.65 + x, 0.19 + i as f32 * 0.2, 0.],
+                [0.12, 0.1, d],
+                0x6a4e39,
+            );
+        }
+    }
+    for i in 0..3 {
+        trolley(m, p + V(0.3 + i as f32 * 0.42, 0.), E);
+    }
+}
+pub(super) fn phone(m: &mut Mesh, p: V, w: f32) {
+    let k = 0x365a78;
+    for (x, z) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+        let at = |v: f32| v * (w / 2. - 0.06);
+        part(m, p, E, [at(x), 1.1, at(z)], [0.12, 2.2, 0.12], k);
+    }
+    part(m, p, E, [0., 2.25, 0.], [w, 0.3, w], k);
+    m.glow(|m| {
+        part(m, p, E, [0., 2.27, w / 2.], [w - 0.3, 0.2, 0.05], 0xd8e0d0);
+        part(m, p, W, [0., 2.27, w / 2.], [w - 0.3, 0.2, 0.05], 0xd8e0d0);
+        part(m, p, E, [0., 2.08, 0.], [w - 0.4, 0.04, w - 0.4], 0xe0f0f0);
+    });
+    part(m, p, E, [0., 0.05, 0.], [w, 0.08, w], 0x77736e);
+    part(
+        m,
+        p,
+        E,
+        [0., 1.05, -w / 2. + 0.06],
+        [w - 0.2, 1.9, 0.04],
+        0x5a7a84,
+    );
+    part(
+        m,
+        p,
+        E,
+        [w / 2. - 0.06, 1.05, 0.],
+        [0.04, 1.9, w - 0.2],
+        0x5a7a84,
+    );
+    part(m, p, E, [0., 1.35, -w / 2. + 0.22], [0.42, 0.66, 0.24], INK);
+    // The handset has been hanging for a decade.
+    let a = pt(p + V(0.25, -w / 2. + 0.36), 1.2);
+    bar(m, a, [a[0], 0.6, a[2]], 0.018, 0.018, STEEL, 4);
+    bar(
+        m,
+        [a[0], 0.42, a[2]],
+        [a[0], 0.64, a[2]],
+        0.05,
+        0.05,
+        INK,
+        6,
+    );
+    part(m, p, E, [0., 0.45, w / 2. - 0.05], [w - 0.2, 0.7, 0.04], k);
+}
+pub(super) fn hut(m: &mut Mesh, p: V, w: f32, d: f32) {
+    let left = p.0 < 0.;
+    let (wall, trim, name, k) = if left {
+        (0x8c7a3c, 0x3f5a48, "CHECKS CASHED", 0xffd040)
+    } else {
+        (0x6a4a54, 0xb08a4c, "BAIL BONDS", 0xff5a4a)
+    };
+    part(m, p, E, [0., 1.4, 0.], [w, 2.8, d], wall);
+    part(m, p, E, [0., 2.96, 0.], [w, 0.48, d], trim);
+    part(
+        m,
+        p,
+        E,
+        [0., 0.18, 0.],
+        [w + 0.04, 0.36, d + 0.04],
+        0x55504e,
+    );
+    part(m, p, E, [0.5, 3.15, -0.8], [1., 0.09, 1.], 0x83949b);
+    // Teller window with bars on the south, door on the west.
+    let q = p + V(0., d / 2.);
+    m.glow(|m| part(m, q, E, [-0.5, 1.5, 0.02], [1.7, 1.1, 0.06], 0xe0b060));
+    for i in 0..7 {
+        part(
+            m,
+            q,
+            E,
+            [-1.25 + i as f32 * 0.25, 1.5, 0.09],
+            [0.04, 1.1, 0.04],
+            INK,
+        );
+    }
+    part(m, q, E, [-0.5, 0.88, 0.16], [1.9, 0.1, 0.32], trim);
+    part(m, q, E, [1.1, 1.1, 0.04], [0.8, 2., 0.08], 0x4a3438);
+    let size = if left { 0.038 } else { 0.05 };
+    part(m, q, E, [0., 2.52, 0.1], [w - 0.1, 0.62, 0.14], INK);
+    say(m, q, E, [0., 2.52, 0.2], name, size, k);
+    let q = p - V(w / 2., 0.);
+    window(m, q, W, 1., 1.5, 1.2, 1.1, trim);
+    part(m, q, W, [-1.2, 1.1, 0.04], [0.9, 2.1, 0.1], 0x4a3438);
+    m.glow(|m| part(m, q, W, [-1.2, 1.5, 0.1], [0.5, 0.6, 0.04], 0xe0b060));
+    if left {
+        // Dollar sign, also barred.
+        neon(
+            m,
+            q,
+            W,
+            0.16,
+            &[
+                (0.35, 2.45),
+                (-0.05, 2.6),
+                (-0.4, 2.42),
+                (0.35, 2.05),
+                (0., 1.88),
+                (-0.4, 2.02),
+            ],
+            LIME,
+        );
+    }
+}
+pub(super) fn bus(m: &mut Mesh, p: V, w: f32, d: f32) {
+    // Route 15, westbound, "arriving now" for forty minutes.
+    let f = V(-1., 0.);
+    part(m, p, f, [0., 0.42, 0.], [w, 0.36, d], INK);
+    for x in [-3.4, 3.6] {
+        for s in [-1., 1.] {
+            let c = |z: f32| pt(on(p, f, x, s * z), 0.48);
+            bar(
+                m,
+                c(d / 2. - 0.4),
+                c(d / 2. + 0.02),
+                0.48,
+                0.48,
+                0x16161c,
+                16,
+            );
+            bar(m, c(d / 2.), c(d / 2. + 0.05), 0.26, 0.26, STEEL, 12);
+        }
+    }
+    let tour = p.1 < -20.;
+    let (white, band) = if tour {
+        (0x4a3a54, 0xb08a4c)
+    } else {
+        (0xc8c8c4, 0xa82c30)
+    };
+    let name = if tour { "ON TOUR" } else { "15 COLFAX" };
+    part(m, p, f, [0., 1.02, 0.], [w, 0.86, d], white);
+    part(m, p, f, [0., 0.86, 0.], [w + 0.03, 0.2, d + 0.03], band);
+    part(m, p, f, [0., 1.46, 0.], [w - 0.2, 0.04, d - 0.24], 0x5c5a62);
+    for i in 0..9 {
+        for s in [-0.7, 0.7] {
+            let x = i as f32 * 1.1 - 4.8;
+            part(m, p, f, [x, 1.52, s], [0.5, 0.12, 0.9], 0x34507a);
+            part(m, p, f, [x - 0.26, 1.66, s], [0.1, 0.4, 0.9], 0x2c4468);
+        }
+    }
+    // The glass and roof fade around a player on the far side.
+    let start = m.0.len();
+    part(m, p, f, [0., 1.98, 0.], [w - 0.06, 1.1, d - 0.08], GLASS);
+    part(m, p, f, [0., 2.72, 0.], [w, 0.42, d], white);
+    for i in 0..8 {
+        let x = i as f32 * 1.42 - 4.97;
+        for s in [-1., 1.] {
+            part(
+                m,
+                p,
+                f,
+                [x, 1.98, s * (d / 2. - 0.03)],
+                [0.12, 1.12, 0.09],
+                white,
+            );
+            if i == 7 {
+                continue;
+            }
+            let k = [0xe8c890, 0xd8b880][i % 2];
+            m.glow(|m| {
+                part(
+                    m,
+                    p,
+                    f,
+                    [x + 0.7, 2.05, s * (d / 2. - 0.03)],
+                    [1.1, 0.8, 0.03],
+                    k,
+                )
+            });
+        }
+        // Heads that gave up looking out.
+        if i % 3 != 1 && i < 7 {
+            let c = on(p, E, x + 0.6, d / 2. + 0.01);
+            part(m, c, E, [0., 1.72, 0.], [0.5, 0.3, 0.04], 0x3a3440);
+            part(m, c, E, [0.02, 1.98, 0.], [0.24, 0.28, 0.04], 0x3a3440);
+        }
+    }
+    for x in [-2.6, 2.4] {
+        part(m, p, f, [x, 3.02, 0.], [2.6, 0.32, 1.7], 0xb0b2b0);
+        m.drum(on(p, f, x, 0.), 3.14, 0.05, 0.5, INK, 14);
+    }
+    part(m, p, f, [w / 2., 1.95, 0.], [0.07, 1.2, d - 0.4], GLASS);
+    part(m, p, f, [w / 2., 2.72, 0.], [0.1, 0.4, 1.9], INK);
+    say(
+        m,
+        p - V(w / 2. + 0.08, 0.),
+        W,
+        [0., 2.72, 0.],
+        name,
+        0.032,
+        AMBER,
+    );
+    part(m, p, E, [-2.6, 2.72, d / 2.], [4., 0.38, 0.08], INK);
+    say(m, p, E, [-2.6, 2.72, d / 2. + 0.07], name, 0.038, AMBER);
+    say(
+        m,
+        p,
+        E,
+        [2.6, 1.17, d / 2. + 0.05],
+        if tour {
+            "NOT THE BAND"
+        } else {
+            "SORRY NOT IN SERVICE"
+        },
+        0.03,
+        0x344a78,
+    );
+    for s in [-1., 1.] {
+        m.glow(|m| {
+            part(
+                m,
+                p,
+                f,
+                [w / 2. + 0.02, 0.92, s * 0.95],
+                [0.06, 0.24, 0.36],
+                0xffe8b0,
+            );
+            part(
+                m,
+                p,
+                f,
+                [-w / 2., 1.2, s * 1.05],
+                [0.06, 0.4, 0.2],
+                0xb02418,
+            );
+        });
+    }
+    wolf::cutaway(m, start);
+}
+pub(super) fn taco_truck(m: &mut Mesh, p: V, w: f32, d: f32) {
+    let k = 0xc08a3c;
+    part(m, p, E, [0.45, 0.85, 0.], [w - 0.9, 0.9, d], k);
+    part(m, p, E, [-w / 2. + 0.5, 0.9, 0.], [1., 1., d * 0.94], k);
+    part(m, p, E, [0.45, 1.33, -0.6], [w - 1.3, 0.12, 0.8], STEEL);
+    part(m, p, E, [0.45, 1.33, 0.5], [w - 1.3, 0.04, 1.], 0x4a4048);
+
+    part(m, p, E, [0., 0.5, 0.], [w, 0.2, d + 0.04], 0x8a2a38);
+
+    for x in [-1.8, 1.8] {
+        for s in [-1., 1.] {
+            let c = |z: f32| pt(p + V(x, s * z), 0.42);
+            bar(m, c(d / 2. - 0.3), c(d / 2. + 0.03), 0.42, 0.42, INK, 14);
+            bar(m, c(d / 2.), c(d / 2. + 0.06), 0.2, 0.2, STEEL, 10);
+        }
+    }
+    // The top fades around a player on the far side, as on the bus.
+    let start = m.0.len();
+    part(m, p, E, [0.45, 2.1, 0.], [w - 0.9, 1.7, d], k);
+    part(m, p, E, [-w / 2. + 0.5, 1.55, 0.], [1., 0.4, d * 0.94], k);
+    part(
+        m,
+        p,
+        E,
+        [-w / 2. + 0.62, 2., 0.],
+        [0.72, 0.6, d * 0.86],
+        GLASS,
+    );
+    part(m, p, E, [0.45, 3.04, 0.], [w - 0.9, 0.32, d], 0x8a2a38);
+    let q = p + V(0.6, d / 2.);
+    m.glow(|m| part(m, q, E, [0., 1.75, 0.01], [2.9, 1., 0.05], 0xf0c070));
+    // The cook, hot plates and sauces.
+    part(m, q, E, [0.4, 1.55, 0.05], [0.5, 0.6, 0.04], 0x8c8478);
+    part(m, q, E, [0.4, 1.98, 0.05], [0.26, 0.3, 0.04], 0x7a5038);
+    part(m, q, E, [0., 1.2, 0.2], [3.1, 0.1, 0.4], STEEL);
+    for (i, k) in [0xa83428, 0x3f7a3c, 0xc89a30].into_iter().enumerate() {
+        part(
+            m,
+            q,
+            E,
+            [-1.2 + i as f32 * 0.17, 1.38, 0.22],
+            [0.1, 0.26, 0.1],
+            k,
+        );
+    }
+    awning(m, q, E, 0., 3.2, 2.35, [0x9c3a30, CREAM]);
+    part(m, q, E, [0., 0.85, 0.03], [2.4, 0.5, 0.06], INK);
+    say(m, q, E, [0., 0.85, 0.09], "2 AM TACOS", 0.036, 0xffd070);
+    let q = p + V(0.4, -0.4);
+    part(m, q, E, [0., 3.75, 0.], [3.6, 1., 0.16], INK);
+    say(m, q, E, [0., 3.75, 0.13], "TACOS", 0.1, 0xffb040);
+    neon_box(m, q, E, [0., 3.75, 0.12], 3.4, 0.9, RED);
+    wolf::cutaway(m, start);
+}
+pub(super) fn queue_barrier(m: &mut Mesh, p: V, w: f32, d: f32) {
+    part(m, p, E, [0., 0.3, 0.], [w, 0.6, d], 0x4a4048);
+    part(m, p, E, [0., 0.86, 0.], [w, 0.66, d * 0.5], 0x2a4a60);
+    part(m, p, E, [0., 1.15, 0.], [w, 0.1, d * 0.7], 0xb8a888);
+    // Handbills, three layers deep.
+    for i in 0..7 {
+        let k = [0xc05a3c, 0xc8b048, 0x5a8a8c, 0xa85a80, 0xc8c0a8][i * 3 % 5];
+        let x = (i as f32 - 3.) * w / 7.4;
+        part(m, p, E, [x, 0.84, d * 0.25 + 0.02], [0.5, 0.5, 0.03], k);
+        part(m, p, E, [x, 0.92, d * 0.25 + 0.045], [0.32, 0.1, 0.02], INK);
+    }
+}
+pub(super) fn covers(m: &mut Mesh, layout: &[Cover]) {
+    for &Cover(p, r, k) in layout {
+        let (w, d) = (r.0 * 2., r.1 * 2.);
+        match k {
+            22 if p.0 == 0. => queue_barrier(m, p, w, d),
+            22 if w > 10. => {}
+            22 if w > 4. => barriers(m, p, w),
+            22 if w < 2.8 => sofa(m, p, w, d),
+            22 if d < 1.1 => news_boxes(m, p, w),
+            22 if d < 1.25 => bench(m, p, w, d),
+            22 => trolleys(m, p, w, d),
+            23 if w > 4. => cruiser(m, p),
+            23 if w > 3. && d > 2.5 => pipes(m, p, w, d),
+            23 if w > 2.2 && w < 3. => dumpster(m, p, w, d),
+            24 if w > 5. => van(m, p, w, d),
+            24 if w > 3. => shelter(m, p, w, d),
+            24 if p.1 != 30. => phone(m, p, w),
+            25 if w > 8. && d < 3. => bus(m, p, w, d),
+            25 if w > 5.2 && w < 6. => taco_truck(m, p, w, d),
+            25 if w < 4. => hut(m, p, w, d),
+            _ => {}
+        }
+    }
+}
+pub(super) fn furniture(m: &mut Mesh, huge: bool) {
+    // Sodium street lamps on long arms.
+    for (x, z, s) in [
+        (-12.5, 6.7, -1.),
+        (12.5, 6.7, -1.),
+        (-26.6, -12.8, 1.),
+        (26.6, -12.8, 1.),
+        (-7., -12.8, 1.),
+        (7., -12.8, 1.),
+    ] {
+        bar(m, [x, 0., z], [x, 5.4, z], 0.09, 0.06, 0x4a4c50, 8);
+        bar(
+            m,
+            [x, 5.4, z],
+            [x, 5.7, z + s * 1.6],
+            0.05,
+            0.04,
+            0x4a4c50,
+            6,
+        );
+        part(
+            m,
+            V(x, z + s * 1.7),
+            E,
+            [0., 5.66, 0.],
+            [0.24, 0.12, 0.6],
+            0x4a4c50,
+        );
+        m.glow(|m| {
+            part(
+                m,
+                V(x, z + s * 1.7),
+                E,
+                [0., 5.58, 0.],
+                [0.34, 0.1, 0.7],
+                0xffc070,
+            )
+        });
+    }
+    // Parking meters, expired.
+    for x in [-18., -11., 11., 18.] {
+        let q = V(x, -12.6);
+        prop(m, pt(q, 0.), |m| {
+            bar(m, pt(q, 0.), pt(q, 1.1), 0.035, 0.035, STEEL, 6);
+            ball(m, pt(q, 1.25), 0.17, 0x6a6e74);
+            m.glow(|m| part(m, q, E, [0., 1.28, 0.13], [0.14, 0.09, 0.03], RED));
+        });
+    }
+    // Corner signs and signals on mast arms.
+    for s in [-1., 1.] {
+        for (z, d) in [(-12.9, 1.), (6.9, -1.)] {
+            let q = V(s * 27.6, z);
+            bar(m, pt(q, 0.), pt(q, 5.6), 0.1, 0.08, 0x4a4c50, 8);
+            bar(
+                m,
+                pt(q, 5.4),
+                pt(q + V(0., d * 6.), 5.7),
+                0.07,
+                0.05,
+                0x4a4c50,
+                6,
+            );
+            for t in [3.2, 5.8] {
+                part(
+                    m,
+                    q + V(0., d * t),
+                    E,
+                    [0., 5.2, 0.],
+                    [0.24, 0.95, 0.3],
+                    0x8c7428,
+                );
+            }
+        }
+        let q = V(s * 27.6, 6.9);
+        part(m, q, E, [0., 4.4, 0.1], [2.3, 0.42, 0.06], 0x2c6248);
+        say(m, q, E, [0., 4.4, 0.16], "E COLFAX", 0.034, 0xf0f0e0);
+    }
+    for (x, z) in [
+        (13.1, -0.9),
+        (18.9, -0.9),
+        (13.4, -3.8),
+        (18.6, -3.8),
+        (21.6, -5.4),
+        (26.6, -5.4),
+        (-13.1, -0.9),
+        (-18.9, -0.9),
+        (-21.6, -5.4),
+        (-13.4, -3.8),
+        (26.6, -1.2),
+        (-26.6, -1.2),
+    ] {
+        prop(m, [x, 0., z], |m| cone(m, V(x, z)));
+    }
+    trolley(m, V(-7.2, -20.2), V(0.6, 1.).unit());
+    trolley(m, V(22.9, 9.6), V(1., 0.3).unit());
+    trolley(m, V(-23.4, 9.4), V(0.2, 1.).unit());
+    trolley(m, V(6.4, 23.4), E);
+
+    // Hydrants.
+    for x in [-24.6, 8.6] {
+        let q = V(x, -13.);
+        prop(m, pt(q, 0.), |m| {
+            bar(m, pt(q, 0.), pt(q, 0.6), 0.14, 0.13, 0xa88430, 8);
+            ball(m, pt(q, 0.64), 0.15, 0xa88430);
+            bar(
+                m,
+                pt(q - V(0.2, 0.), 0.42),
+                pt(q + V(0.2, 0.), 0.42),
+                0.07,
+                0.07,
+                0xa88430,
+                6,
+            );
+        });
+    }
+    if huge {
+        return;
+    }
+    trolley(m, V(-35.4, 9.), V(1., 1.).unit());
+    // Side streets beyond the playfield keep parked cars.
+    for (x, z, k) in [
+        (29.2, 28., 0x6a7480),
+        (-33., 27.5, 0x8c7c4c),
+        (-29.2, -27.5, 0x7a3a34),
+        (33., -28., 0x4c4460),
+        (29.2, -34., 0x9a948a),
+        (-33., 35.6, 0x3f5a50),
+        (22., 36.2, 0x7a3a34),
+        (-6., 36.2, 0x6a7480),
+        (5., 34.4, 0x8c7c4c),
+        (-38.5, 18.4, 0x4c4460),
+        (-42.5, 18.8, 0x9a948a),
+        (-46.6, 18.2, 0x7a3a34),
+        (44., 23.5, 0x3f5a50),
+        (40.2, 23.8, 0x8c7c4c),
+        (-24., 34.4, 0x4c4460),
+    ] {
+        let f = if z > 34. { E } else { V(0., 1.) };
+        street::car(m, V(x, z), f, k, 0., false);
+    }
+    for (x, z, s) in [
+        (-35.6, 23.5, 1.2),
+        (35.4, 25., 1.1),
+        (-35.4, -31., 1.4),
+        (34.8, -33., 1.3),
+        (0., 27.6, 1.1),
+        (-24., 26.8, 0.9),
+        (24.6, 26.6, 1.),
+    ] {
+        models::tree(m, V(x, z), s);
+    }
+}
+pub(super) fn crowd(m: &mut Mesh, huge: bool) {
+    use Act::*;
+    let to = |x: f32, z: f32| V(x, z);
+    for (x, z, h, f, w, act) in [
+        // Waiting under the lights of the bar, dressed for a better one.
+        (-24.9, -18.5, 0., to(0.2, 1.), FUR, Hip),
+        (-24., -18.3, 0., to(-0.5, 1.), LEOPARD, Wait),
+        (-18.4, -18.6, 0., to(-0.3, 1.), LAPELS, Wait),
+        // The corner by the motel, and a chat through a car window.
+        (35.4, 13.6, 0., to(-1., 0.5), PLUM, Hip),
+        (35.7, 12.6, 0., to(-1., -0.2), LEOPARD, Wait),
+        (-17.5, 15.95, 0., to(0.1, -1.), PLUM, Lean),
+        // Sold out, but optimistic.
+        (-5.2, -17.2, 0., to(1., 0.3), PUNK, Wait),
+        (-4.3, -17.1, 0., to(1., 0.2), DENIM, Hip),
+        (
+            4.,
+            -17.1,
+            0.,
+            to(-0.2, 1.),
+            Wear {
+                top: 0x2b2a33,
+                legs: 0x2b2a33,
+                ..TWEED
+            },
+            Wait,
+        ),
+        // Asleep on the 15 bench, the sofa, and under an advertisement.
+        (20.4, 8.1, 0.62, to(1., 0.), PARKA, Lie),
+        (-12.9, 7.8, 0., to(0., 1.), TWEED, Doze),
+        (12.2, 7.8, 0., to(0., 1.), PARKA, Doze),
+        (-10.5, -15.35, 0.1, to(0., 1.), DENIM, Doze),
+        (10.9, -15.35, 0.1, to(-0.2, 1.), LAPELS, Sit),
+        // Law and order.
+        (-8.6, -5.95, 0., to(0.6, 1.), COP, Hip),
+        (
+            8.7,
+            -5.95,
+            0.,
+            to(-0.6, 1.),
+            Wear {
+                hair: 0x5a4a38,
+                ..TWEED
+            },
+            Wait,
+        ),
+        // Tacos after midnight.
+        (0.3, 18.4, 0., to(0.1, -1.), PUNK, Wait),
+        (1.4, 18.6, 0., to(-0.1, -1.), FUR, Hip),
+        // Check cashing, the pawn shop and the tattoo parlor.
+        (-25.6, 19.4, 0., to(0., -1.), PARKA, Wait),
+        (9.4, -23.5, 0., to(-0.2, 1.), LAPELS, Wait),
+        (-9., -23.5, 0., to(0.4, 1.), PUNK, Hip),
+        // Motel balcony.
+        (38.2, 6., 2.95, to(-1., 0.1), ROBE, Hip),
+        (38.2, -4.6, 2.95, to(-1., 0.3), DENIM, Wait),
+        // A salesman and his only customer.
+        (-37.8, 0.4, 0., to(1., 0.6), LAPELS, Hip),
+        (-36.9, 1.2, 0., to(-1., -0.4), TWEED, Wait),
+        (-35.8, -16.8, 0., to(1., 0.4), PLUM, Wait),
+        (36.2, -17.3, 0., to(-0.4, 1.), PUNK, Wait),
+    ] {
+        if huge && f32::abs(x) > 28. {
+            continue;
+        }
+        person(m, V(x, z), h, f, w, act, 0.);
+    }
+    // The preacher's milk crate and sign, beside the sofa.
+    prop(m, [-7.9, 0., -15.2], |m| {
+        part(
+            m,
+            V(-7.9, -15.2),
+            E,
+            [0., 0.2, 0.],
+            [0.5, 0.4, 0.5],
+            0x3f5f86,
+        );
+    });
+    let q = V(-7.2, -15.9);
+    prop(m, pt(q, 0.), |m| {
+        part(m, q, E, [0., 0.8, 0.], [0.06, 1.6, 0.06], 0x6a4e39);
+        part(m, q, CAM, [0., 1.7, 0.03], [1.5, 0.9, 0.06], 0xc8c0a8);
+        say(m, q, CAM, [0., 1.92, 0.08], "REPENT", 0.03, 0x7a1c1c);
+        say(m, q, CAM, [0., 1.5, 0.08], "OR TIP", 0.03, 0x18141c);
+    });
+}
+pub(super) fn build(m: &mut Mesh, layout: &[Cover]) {
+    ground(m);
+    crime_scene(m);
+    covers(m, layout);
+    bluebird(m);
+    dive_bar(m, V(-21.5, -19.4));
+    liquor(m, V(21.5, -19.4));
+    ogden(m, V(41., -21.));
+    fillmore(m, V(-42., -21.));
+    north(m);
+    motel(m, V(38.6, 1.5));
+    motel_sign(m, V(36., 19.));
+    for (z, k) in [(-8., 0x6a7480), (-1.6, 0x7a3a34), (4.8, 0x9a948a)] {
+        street::car(m, V(36., z), W, k, 0., false);
+    }
+
+    car_lot(m);
+    south(m);
+    furniture(m, false);
+    crowd(m, false);
+}
+pub(super) fn live(m: &mut Mesh, lights: &mut Vec<Light>, t: f32) {
+    street(m, lights, t, V(36., 19.), V(-36.4, -4.8));
+    lights.push(light(V(34., 17.), 4., 12., 0xff6090, 18.));
+    lights.push(light(V(-35., -14.), 4., 13., 0xc070ff, 18.));
+}
+/// Everything that moves on the middle blocks, the `motel` sign and the air `dancer`.
+pub(super) fn street(m: &mut Mesh, lights: &mut Vec<Light>, t: f32, motel: V, dancer: V) {
+    // Cruisers: two quick reds, two quick blues.
+    for (i, x) in [-8., 8.].into_iter().enumerate() {
+        let f = if x < 0. { E } else { V(-1., 0.) };
+        let q = V(x, -4.6);
+        let u = (t * 1.6 + i as f32 * 0.37).fract();
+        let on_now = (u * 8.) as i32 % 2 == 0;
+        for (s, k) in [(-1., 0xff1c20), (1., 0x2850ff)] {
+            let turn = (u < 0.5) == (s < 0.) && on_now;
+            m.glow(|m| {
+                let k = if turn {
+                    k
+                } else if s < 0. {
+                    0x501014
+                } else {
+                    0x101c50
+                };
+                part(m, q, f, [-0.15, 1.7, s * 0.4], [0.3, 0.14, 0.62], k);
+            });
+            if turn {
+                let at = on(q, f, -0.15, s * 0.6);
+                lights.push(light(
+                    at,
+                    2.6,
+                    15.,
+                    if s < 0. { 0xff2430 } else { 0x3060ff },
+                    26.,
+                ));
+            }
+        }
+    }
+    // Sodium lamps along the north kerb, then light from shops.
+    for (x, z, h, reach, k, power) in [
+        (-7., -11.2, 5.2, 14., 0xffa050, 40.),
+        (7., -11.2, 5.2, 14., 0xffa050, 40.),
+        (-26.6, -11.2, 5.2, 14., 0xffa050, 40.),
+        (26.6, -11.2, 5.2, 14., 0xffa050, 40.),
+        (-11.4, -22.4, 2.8, 9., 0xff4080, 26.),
+        (11.4, -22.4, 2.8, 9., 0xffb040, 26.),
+        (-14., 25., 4., 12., 0x60e0e0, 26.),
+        (14., 25., 4., 12., 0x70b0ff, 26.),
+    ] {
+        lights.push(light(V(x, z), h, reach, k, power));
+    }
+    // Tubes on their last legs.
+    let buzz = |n: f32| (t * 23. + n).sin() * (t * 7.3 + n * 2.).sin() * (t * 1.1 + n).sin() > 0.22;
+    let q = V(21.5, -19.4);
+    say(
+        m,
+        q,
+        E,
+        [0., 5.72, -0.23],
+        "   U   ",
+        0.17,
+        if buzz(0.) { 0x8cff70 } else { 0x1c3018 },
+    );
+    let q = motel;
+    say(
+        m,
+        q,
+        CAM,
+        [0., 5.97, 0.24],
+        "  T  ",
+        0.155,
+        if buzz(4.) { 0xff5a9c } else { 0x3a1828 },
+    );
+    m.glow(|m| {
+        // Bulbs chase around the Bluebird's marquee and along the motel's arrow.
+        let (l, r, tip) = (V(-6.1, -17.7), V(6.1, -17.7), V(0., -13.2));
+        for i in 0..36 {
+            let u = i as f32 / 18.;
+            let p = if u < 1. {
+                l + (tip - l) * u
+            } else {
+                tip + (r - tip) * (u - 1.)
+            };
+            let lit = (i as f32 - t * 7.).rem_euclid(3.) < 1.4;
+            let k = if lit { 0xffe0a0 } else { 0x6a4418 };
+            bulb(m, pt(p, 3.57), 0.1, k);
+        }
+        for i in 0..16 {
+            let (x, y) = match i {
+                0..=10 => (3.8 - 0.64 * i as f32, 8.95),
+                11 | 12 => (-3.15, 8.95 + (i as f32 - 11.5) * 1.),
+                13 | 14 => (-3.5, 8.95 + (i as f32 - 13.5) * 0.6),
+                _ => (-3.9, 8.95),
+            };
+            let lit = (i as f32 - t * 9.).rem_euclid(4.) < 2.;
+            let k = if lit { AMBER } else { 0x5c2c10 };
+            bulb(m, pt(on(q, CAM, x, 0.1), y), 0.12, k);
+        }
+        // Signals change for nobody.
+        for s in [-1., 1.] {
+            for (z, d) in [(-12.9, 1.), (6.9, -1.)] {
+                let c = (t * 0.12 + 0.25 * (s + d)).fract();
+                let (y, k) = if c < 0.5 {
+                    (5.5, RED)
+                } else if c < 0.93 {
+                    (4.9, 0x40ff90)
+                } else {
+                    (5.2, AMBER)
+                };
+                for z in [z + d * 3.2, z + d * 5.8] {
+                    bulb(m, [s * 27.6 - 0.13, y, z + 0.1], 0.11, k);
+                }
+            }
+        }
+    });
+    // Steam in fine specks, so it never looks solid.
+    for (n, q) in MANHOLES.into_iter().enumerate() {
+        for i in 0..24 {
+            let seed = i as f32 * 2.399 + n as f32;
+            let u = (t * 0.32 + i as f32 / 24.).fract();
+            let r = 0.12 + u * 0.75;
+            let p = q
+                + V(r * (0.3 + 0.7 * (seed * 5.1).sin().abs()), 0.).rot(seed + u)
+                + V(u * 0.8, 0.);
+            let s = 0.075 * (1. - u) + 0.02;
+            let (a, b) = (CAM * s, 0.1 + u * 2.6);
+            m.quad(
+                [
+                    pt(p - a, b - s),
+                    pt(p + a, b - s),
+                    pt(p + a, b + s),
+                    pt(p - a, b + s),
+                ],
+                0xb8b4c4,
+                1.,
+            );
+        }
+    }
+    // Air dancer at the car lot.
+    let at = |i: usize| {
+        let u = i as f32 / 7.;
+        let bend = (t * 3.1 + u * 3.).sin() * u * 0.9;
+        pt(
+            dancer + V(bend, (t * 2.3 + u * 2.).cos() * u * 0.6),
+            0.2 + u * 3.6,
+        )
+    };
+    for i in 0..7 {
+        bar(
+            m,
+            at(i),
+            at(i + 1),
+            0.3 - i as f32 * 0.02,
+            0.28 - i as f32 * 0.02,
+            0xc0502c,
+            5,
+        );
+    }
+    for s in [-1., 1.] {
+        let a = at(5);
+        let hand = [
+            a[0] + s * 0.9,
+            a[1] + 0.5 * (t * 7. + s).sin(),
+            a[2] + 0.4 * s,
+        ];
+        bar(m, a, hand, 0.12, 0.06, 0xc0502c, 5);
+    }
+    person(
+        m,
+        V(-7.9, -15.2),
+        0.4,
+        V(-1., 0.1),
+        Wear {
+            hat: Hat::Big,
+            hair: 0xa8a298,
+            ..TWEED
+        },
+        Act::Preach,
+        t,
+    );
+    person(m, V(11.45, -13.2), 0., V(-0.6, 0.8), DENIM, Act::Argue, t);
+}
