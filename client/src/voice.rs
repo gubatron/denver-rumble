@@ -1,7 +1,8 @@
 // The announcer. Recorded lines live in web/voice, see client/assets/announcer.py.
 use web_sys::{AudioContext, AudioNode, HtmlAudioElement};
-/// Lines for 2 to 10 kills in a row, then the two extras.
-const LINES: usize = 11;
+/// Lines for 2 to 10 kills in a row, then the two extras, then the deaths.
+const LINES: usize = DEATHS + 24;
+const DEATHS: usize = 11;
 const UNSTOPPABLE: usize = 9;
 pub const INVINCIBLE: usize = 10;
 pub struct Announcer {
@@ -20,7 +21,30 @@ fn file(line: usize) -> String {
     match line {
         UNSTOPPABLE => "voice/unstoppable.mp3".into(),
         INVINCIBLE => "voice/invincible.mp3".into(),
+        n if n >= DEATHS => format!("voice/death{}.mp3", n - DEATHS + 1),
         n => format!("voice/{}.mp3", n + 2),
+    }
+}
+/// Jokes for dying, in shuffled order. None repeats until all have been used.
+#[derive(Default)]
+pub struct Jokes(Vec<usize>);
+impl Jokes {
+    /// The next line and its words. `random` returns numbers from 0 to 1.
+    pub fn next(&mut self, random: impl Fn() -> f64) -> (usize, &'static str) {
+        if self.0.len() < 2 {
+            // The line kept back goes on top, so a new round never repeats it.
+            let mut order: Vec<_> = (0..LINES - DEATHS)
+                .filter(|n| !self.0.contains(n))
+                .collect();
+            for i in (1..order.len()).rev() {
+                order.swap(i, (random() * (i + 1) as f64) as usize % (i + 1));
+            }
+            order.append(&mut self.0);
+            self.0 = order;
+        }
+        let n = self.0.pop().unwrap_or(0);
+        let text = include_str!("../assets/deaths.txt").lines().nth(n);
+        (DEATHS + n, text.unwrap_or_default())
     }
 }
 impl Announcer {
@@ -65,4 +89,30 @@ fn every_streak_has_a_recorded_line() {
         let path = format!("{}/../web/{}", env!("CARGO_MANIFEST_DIR"), file(n));
         assert!(std::path::Path::new(&path).exists(), "{path}");
     }
+}
+#[test]
+fn jokes_do_not_repeat_until_all_were_told() {
+    let seed = std::cell::Cell::new(7u32);
+    let random = || {
+        seed.set(
+            seed.get()
+                .wrapping_mul(1_664_525)
+                .wrapping_add(1_013_904_223),
+        );
+        seed.get() as f64 / 4_294_967_296.
+    };
+    let mut jokes = Jokes::default();
+    let told: Vec<_> = (0..200).map(|_| jokes.next(random)).collect();
+    assert!(told.iter().all(|(_, text)| !text.is_empty()));
+    assert_eq!(
+        include_str!("../assets/deaths.txt").lines().count(),
+        LINES - DEATHS
+    );
+    for next in told.windows(LINES - DEATHS - 1) {
+        let unique: std::collections::HashSet<_> = next.iter().map(|j| j.0).collect();
+        assert!(unique.len() > (LINES - DEATHS) / 2);
+        assert!(next.windows(2).all(|w| w[0] != w[1]));
+    }
+    let first: std::collections::HashSet<_> = told[..LINES - DEATHS].iter().collect();
+    assert_eq!(first.len(), LINES - DEATHS);
 }

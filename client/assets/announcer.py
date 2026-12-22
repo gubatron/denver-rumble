@@ -1,4 +1,4 @@
-"""Record the kill-streak announcer into web/voice.
+"""Record the announcer into web/voice: kill streaks, and the jokes in deaths.txt.
 
 The voice is synthetic and described in words, not cloned from anyone. The model is
 Qwen3-TTS VoiceDesign (Apache 2.0). Needs mlx-audio and ffmpeg:
@@ -34,6 +34,10 @@ LINES = {
     "unstoppable": (1, "UNSTOPPABLE! Ha ha haaa!"),
     "invincible": (6, "INVINCIBLLLE!"),
 }
+# One joke per line, also shown on the death banner. SEEDS picks the take of each, in order.
+SEEDS = [1, 3, 3, 4, 1, 5, 2, 4, 6, 4, 1, 2, 4, 3, 3, 1, 3, 3, 2, 3, 2, 1, 3, 3]
+DEATHS = (pathlib.Path(__file__).parent / "deaths.txt").read_text().splitlines()
+LINES |= {f"death{n}": take for n, take in enumerate(zip(SEEDS, DEATHS, strict=True), 1)}
 # Trim silence, pitch the voice down to a giant's, add weight, grit and a stadium echo, then level every line the same.
 FINISH = (
     "silenceremove=start_periods=1:start_threshold=-42dB,areverse,"
@@ -52,7 +56,7 @@ def main():
     for name in sys.argv[2:] or LINES:
         seed, text = LINES[name]
         mx.random.seed(seed)
-        parts = model.generate_voice_design(text, instruct=VOICE, language="Spanish" if name == "5" else "English", max_tokens=60)
+        parts = model.generate_voice_design(text, instruct=VOICE, language="Spanish" if "¡" in text else "English", max_tokens=90)
         audio = np.concatenate([np.array(p.audio) for p in parts])
         with tempfile.NamedTemporaryFile(suffix=".wav") as raw:
             with wave.open(raw.name, "wb") as w:
