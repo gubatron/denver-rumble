@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+mod arenas;
 pub const HZ: u32 = 30;
 pub const MINUTE: u32 = 60 * HZ;
 pub const HILL_ROUND: u32 = 10 * MINUTE;
@@ -17,11 +18,17 @@ pub fn raid_height(ticks_left: f32) -> f32 {
     remaining * (ENTRY_SPEED + G * (RAID_SECONDS - 0.5 * remaining))
 }
 pub const RAID_RADIUS: f32 = 12.;
-pub const TRACKS: [(&str, u32); 4] = [
+/// Blood marks fade out and disappear this long after they land.
+pub const BLOOD: u32 = 90 * HZ;
+pub const TRACKS: [(&str, u32); 8] = [
     ("Voltage Run", 132),
     ("Freight Train", 142),
     ("Night Shift", 88),
     ("Rust & Dust", 96),
+    ("Mile High", 174),
+    ("Neon Canyon", 110),
+    ("Black Ice", 140),
+    ("Front Range", 122),
 ];
 pub fn radius(kind: u8) -> f32 {
     match kind {
@@ -47,20 +54,27 @@ pub const WEAPONS: [&str; 5] = [
 ];
 pub const STAMINA: u32 = 5 * HZ * 2;
 pub const RESPAWN: u32 = 2 * HZ;
+/// Kills in a row, without dying, that earn an invincibility star.
+pub const STREAK: u32 = 5;
+/// How long a star waits for the player who earned it.
+pub const STAR: u32 = 30 * HZ;
+pub const INVINCIBLE: u32 = 30 * HZ;
+/// Index of the star in `LOOT`.
+pub const STAR_KIND: usize = 5;
 pub const LOOT: [&str; 10] = [
     "Armor",
     "Medkit",
     "Overdrive",
     "Rapid fire",
     "Air raid",
-    "",
+    "Invincibility",
     "MG ammo",
     "Shotgun shells",
     "Rocket",
     "Grenades",
 ];
 pub const MAGS: [u8; 7] = [0, 0, 45, 6, 1, 2, 0];
-pub const TEAMS: [&str; 2] = ["Cobalt", "Ember"];
+pub const TEAMS: [&str; 2] = ["Cobalt", "Amber"];
 #[derive(Default, Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct V(pub f32, pub f32);
 impl V {
@@ -108,6 +122,8 @@ impl std::ops::Mul<f32> for V {
 }
 #[derive(Clone, Copy)]
 pub struct Cover(pub V, pub V, pub u8);
+/// The highest cover kind.
+pub const KINDS: u8 = 30;
 pub fn roof_height(kind: u8) -> f32 {
     match kind {
         2 => 1.51,
@@ -130,8 +146,22 @@ pub fn roof_height(kind: u8) -> f32 {
         19 => 6.,
         20 => 3.1,
         21 => 11.,
+        // Plain blocks that each newer arena draws in its own way.
+        22 => 1.2,
+        23 => 1.7,
+        24 => 2.4,
+        25 => 3.2,
+        26 => 4.6,
+        27 => 6.,
+        28 => 8.,
+        29 => 10.,
+        30 => 12.,
         _ => 2.31,
     }
+}
+/// True when standing exactly at the height of any roof a player can land on.
+pub fn on_roof(height: f32) -> bool {
+    height > 0. && (1..=KINDS).any(|k| height == roof_height(k))
 }
 pub fn surface(walls: &[Cover], p: V) -> f32 {
     walls
@@ -166,15 +196,33 @@ pub enum Level {
     WashPark,
     MeowWolf,
     Mall,
+    Cheesman,
+    CityPark,
+    Zoo,
+    Confluence,
+    Tennyson,
+    Larimer,
+    ArtMuseum,
+    CasaBonita,
+    Colfax,
 }
 impl Level {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 15] = [
         Self::Denver,
         Self::Coors,
         Self::RedRocks,
         Self::WashPark,
         Self::MeowWolf,
         Self::Mall,
+        Self::Cheesman,
+        Self::CityPark,
+        Self::Zoo,
+        Self::Confluence,
+        Self::Tennyson,
+        Self::Larimer,
+        Self::ArtMuseum,
+        Self::CasaBonita,
+        Self::Colfax,
     ];
 
     pub fn name(self) -> &'static str {
@@ -185,17 +233,20 @@ impl Level {
             Self::WashPark => "WASH PARK",
             Self::MeowWolf => "MEOW WOLF",
             Self::Mall => "16TH ST MALL",
+            Self::Cheesman => "CHEESMAN PARK",
+            Self::CityPark => "CITY PARK",
+            Self::Zoo => "DENVER ZOO",
+            Self::Confluence => "CONFLUENCE PARK",
+            Self::Tennyson => "TENNYSON STREET",
+            Self::Larimer => "LARIMER STREET",
+            Self::ArtMuseum => "ART MUSEUM",
+            Self::CasaBonita => "CASA BONITA",
+            Self::Colfax => "COLFAX AVENUE",
         }
     }
     pub fn next(self) -> Self {
-        match self {
-            Self::Denver => Self::Coors,
-            Self::Coors => Self::RedRocks,
-            Self::RedRocks => Self::WashPark,
-            Self::WashPark => Self::MeowWolf,
-            Self::MeowWolf => Self::Mall,
-            Self::Mall => Self::Denver,
-        }
+        let i = Self::ALL.iter().position(|&l| l == self).unwrap();
+        Self::ALL[(i + 1) % Self::ALL.len()]
     }
     pub fn cover(self) -> Vec<Cover> {
         self.layout()
@@ -204,6 +255,9 @@ impl Level {
             .collect()
     }
     pub fn layout(self) -> Vec<Cover> {
+        if let Some(layout) = arenas::layout(self, false) {
+            return layout;
+        }
         if self == Self::Mall {
             let mut v = Vec::new();
             for s in [-1., 1.] {
@@ -366,6 +420,12 @@ pub struct Player {
     pub kills: u32,
     #[serde(default)]
     pub deaths: u32,
+    /// Kills since the last death.
+    #[serde(default)]
+    pub streak: u32,
+    /// Ticks of invincibility left.
+    #[serde(default)]
+    pub power: u32,
     #[serde(default)]
     pub aboard: bool,
     #[serde(default)]
@@ -411,6 +471,9 @@ pub struct Player {
     pub exhausted: bool,
     pub fall: V,
     pub hit_weapon: u8,
+    /// Tick of the latest damage, or zero. Drives the hit flash and blood mist.
+    #[serde(default)]
+    pub hurt: u32,
     #[serde(default)]
     pub point_blank: bool,
     #[serde(skip)]
@@ -443,6 +506,12 @@ pub struct DropSite {
     pub p: V,
     pub kind: usize,
     pub timer: u32,
+    /// Only this player sees and collects the drop. Zero is everyone.
+    #[serde(default)]
+    pub owner: u32,
+    /// Tick when an unclaimed star vanishes. Zero is never.
+    #[serde(default)]
+    pub until: u32,
 }
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Shot {
@@ -475,11 +544,17 @@ impl State {
     pub fn scale(&self) -> f32 {
         SCALE * if self.hill { HILL_SCALE } else { 1. }
     }
+    /// Cover in the units its arena was drawn in, and the size of one unit.
+    pub fn plan(&self) -> (Vec<Cover>, f32) {
+        match arenas::layout(self.level, self.hill) {
+            Some(built) => (built, SCALE),
+            None => (self.level.layout(), self.scale()),
+        }
+    }
     pub fn walls(&self) -> Vec<Cover> {
-        self.level
-            .layout()
-            .into_iter()
-            .map(|Cover(p, r, k)| Cover(p * self.scale(), r * self.scale(), k))
+        let (plan, unit) = self.plan();
+        plan.into_iter()
+            .map(|Cover(p, r, k)| Cover(p * unit, r * unit, k))
             .collect()
     }
     pub fn flight(&self) -> (V, V) {
@@ -544,6 +619,17 @@ impl State {
 }
 
 impl Player {
+    fn loaded(&self, slot: u8) -> bool {
+        self.ammo[slot as usize] > 0 || self.reserve[slot as usize] > 0
+    }
+    /// Keep the selected weapon while it has rounds or spares, else take the leftmost that does.
+    pub fn usable_slot(&self, slot: u8) -> u8 {
+        if self.loaded(slot) {
+            slot
+        } else {
+            (2..=6).find(|&k| self.loaded(k)).unwrap_or(slot)
+        }
+    }
     pub fn rank(&self) -> (bool, u32, u32, i32) {
         (
             self.dead == 0,
@@ -558,5 +644,25 @@ impl Player {
             && self.dead == 0
             && !self.aboard
             && !self.chute
+    }
+}
+
+#[test]
+fn empty_weapon_falls_back_to_the_leftmost_loaded_one() {
+    let mut p = Player::default();
+    assert_eq!(p.usable_slot(4), 4, "nothing loaded, keep the choice");
+    p.ammo[6] = 1;
+    p.reserve[3] = 1;
+    p.ammo[5] = 1;
+    assert_eq!(p.usable_slot(2), 3, "a spare counts as ammo");
+    assert_eq!(p.usable_slot(5), 5);
+    p.ammo[2] = 1;
+    assert_eq!(p.usable_slot(4), 2);
+}
+#[test]
+fn every_landable_roof_counts_as_ground() {
+    assert!(!on_roof(0.) && !on_roof(ALTITUDE));
+    for kind in 1..=KINDS {
+        assert!(on_roof(roof_height(kind)));
     }
 }

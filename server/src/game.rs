@@ -3,6 +3,8 @@ use std::sync::Arc;
 pub struct Game {
     pub s: State,
     pub stains: Arc<Vec<Stain>>,
+    /// Marks already expired this round. Offsets the indices sessions have sent.
+    pub expired: usize,
     wet: std::collections::VecDeque<(u32, V, f32)>,
     pub round: u64,
     walls: Vec<Cover>,
@@ -157,6 +159,7 @@ impl Game {
                 ..Default::default()
             },
             stains: Arc::default(),
+            expired: 0,
             wet: Default::default(),
             round: 0,
             walls: level.cover(),
@@ -173,6 +176,7 @@ impl Game {
     }
     fn reset(&mut self) {
         self.stains = Arc::default();
+        self.expired = 0;
         self.wet.clear();
         self.round += 1;
         let mut players = std::mem::take(&mut self.s.players);
@@ -243,6 +247,8 @@ impl Game {
                         p: if mall { p * side } else { V(side * p.0, p.1) },
                         kind,
                         timer: 0,
+                        owner: 0,
+                        until: 0,
                     });
                 }
             }
@@ -275,6 +281,8 @@ impl Game {
                         p: V(side * x, z) * scale,
                         kind,
                         timer: 0,
+                        owner: 0,
+                        until: 0,
                     });
                 }
             }
@@ -391,8 +399,24 @@ impl Game {
             .s
             .players
             .iter()
-            .position(|p| (self.s.hill || p.team == team) && p.bot && p.dead == 0)
+            .position(|p| {
+                (self.s.hill || p.team == team)
+                    && p.bot
+                    && p.dead == 0
+                    && !(locked && self.s.pause > 0)
+            })
             .or_else(|| {
+                // Spectators must not erase results. Only a full roster gives up its last place.
+                if locked {
+                    return (self.s.players.len() >= 50)
+                        .then(|| {
+                            let list = &self.s.players;
+                            (0..list.len())
+                                .filter(|&i| list[i].bot)
+                                .min_by_key(|&i| list[i].rank())
+                        })
+                        .flatten();
+                }
                 self.s
                     .players
                     .iter()
@@ -443,6 +467,7 @@ impl Game {
     }
     pub fn leave(&mut self, id: u32) {
         self.s.players.retain(|p| p.id != id);
+        self.s.drops.retain(|d| d.owner != id);
         if self.s.hill && self.s.humans() == 0 {
             self.s.players.clear();
             self.s.hill = false;
@@ -473,7 +498,11 @@ impl Game {
         self.s.feed.truncate(4)
     }
     fn kill(&mut self, i: usize, by: u32) {
+        let mut earned = false;
         let v = &mut self.s.players[i];
+        let spot = v.p;
+        v.streak = 0;
+        v.power = 0;
         let team = 1 - v.team;
         v.flying = false;
         v.height = surface(&self.walls, v.p);
@@ -484,8 +513,7 @@ impl Game {
                 } else {
                     0.67
                 };
-        self.wet
-            .push_back((self.s.tick + 120 * HZ, center, v.height));
+        self.wet.push_back((self.s.tick + BLOOD, center, v.height));
         Arc::make_mut(&mut self.stains).push(Stain {
             print: 0,
             victim: v.id,
@@ -514,12 +542,51 @@ impl Game {
         if !self.s.hill {
             self.s.scores[team].kills += 1;
         }
-        let mut who = TEAMS[team].to_owned();
+        // The attacker may have disconnected before a victim bleeds out.
+        let mut who = if self.s.hill { "GONE" } else { TEAMS[team] }.to_owned();
         if let Some(a) = self.s.players.iter_mut().find(|p| p.id == by) {
             a.kills += 1;
             who = a.name.clone();
+            // A trade kill after your own death does not start the next streak.
+            if a.dead == 0 {
+                a.streak += 1;
+                if a.streak % STREAK == 0 && !a.bot {
+                    earned = true;
+                }
+            }
         }
         self.news(format!("{who}  ×  {name}"));
+        if earned {
+            self.star(by, spot);
+        }
+    }
+    /// Drop a star for one player on open ground near `spot`.
+    fn star(&mut self, owner: u32, spot: V) {
+        let zone = self.s.hill.then(|| self.s.zone());
+        let open = |p: V| {
+            zone.is_none_or(|z| p.0.abs() < z.0 - 1. && p.1.abs() < z.1 - 1.)
+                && (p - p.bounded(self.s.hill)).len() < 0.001
+                && self.walls.iter().all(|&Cover(q, r, _)| {
+                    (p.0 - q.0).abs() > r.0 + 0.6 || (p.1 - q.1).abs() > r.1 + 0.6
+                })
+        };
+        let place = (0..90)
+            .flat_map(|ring| {
+                (0..16).map(move |i| {
+                    spot + V(ring as f32 * 0.6, 0.).rot(i as f32 * std::f32::consts::TAU / 16.)
+                })
+            })
+            .find(|&p| open(p));
+        let Some(p) = place else { return };
+        // One star at a time. A new one replaces the old.
+        self.s.drops.retain(|d| d.owner != owner);
+        self.s.drops.push(DropSite {
+            p,
+            kind: STAR_KIND,
+            timer: 0,
+            owner,
+            until: self.s.tick + STAR,
+        });
     }
     fn damage(
         &mut self,
@@ -532,7 +599,7 @@ impl Game {
         weapon: u8,
     ) {
         let p = &mut self.s.players[i];
-        if !p.opponent(by, team, self.s.hill) || p.safe > 0 {
+        if !p.opponent(by, team, self.s.hill) || p.safe > 0 || p.power > 0 {
             return;
         }
         let (pos, height) = (p.p, p.height);
@@ -542,6 +609,7 @@ impl Game {
             a.confirm = self.s.tick + 6;
         }
         let p = &mut self.s.players[i];
+        p.hurt = self.s.tick;
         p.hit_weapon = weapon;
         p.point_blank = close;
         p.fall = if impact.len() > 0.001 {
@@ -893,7 +961,13 @@ impl Game {
                 return;
             }
         }
-        for t in [&mut a.safe, &mut a.speed, &mut a.rapid, &mut a.cooldown] {
+        for t in [
+            &mut a.safe,
+            &mut a.speed,
+            &mut a.rapid,
+            &mut a.cooldown,
+            &mut a.power,
+        ] {
             *t = t.saturating_sub(1);
         }
         if !a.bot && s.tick.saturating_sub(a.last) > 15 {
@@ -1020,12 +1094,21 @@ impl Game {
         }
         if a.height == 0. {
             for d in &mut s.drops {
-                if d.timer > 0 || (a.p - d.p).len() >= 1.25 || (a.down > 0 && d.kind != 1) {
+                if d.timer > 0
+                    || (a.p - d.p).len() >= 1.25
+                    || (a.down > 0 && d.kind != 1)
+                    || (d.owner != 0 && d.owner != a.id)
+                {
                     continue;
                 }
                 match d.kind {
                     0..=3 => a.stash[d.kind] += 1,
                     4 if !a.bot => a.ammo[6] += 1,
+                    STAR_KIND => {
+                        a.power = INVINCIBLE;
+                        // Gone at the end of this tick.
+                        d.until = s.tick;
+                    }
                     k @ 6..=9 => a.reserve[k - 4] += 1,
                     _ => continue,
                 }
@@ -1116,6 +1199,17 @@ impl Game {
         while self.wet.front().is_some_and(|w| w.0 <= self.s.tick) {
             self.wet.pop_front();
         }
+        // Expire marks in batches so the shared list is not copied every tick.
+        if self.s.tick % HZ == 0 {
+            let tick = self.s.tick;
+            let old = self.stains.partition_point(|b| tick - b.tick >= BLOOD);
+            if old > 0 {
+                Arc::make_mut(&mut self.stains).drain(..old);
+                self.expired += old;
+            }
+        }
+        let tick = self.s.tick;
+        self.s.drops.retain(|d| d.until == 0 || d.until > tick);
         for d in &mut self.s.drops {
             d.timer = d.timer.saturating_sub(1)
         }
@@ -1142,12 +1236,13 @@ impl Game {
         if self.s.hill && self.s.tick % HZ == 0 {
             for i in 0..n {
                 let p = &self.s.players[i];
-                if p.dead == 0 && self.s.outside(p.p) {
+                if p.dead == 0 && p.power == 0 && self.s.outside(p.p) {
                     let p = &mut self.s.players[i];
                     p.hp -= 10;
+                    p.hurt = self.s.tick;
+                    p.point_blank = false;
+                    p.hit_weapon = 0;
                     if p.hp <= 0 {
-                        p.point_blank = false;
-                        p.hit_weapon = 0;
                         self.kill(i, 0);
                     }
                 }
@@ -1192,6 +1287,71 @@ mod tests {
             let new = g.join("Replacement").unwrap();
             assert_eq!(g.s.players.iter().find(|p| p.id == new).unwrap().team, 1);
         }
+    }
+    #[test]
+    fn five_kills_in_a_row_earn_a_star() {
+        for hill in [false, true] {
+            let mut g = trio();
+            g.s.hill = hill;
+            g.s.drops.clear();
+            for n in 1..=4 {
+                g.kill(1, 1);
+                assert_eq!(g.s.players[0].streak, n);
+                assert!(g.s.drops.is_empty());
+                g.s.players[1].dead = 0;
+            }
+            g.kill(1, 1);
+            assert_eq!(g.s.drops.len(), 1);
+            let star = g.s.drops[0].p;
+            assert!(g.s.drops[0].kind == STAR_KIND && g.s.drops[0].owner == 1);
+            assert_eq!(surface(&g.walls, star), 0.);
+
+            // Nobody else can take it.
+            g.s.players[0].p = star + V(5., 0.);
+            g.s.players[2].p = star;
+            g.tick();
+            assert_eq!((g.s.players[2].power, g.s.drops.len()), (0, 1));
+            g.s.players[2].p = star + V(9., 0.);
+            g.s.players[0].p = star;
+            g.tick();
+            assert_eq!(g.s.players[0].power, INVINCIBLE);
+            g.tick();
+            assert!(g.s.drops.is_empty());
+
+            let hp = g.s.players[0].hp;
+            g.damage(0, 2, 1, 500, false, V(1., 0.), 4);
+            assert_eq!(g.s.players[0].hp, hp, "invincible");
+            g.s.players[0].power = 0;
+            g.damage(0, 2, 1, 500, false, V(1., 0.), 4);
+            assert!(g.s.players[0].dead > 0);
+            assert_eq!(g.s.players[0].streak, 0);
+        }
+    }
+    #[test]
+    fn stars_expire_and_never_go_to_bots() {
+        let mut g = trio();
+        g.s.drops.clear();
+        g.s.players[0].streak = STREAK - 1;
+        g.kill(1, 1);
+        assert_eq!(g.s.drops.len(), 1);
+        for _ in 0..STAR {
+            g.s.players[0].p = V(300., 300.);
+            g.tick();
+        }
+        assert!(g.s.drops.is_empty());
+        g.s.players[1].dead = 0;
+        g.s.players[0].bot = true;
+        g.s.players[0].streak = STREAK - 1;
+        g.kill(1, 1);
+        assert_eq!(g.s.players[0].streak, STREAK);
+        assert!(g.s.drops.is_empty());
+
+        // A rocket that lands after its owner died starts nothing.
+        g.s.players[0].dead = 30;
+        g.s.players[0].streak = 0;
+        g.s.players[1].dead = 0;
+        g.kill(1, 1);
+        assert_eq!(g.s.players[0].streak, 0);
     }
     #[test]
     fn wounded_fire_while_crawling_and_reload() {
@@ -1398,6 +1558,49 @@ mod tests {
         assert_eq!(g.s.pause, 0);
     }
     #[test]
+    fn late_arrivals_keep_hill_results() {
+        let mut g = Game::new(3);
+        g.join("hill:Ace").unwrap();
+        g.s.tick = FLIGHT;
+        for p in &mut g.s.players {
+            p.aboard = false;
+            p.dead = u32::from(!p.bot);
+        }
+        let champion = g.s.players.iter().find(|p| p.bot).unwrap().id;
+        for p in &mut g.s.players {
+            p.dead = u32::from(p.id != champion);
+        }
+        g.s.pause = INTERMISSION;
+        let before = g.s.players.len();
+        let id = g.join("Late").unwrap();
+        assert_eq!(g.s.victor().unwrap().id, champion);
+        assert_eq!(g.s.players.len(), before + 1);
+        assert!(g.s.players.iter().any(|p| p.id == id && p.dead > 0));
+    }
+    #[test]
+    fn blood_expires_after_ninety_seconds() {
+        let mut g = trio();
+        g.kill(1, 1);
+        g.s.tick += 40 * HZ;
+        g.kill(2, 1);
+        assert_eq!(g.stains.len(), 2);
+        g.s.tick = BLOOD - 1;
+        g.tick();
+        assert_eq!((g.stains.len(), g.expired), (1, 1));
+        assert!(g.stains[0].tick >= 40 * HZ);
+        g.reset();
+        assert_eq!((g.stains.len(), g.expired), (0, 0));
+    }
+    #[test]
+    fn damage_reports_when_and_how_it_landed() {
+        let mut g = trio();
+        g.s.tick = 77;
+        g.damage(1, 1, 0, 5, false, V(1., 0.), 3);
+        assert_eq!((g.s.players[1].hurt, g.s.players[1].hit_weapon), (77, 3));
+        g.damage(2, 1, 0, 5, false, V(1., 0.), 3);
+        assert_eq!(g.s.players[2].hurt, 0, "teammates take no damage");
+    }
+    #[test]
     fn hill_clock_and_zone() {
         let mut g = Game::new(0);
         g.join("hill:5:Ace").unwrap();
@@ -1492,14 +1695,12 @@ mod tests {
             g.tick();
         }
         assert!(g.s.scores.iter().any(|s| s.kills > 0));
-        for expected in [
-            Level::Coors,
-            Level::RedRocks,
-            Level::WashPark,
-            Level::MeowWolf,
-            Level::Mall,
-            Level::Denver,
-        ] {
+        for expected in Level::ALL
+            .into_iter()
+            .cycle()
+            .skip(1)
+            .take(Level::ALL.len())
+        {
             g.s.pause = 1;
             g.tick();
             assert_eq!(g.s.level, expected);
