@@ -1,0 +1,248 @@
+use super::*;
+
+/// Unit vector from x, height and z.
+pub(super) fn toward(x: f32, y: f32, z: f32) -> Pt {
+    let l = (x * x + y * y + z * z).sqrt();
+    [x / l, y / l, z / l]
+}
+/// Time of day and weather for one arena. Colors are linear light.
+pub(super) struct Env {
+    /// Unit vector towards the sun: x, height, z.
+    pub sun: Pt,
+    pub sun_color: Pt,
+    pub sky: Pt,
+    pub ground: Pt,
+    pub backdrop: Pt,
+    pub exposure: f32,
+    /// How much rain is left standing on the streets.
+    pub wet: f32,
+    /// Strength of street lamps and signs.
+    pub lamps: f32,
+    pub tints: [Pt; 2],
+}
+impl Env {
+    pub fn of(level: Level) -> Self {
+        if let Some(a) = arena(level) {
+            return (a.env)();
+        }
+        match level {
+            // Late afternoon after a shower.
+            Level::Mall => Self {
+                sun: toward(-0.95, 0.92, -0.12),
+                sun_color: [6.6, 4.7, 2.9],
+                sky: [0.55, 0.70, 1.0],
+                ground: [0.30, 0.24, 0.20],
+                backdrop: [0.02, 0.025, 0.035],
+                exposure: 0.60,
+                wet: 0.85,
+                lamps: 0.8,
+                tints: [[0.95, 1.0, 1.08], [1.04, 1.0, 0.95]],
+            },
+            // Blue hour outside the station, lamps lit.
+            Level::Denver => Self {
+                sun: toward(-0.8, 0.85, 0.35),
+                sun_color: [2.5, 2.2, 2.6],
+                sky: [0.42, 0.56, 1.0],
+                ground: [0.20, 0.20, 0.26],
+                backdrop: [0.01, 0.015, 0.03],
+                exposure: 0.92,
+                wet: 1.,
+                lamps: 2.3,
+                tints: [[0.94, 0.99, 1.12], [1.05, 1.0, 0.94]],
+            },
+            // First pitch, a clear evening.
+            Level::Coors => Self {
+                sun: toward(-0.9, 1.05, 0.1),
+                sun_color: [6.4, 5.0, 3.5],
+                sky: [0.55, 0.72, 1.05],
+                ground: [0.34, 0.25, 0.19],
+                backdrop: [0.03, 0.03, 0.035],
+                exposure: 0.55,
+                wet: 0.,
+                lamps: 0.6,
+                tints: [[0.97, 1.0, 1.06], [1.04, 1.0, 0.95]],
+            },
+            // Sunset on the sandstone.
+            Level::RedRocks => Self {
+                sun: toward(-1.1, 0.72, -0.15),
+                sun_color: [8.0, 4.4, 2.1],
+                sky: [0.50, 0.52, 0.95],
+                ground: [0.36, 0.20, 0.14],
+                backdrop: [0.03, 0.015, 0.02],
+                exposure: 0.62,
+                wet: 0.,
+                lamps: 1.4,
+                tints: [[0.97, 0.97, 1.10], [1.06, 1.0, 0.93]],
+            },
+            // Night, neon and wet asphalt.
+            Level::MeowWolf => Self {
+                sun: toward(-0.7, 1.1, 0.3),
+                sun_color: [1.35, 1.65, 2.9],
+                sky: [0.34, 0.36, 0.86],
+                ground: [0.22, 0.14, 0.30],
+                backdrop: [0.008, 0.006, 0.02],
+                exposure: 1.0,
+                wet: 1.,
+                lamps: 1.5,
+                tints: [[1.0, 0.95, 1.12], [1.02, 0.99, 1.02]],
+            },
+            // Mid-morning in the park.
+            Level::WashPark => Self {
+                sun: toward(-0.75, 1.1, -0.05),
+                sun_color: [6.6, 5.8, 4.4],
+                sky: [0.55, 0.78, 1.1],
+                ground: [0.24, 0.28, 0.14],
+                backdrop: [0.03, 0.04, 0.03],
+                exposure: 0.56,
+                wet: 0.,
+                lamps: 0.,
+                tints: [[0.97, 1.0, 1.05], [1.03, 1.0, 0.94]],
+            },
+            _ => unreachable!(),
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub(super) struct Light {
+    pub at: Pt,
+    pub reach: f32,
+    pub color: Pt,
+}
+/// Matches the array size in common.glsl.
+const MOST: usize = 24;
+pub(super) fn light(p: V, h: f32, reach: f32, color: u32, power: f32) -> Light {
+    let c = |shift: u32| (((color >> shift) & 255) as f32 / 255.).powf(2.2) * power;
+    Light {
+        at: pt(p, h),
+        reach,
+        color: [c(16), c(8), c(0)],
+    }
+}
+/// Lamps and signs that belong to the arena.
+pub(super) fn fixed(
+    s: &State,
+    lamps: &[V],
+    built: Option<&'static [(f32, f32, f32, f32, u32)]>,
+) -> Vec<Light> {
+    let k = Env::of(s.level).lamps;
+    if k == 0. {
+        return vec![];
+    }
+    let mut out: Vec<_> = lamps
+        .iter()
+        .map(|&p| light(p, 3.7, 9.5, 0xffb768, 11. * k))
+        .collect();
+    let signs: &[(f32, f32, f32, f32, u32)] = match s.level {
+        Level::Denver => &[
+            (0., -12., 4., 15., 0xffa850),
+            (-6., -12., 3., 10., 0xffb768),
+            (6., -12., 3., 10., 0xffb768),
+        ],
+        Level::Coors => &[(0., -13., 6., 13., 0xffd9a0)],
+        Level::RedRocks => &[
+            (0., -17., 6., 16., 0xff9040),
+            (-6., -15., 4., 11., 0xff3a7a),
+            (6., -15., 4., 11., 0xffa030),
+        ],
+        Level::MeowWolf => &[
+            (0., 5., 5., 14., 0x40fff0),
+            (-7., 5., 6., 12., 0xff3080),
+            (7., 5., 6., 12., 0x8040ff),
+            (-13., -4., 5., 12., 0xff8030),
+            (13., -4., 5., 12., 0x3090ff),
+        ],
+        _ => built.unwrap_or(&[]),
+    };
+    let unit = s.plan().1;
+    for &(x, z, h, reach, color) in signs {
+        out.push(light(V(x, z) * unit, h, reach * 1.3, color, 16. * k));
+    }
+    out
+}
+/// Whether to draw a fighter in gold. It blinks for the last three seconds.
+pub(super) fn gilded(p: &Player) -> bool {
+    p.power > 0 && (p.power > 3 * HZ || p.power / 4 % 2 == 0)
+}
+/// Lights thrown by the fight, strongest claims first.
+pub(super) fn fight(s: &State, sub_tick: f32, time: f32) -> Vec<Light> {
+    let mut out = vec![];
+    for b in &s.shots {
+        let dir = (b.end - b.p).unit();
+        match b.kind {
+            7 => {
+                let u = ((14. - b.time as f32 + sub_tick) / 14.).clamp(0., 1.);
+                let big = b.p.0 >= RAID_RADIUS;
+                out.push(light(
+                    b.end,
+                    b.end_h + 1.8 + u * 2.,
+                    if big { 34. } else { 17. },
+                    0xff9440,
+                    (1. - u).powi(2) * if big { 420. } else { 190. },
+                ));
+            }
+            4 => {
+                let left = (b.time as f32 / ((b.end - b.p).len() * 1.4 + 2.)).min(1.);
+                let q = b.end + (b.p - b.end) * left;
+                out.push(light(
+                    q - dir * 0.8,
+                    1.3 + left * b.start_h,
+                    9.,
+                    0xff9038,
+                    34.,
+                ));
+            }
+            6 => out.push(light(b.end, b.end_h + 2., 16., 0xff4020, 16.)),
+            _ => {}
+        }
+    }
+    let mut last = None;
+    for b in s.shots.iter().filter(|b| matches!(b.kind, 2 | 3)) {
+        // One flash per trigger pull, not one per pellet.
+        if last == Some(b.owner) {
+            continue;
+        }
+        last = Some(b.owner);
+        let dir = (b.end - b.p).unit();
+        let power = if b.kind == 3 { 60. } else { 30. } * b.time as f32 / 3.;
+        out.push(light(b.p + dir * 2., 1.5 + b.start_h, 8., 0xffb050, power));
+    }
+    for p in s.players.iter().filter(|p| p.flying && p.dead == 0) {
+        let flicker = 0.85 + 0.15 * (time * 40. + p.id as f32).sin();
+        out.push(light(p.p, p.height + 0.2, 6., 0x40a0ff, 14. * flicker));
+    }
+    for p in s.players.iter().filter(|p| gilded(p)) {
+        let pulse = 0.85 + 0.15 * (time * 9.).sin();
+        out.push(light(p.p, p.height + 1.3, 8., 0xffb52e, 26. * pulse));
+    }
+    for d in s.drops.iter().filter(|d| d.timer == 0) {
+        out.push(light(d.p, 0.9, 3.4, PICK[d.kind], 3.2));
+    }
+    out
+}
+/// Keep what can reach the screen, preferring the fight over fixed lamps.
+pub(super) fn choose(fight: Vec<Light>, fixed: &[Light], cam: V, span: V) -> Vec<Light> {
+    let near = |l: &Light| {
+        let q = screen(V(l.at[0], l.at[2]) - cam, 0.);
+        q.0.abs() < span.0 * 0.5 + l.reach && q.1.abs() < span.1 * 0.5 + l.reach
+    };
+    let mut out: Vec<_> = fight.into_iter().filter(near).take(MOST - 8).collect();
+    let mut lamps: Vec<_> = fixed.iter().copied().filter(near).collect();
+    lamps.sort_by(|a, b| {
+        let d = |l: &Light| (V(l.at[0], l.at[2]) - cam).len();
+        d(a).total_cmp(&d(b))
+    });
+    out.extend(lamps.into_iter().take(MOST - out.len()));
+    out
+}
+#[test]
+fn light_list_fits_the_shader_and_leaves_room_for_lamps() {
+    let lots = vec![light(V(1., 1.), 1., 5., 0xffffff, 1.); 60];
+    let picked = choose(lots.clone(), &lots, V(0., 0.), V(40., 26.));
+    assert_eq!(picked.len(), MOST);
+    assert!(choose(lots, &[], V(500., 0.), V(40., 26.)).is_empty());
+    for level in Level::ALL {
+        let sun = Env::of(level).sun;
+        assert!((sun.iter().map(|x| x * x).sum::<f32>() - 1.).abs() < 1e-4);
+        assert!(sun[1] > 0.4, "low suns throw shadows across whole arenas");
+    }
+}

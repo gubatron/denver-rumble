@@ -1,0 +1,26 @@
+// Shared by every pass that lights something. World space is x, height, z.
+const vec3 EYE=vec3(-.3936,.755,.5248);
+const vec3 RIGHT=vec3(.8,0.,.6);
+const vec3 UP=vec3(.453,.656,-.604);
+const float PI=3.14159265;
+uniform vec4 cam;
+uniform float time;
+uniform vec3 sunDir,sunColor,skyColor,groundColor;
+uniform int lightCount;
+uniform vec4 lightAt[24];
+uniform vec3 lightColor[24];
+float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float noise(vec2 p){
+  vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);
+}
+float fbm(vec2 p){
+  float s=0.,a=.5;
+  for(int i=0;i<4;i++){s+=a*noise(p);p=mat2(1.6,1.2,-1.2,1.6)*p+7.3;a*=.5;}
+  return s/.9375;
+}
+vec4 project(vec3 p){
+  vec2 q=p.xz-cam.xy;
+  float f=dot(q,vec2(-.6,.8));
+  return vec4(dot(q,vec2(.8,.6))*cam.z,(p.y*.656-f*.755)*cam.w,-(f*.656+p.y*.755)*.009,1.);
+}

@@ -1,0 +1,44 @@
+#ifdef SUN
+uniform mat4 sunView;
+#define PLACE(q) (sunView*vec4(q,1.))
+#else
+#define PLACE(q) project(q)
+#endif
+layout(location=0) in vec3 p;
+layout(location=1) in vec3 n;
+layout(location=2) in vec4 color;
+layout(location=3) in vec4 rowX;
+layout(location=4) in vec4 rowY;
+layout(location=5) in vec4 rowZ;
+layout(location=6) in vec4 accent;
+layout(location=7) in vec4 fx;
+out vec3 vPos,vTint,vNormal,vLocal;
+out vec4 vFx;
+out vec3 vCut;
+flat out int vKind;
+void main(){
+  vec4 q=vec4(p,1.);
+  vec3 w=vec3(dot(rowX,q),dot(rowY,q),dot(rowZ,q));
+  // Divide by the squared axis lengths, so stretched props keep correct normals.
+  vec3 s=n/vec3(dot(vec3(rowX.x,rowY.x,rowZ.x),vec3(rowX.x,rowY.x,rowZ.x)),
+                dot(vec3(rowX.y,rowY.y,rowZ.y),vec3(rowX.y,rowY.y,rowZ.y)),
+                dot(vec3(rowX.z,rowY.z,rowZ.z),vec3(rowX.z,rowY.z,rowZ.z)));
+  vNormal=vec3(dot(rowX.xyz,s),dot(rowY.xyz,s),dot(rowZ.xyz,s));
+  int kind=int(color.a*255.+.5);
+  bool team=kind>=128;
+  if(team)kind-=128;
+  if(kind==8){
+    float reach=max(0.,p.z-.4)*.028;
+    float gust=.6+.6*noise(w.xz*.12+time*.35);
+    w.x+=reach*gust*sin(time*1.7+w.x*.8+w.z*.5);
+    w.z+=reach*gust*sin(time*1.3+w.z*.9);
+  }
+  vKind=kind;vPos=w;vLocal=p.xzy;vFx=vec4(accent.a,fx.y,fx.x,0.);
+  vTint=pow(color.rgb*(team?accent.rgb:vec3(1.)),vec3(2.2))*(kind==2?fx.z:1.);
+  vCut=vec3(0.,0.,-1.);
+  if(fx.w>0.){
+    vec2 e=w.xz-cam.xy;
+    vCut=vec3(dot(e,vec2(.8,.6)),w.y*.656-dot(e,vec2(-.6,.8))*.755,1.);
+  }
+  gl_Position=PLACE(w);
+}

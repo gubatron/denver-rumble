@@ -1,0 +1,632 @@
+use super::*;
+use models::Instance;
+use std::collections::HashMap;
+use web_sys::{WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer, WebGlTexture};
+
+// One frame: sun shadows, the lit scene into a multisampled HDR target, ambient
+// occlusion, particles, lens blur, bloom, then a filmic grade to the canvas.
+const SHADOW: i32 = 2048;
+const BLOOM: usize = 5;
+/// Bytes per baked model vertex and floats per instance.
+const VERTEX: i32 = 20;
+const INSTANCE: usize = 20;
+
+macro_rules! shader {
+    ($name:literal) => {
+        include_str!(concat!("shaders/", $name))
+    };
+}
+struct Program(WebGlProgram, HashMap<String, WebGlUniformLocation>);
+impl Program {
+    fn new(g: &Gl, head: &str, vertex: &[&str], fragment: &[&str]) -> Self {
+        let prog = g.create_program().unwrap();
+        for (kind, parts) in [(Gl::VERTEX_SHADER, vertex), (Gl::FRAGMENT_SHADER, fragment)] {
+            let sh = g.create_shader(kind).unwrap();
+            let src = format!(
+                "#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;\n{head}{}",
+                parts.concat()
+            );
+            g.shader_source(&sh, &src);
+            g.compile_shader(&sh);
+            assert!(
+                g.get_shader_parameter(&sh, Gl::COMPILE_STATUS).as_bool() == Some(true),
+                "{:?}",
+                g.get_shader_info_log(&sh)
+            );
+            g.attach_shader(&prog, &sh);
+        }
+        g.link_program(&prog);
+        assert!(
+            g.get_program_parameter(&prog, Gl::LINK_STATUS).as_bool() == Some(true),
+            "{:?}",
+            g.get_program_info_log(&prog)
+        );
+        let n = g
+            .get_program_parameter(&prog, Gl::ACTIVE_UNIFORMS)
+            .as_f64()
+            .unwrap() as u32;
+        let uniforms = (0..n)
+            .filter_map(|i| {
+                let name = g.get_active_uniform(&prog, i)?.name();
+                let at = g.get_uniform_location(&prog, &name)?;
+                Some((name.trim_end_matches("[0]").to_owned(), at))
+            })
+            .collect();
+        Self(prog, uniforms)
+    }
+    /// Uniforms the compiler removed resolve to None, which WebGL ignores.
+    fn at(&self, name: &str) -> Option<&WebGlUniformLocation> {
+        self.1.get(name)
+    }
+}
+struct Target {
+    frame: WebGlFramebuffer,
+    image: WebGlTexture,
+    w: i32,
+    h: i32,
+}
+impl Target {
+    fn new(g: &Gl, format: u32, w: i32, h: i32) -> Self {
+        let (w, h) = (w.max(1), h.max(1));
+        let image = texture(g, format, w, h, Gl::LINEAR);
+        let frame = g.create_framebuffer().unwrap();
+        g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&frame));
+        attach(g, Gl::COLOR_ATTACHMENT0, &image);
+        Self { frame, image, w, h }
+    }
+    fn bind(&self, g: &Gl) {
+        g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&self.frame));
+        g.viewport(0, 0, self.w, self.h);
+    }
+    fn free(&self, g: &Gl) {
+        g.delete_framebuffer(Some(&self.frame));
+        g.delete_texture(Some(&self.image));
+    }
+}
+fn texture(g: &Gl, format: u32, w: i32, h: i32, filter: u32) -> WebGlTexture {
+    let t = g.create_texture().unwrap();
+    g.bind_texture(Gl::TEXTURE_2D, Some(&t));
+    g.tex_storage_2d(Gl::TEXTURE_2D, 1, format, w, h);
+    for (k, v) in [
+        (Gl::TEXTURE_MIN_FILTER, filter),
+        (Gl::TEXTURE_MAG_FILTER, filter),
+        (Gl::TEXTURE_WRAP_S, Gl::CLAMP_TO_EDGE),
+        (Gl::TEXTURE_WRAP_T, Gl::CLAMP_TO_EDGE),
+    ] {
+        g.tex_parameteri(Gl::TEXTURE_2D, k, v as i32);
+    }
+    t
+}
+fn attach(g: &Gl, slot: u32, image: &WebGlTexture) {
+    g.framebuffer_texture_2d(Gl::FRAMEBUFFER, slot, Gl::TEXTURE_2D, Some(image), 0);
+}
+/// Everything that depends on the canvas size.
+struct Screen {
+    size: (i32, i32),
+    full: bool,
+    multi: WebGlFramebuffer,
+    buffers: [WebGlRenderbuffer; 2],
+    /// Resolved color, shared by a framebuffer with depth and one without.
+    scene: Target,
+    resolve: WebGlFramebuffer,
+    depth: WebGlTexture,
+    occlusion: Target,
+    soft: Target,
+    bloom: Vec<Target>,
+}
+impl Screen {
+    fn new(g: &Gl, hdr: u32, w: i32, h: i32, full: bool) -> Self {
+        let samples = if !full {
+            0
+        } else {
+            g.get_parameter(Gl::MAX_SAMPLES)
+                .ok()
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.)
+                .min(4.) as i32
+        };
+        let multi = g.create_framebuffer().unwrap();
+        g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&multi));
+        let buffers = [
+            (hdr, Gl::COLOR_ATTACHMENT0),
+            (Gl::DEPTH_COMPONENT24, Gl::DEPTH_ATTACHMENT),
+        ]
+        .map(|(format, slot)| {
+            let b = g.create_renderbuffer().unwrap();
+            g.bind_renderbuffer(Gl::RENDERBUFFER, Some(&b));
+            g.renderbuffer_storage_multisample(Gl::RENDERBUFFER, samples, format, w, h);
+            g.framebuffer_renderbuffer(Gl::FRAMEBUFFER, slot, Gl::RENDERBUFFER, Some(&b));
+            b
+        });
+        let scene = Target::new(g, hdr, w, h);
+        let depth = texture(g, Gl::DEPTH_COMPONENT24, w, h, Gl::NEAREST);
+        let resolve = g.create_framebuffer().unwrap();
+        g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&resolve));
+        attach(g, Gl::COLOR_ATTACHMENT0, &scene.image);
+        attach(g, Gl::DEPTH_ATTACHMENT, &depth);
+        Self {
+            size: (w, h),
+            full,
+            multi,
+            buffers,
+            scene,
+            resolve,
+            depth,
+            occlusion: Target::new(g, Gl::RGBA8, w / 2, h / 2),
+            soft: Target::new(g, hdr, w / 2, h / 2),
+            bloom: (1..=BLOOM)
+                .map(|i| Target::new(g, hdr, w >> i, h >> i))
+                .collect(),
+        }
+    }
+    fn free(&self, g: &Gl) {
+        for t in [&self.scene, &self.occlusion, &self.soft]
+            .into_iter()
+            .chain(&self.bloom)
+        {
+            t.free(g);
+        }
+        g.delete_framebuffer(Some(&self.multi));
+        g.delete_framebuffer(Some(&self.resolve));
+        g.delete_texture(Some(&self.depth));
+        for b in &self.buffers {
+            g.delete_renderbuffer(Some(b));
+        }
+    }
+}
+/// Baked models drawn many times. One buffer holds the instances of all of them.
+struct Crowd {
+    vao: WebGlVertexArrayObject,
+    buffer: WebGlBuffer,
+    spans: Vec<(Model, i32, i32)>,
+}
+impl Crowd {
+    fn new(g: &Gl, models: &WebGlBuffer) -> Self {
+        let vao = g.create_vertex_array().unwrap();
+        g.bind_vertex_array(Some(&vao));
+        g.bind_buffer(Gl::ARRAY_BUFFER, Some(models));
+        for (i, n, kind, norm, at) in [
+            (0, 3, Gl::FLOAT, false, 0),
+            (1, 3, Gl::BYTE, true, 12),
+            (2, 4, Gl::UNSIGNED_BYTE, true, 16),
+        ] {
+            g.enable_vertex_attrib_array(i);
+            g.vertex_attrib_pointer_with_i32(i, n, kind, norm, VERTEX, at);
+        }
+        for i in 3..8 {
+            g.enable_vertex_attrib_array(i);
+            g.vertex_attrib_divisor(i, 1);
+        }
+        Self {
+            vao,
+            buffer: g.create_buffer().unwrap(),
+            spans: vec![],
+        }
+    }
+    fn send(&mut self, g: &Gl, instances: &mut [Instance], scratch: &mut Vec<f32>) {
+        instances.sort_unstable_by_key(|i| i.model as usize);
+        scratch.clear();
+        self.spans.clear();
+        for (n, i) in instances.iter().enumerate() {
+            scratch.extend(i.data);
+            match self.spans.last_mut() {
+                Some(s) if s.0 == i.model => s.2 += 1,
+                _ => self.spans.push((i.model, n as i32, 1)),
+            }
+        }
+        g.bind_buffer(Gl::ARRAY_BUFFER, Some(&self.buffer));
+        // Buffer data is copied synchronously before any further Wasm allocations.
+        unsafe {
+            let view = js_sys::Float32Array::view(scratch);
+            g.buffer_data_with_array_buffer_view(Gl::ARRAY_BUFFER, &view, Gl::DYNAMIC_DRAW);
+        }
+    }
+    fn draw(&self, g: &Gl) {
+        g.bind_vertex_array(Some(&self.vao));
+        g.bind_buffer(Gl::ARRAY_BUFFER, Some(&self.buffer));
+        let stride = INSTANCE as i32 * 4;
+        for &(model, first, count) in &self.spans {
+            for i in 0..5 {
+                g.vertex_attrib_pointer_with_i32(
+                    i as u32 + 3,
+                    4,
+                    Gl::FLOAT,
+                    false,
+                    stride,
+                    first * stride + i * 16,
+                );
+            }
+            let (at, n) = models::range(model);
+            g.draw_arrays_instanced(Gl::TRIANGLES, at, n, count);
+        }
+    }
+}
+/// What changes from one frame to the next.
+pub(super) struct View<'a> {
+    pub cam: V,
+    pub span: V,
+    pub time: f32,
+    pub tick: f32,
+    pub zone: V,
+    pub cutaway: bool,
+    pub env: &'a Env,
+    pub lights: &'a [Light],
+    /// Height above the ground that the lens focuses on.
+    pub focus: f32,
+}
+pub(super) struct Gpu {
+    g: Gl,
+    hdr: u32,
+    scene: [Program; 2],
+    casters: [Program; 2],
+    puff: Program,
+    occlusion: Program,
+    shade: Program,
+    focus: Program,
+    down: Program,
+    up: Program,
+    grade: Program,
+    empty: WebGlVertexArrayObject,
+    sun: WebGlFramebuffer,
+    sun_map: WebGlTexture,
+    base: Batch,
+    props: Crowd,
+    dyns: Batch,
+    crowd: Crowd,
+    puffs: Batch,
+    pub blood: Batch,
+    screen: Option<Screen>,
+    /// False drops anti-aliasing, occlusion and the lens on slow machines.
+    pub full: bool,
+    scratch: Vec<f32>,
+}
+impl Gpu {
+    pub fn new(g: Gl) -> Self {
+        // Without float targets the picture still works, with clipped highlights.
+        let float = g.get_extension("EXT_color_buffer_float").ok().flatten();
+        let half = g
+            .get_extension("EXT_color_buffer_half_float")
+            .ok()
+            .flatten();
+        let hdr = if float.or(half).is_some() {
+            Gl::RGBA16F
+        } else {
+            Gl::RGBA8
+        };
+        let common = shader!("common.glsl");
+        let scene = |vertex| {
+            Program::new(
+                &g,
+                "#define TAPS 10\n#define GLOW_LEVEL 1.7\n#define GLOW_WINDOWS 1.1\n",
+                &[common, vertex],
+                &[common, shader!("scene.frag")],
+            )
+        };
+        let casters = |vertex| {
+            Program::new(
+                &g,
+                "#define SUN\n",
+                &[common, vertex],
+                &[shader!("shadow.frag")],
+            )
+        };
+        let screen = |fragment| Program::new(&g, "", &[shader!("screen.vert")], &[fragment]);
+        let models = g.create_buffer().unwrap();
+        g.bind_buffer(Gl::ARRAY_BUFFER, Some(&models));
+        g.buffer_data_with_u8_array(Gl::ARRAY_BUFFER, models::DATA, Gl::STATIC_DRAW);
+        let sun_map = texture(&g, Gl::DEPTH_COMPONENT24, SHADOW, SHADOW, Gl::LINEAR);
+        g.tex_parameteri(
+            Gl::TEXTURE_2D,
+            Gl::TEXTURE_COMPARE_MODE,
+            Gl::COMPARE_REF_TO_TEXTURE as i32,
+        );
+        let sun = g.create_framebuffer().unwrap();
+        g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&sun));
+        attach(&g, Gl::DEPTH_ATTACHMENT, &sun_map);
+        g.depth_func(Gl::LEQUAL);
+        Self {
+            hdr,
+            scene: [scene(shader!("world.vert")), scene(shader!("model.vert"))],
+            casters: [
+                casters(shader!("world.vert")),
+                casters(shader!("model.vert")),
+            ],
+            puff: Program::new(
+                &g,
+                "",
+                &[common, shader!("puff.vert")],
+                &[common, shader!("puff.frag")],
+            ),
+            occlusion: screen(shader!("occlusion.frag")),
+            shade: screen(shader!("shade.frag")),
+            focus: screen(shader!("focus.frag")),
+            down: screen(shader!("down.frag")),
+            up: screen(shader!("up.frag")),
+            grade: screen(shader!("grade.frag")),
+            empty: g.create_vertex_array().unwrap(),
+            sun,
+            sun_map,
+            base: Batch::new(&g),
+            props: Crowd::new(&g, &models),
+            dyns: Batch::new(&g),
+            crowd: Crowd::new(&g, &models),
+            puffs: Batch::new(&g),
+            blood: Batch::new(&g),
+            screen: None,
+            full: true,
+            scratch: vec![],
+            g,
+        }
+    }
+    pub fn gl(&self) -> &Gl {
+        &self.g
+    }
+    pub fn load(&mut self, scene: &mut Mesh) {
+        self.base.send(&self.g, scene);
+        self.props.send(&self.g, &mut scene.1, &mut self.scratch);
+    }
+    fn lit(&self, p: &Program, v: &View, sun: &[f32; 16]) {
+        let g = &self.g;
+        g.use_program(Some(&p.0));
+        let e = v.env;
+        g.uniform4f(p.at("cam"), v.cam.0, v.cam.1, 2. / v.span.0, 2. / v.span.1);
+        g.uniform1f(p.at("time"), v.time % 3600.);
+        g.uniform1f(p.at("tick"), v.tick);
+        for (name, c) in [
+            ("sunDir", e.sun),
+            ("sunColor", e.sun_color),
+            ("skyColor", e.sky),
+            ("groundColor", e.ground),
+        ] {
+            g.uniform3f(p.at(name), c[0], c[1], c[2]);
+        }
+        g.uniform1i(p.at("lightCount"), v.lights.len() as i32);
+        if !v.lights.is_empty() {
+            let mut at = vec![];
+            let mut color = vec![];
+            for l in v.lights {
+                at.extend([l.at[0], l.at[1], l.at[2], l.reach]);
+                color.extend(l.color);
+            }
+            g.uniform4fv_with_f32_array(p.at("lightAt"), &at);
+            g.uniform3fv_with_f32_array(p.at("lightColor"), &color);
+        }
+        g.uniform2f(p.at("zone"), v.zone.0, v.zone.1);
+        g.uniform1f(p.at("cutaway"), f32::from(u8::from(v.cutaway)));
+        g.uniform1f(p.at("wet"), e.wet);
+        g.uniform1f(p.at("night"), (e.lamps * 0.45).min(1.));
+        g.uniform_matrix4fv_with_f32_array(p.at("sunView"), false, sun);
+        g.uniform1f(p.at("shadowTexel"), 1. / SHADOW as f32);
+        g.uniform1i(p.at("shadowMap"), 0);
+    }
+    fn image(&self, p: &Program, unit: u32, name: &str, t: &WebGlTexture) {
+        self.g.active_texture(Gl::TEXTURE0 + unit);
+        self.g.bind_texture(Gl::TEXTURE_2D, Some(t));
+        self.g.uniform1i(p.at(name), unit as i32);
+    }
+    fn fill(&self) {
+        self.g.bind_vertex_array(Some(&self.empty));
+        self.g.draw_arrays(Gl::TRIANGLES, 0, 3);
+    }
+    /// Draws the dynamic mesh and its models. Particles come separately.
+    pub fn frame(&mut self, v: &View, m: &mut Mesh, puffs: &Mesh, pools: &Pools) {
+        let g = self.g.clone();
+        let (w, h) = (g.drawing_buffer_width(), g.drawing_buffer_height());
+        if self
+            .screen
+            .as_ref()
+            .is_none_or(|s| s.size != (w, h) || s.full != self.full)
+        {
+            if let Some(old) = self.screen.take() {
+                old.free(&g);
+            }
+            self.screen = Some(Screen::new(&g, self.hdr, w, h, self.full));
+        }
+        self.dyns.send(&g, m);
+        self.crowd.send(&g, &mut m.1, &mut self.scratch);
+        self.puffs.send(&g, puffs);
+        let sun = sun_view(v);
+        let s = self.screen.as_ref().unwrap();
+        g.enable(Gl::DEPTH_TEST);
+        g.disable(Gl::BLEND);
+        g.active_texture(Gl::TEXTURE0);
+        g.bind_texture(Gl::TEXTURE_2D, None);
+
+        g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&self.sun));
+        g.viewport(0, 0, SHADOW, SHADOW);
+        g.clear(Gl::DEPTH_BUFFER_BIT);
+        // The scene shaders place vertices with the camera. For the sun they
+        // read this matrix instead.
+        self.lit(&self.casters[0], v, &sun);
+        self.base.draw(&g);
+        self.dyns.draw(&g);
+        self.lit(&self.casters[1], v, &sun);
+        self.props.draw(&g);
+        self.crowd.draw(&g);
+
+        g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&s.multi));
+        g.viewport(0, 0, w, h);
+        let [r, gr, b] = v.env.backdrop;
+        g.clear_color(r, gr, b, 1.);
+        g.clear(Gl::COLOR_BUFFER_BIT | Gl::DEPTH_BUFFER_BIT);
+        g.bind_texture(Gl::TEXTURE_2D, Some(&self.sun_map));
+        self.lit(&self.scene[1], v, &sun);
+        self.props.draw(&g);
+        self.crowd.draw(&g);
+        self.lit(&self.scene[0], v, &sun);
+        self.base.draw(&g);
+        g.enable(Gl::BLEND);
+        g.blend_func(Gl::SRC_ALPHA, Gl::ONE_MINUS_SRC_ALPHA);
+        g.depth_mask(false);
+        pools.draw(&g, &self.blood);
+        g.depth_mask(true);
+        self.dyns.draw(&g);
+        g.disable(Gl::BLEND);
+
+        g.bind_framebuffer(Gl::READ_FRAMEBUFFER, Some(&s.multi));
+        g.bind_framebuffer(Gl::DRAW_FRAMEBUFFER, Some(&s.resolve));
+        g.blit_framebuffer(
+            0,
+            0,
+            w,
+            h,
+            0,
+            0,
+            w,
+            h,
+            Gl::COLOR_BUFFER_BIT | Gl::DEPTH_BUFFER_BIT,
+            Gl::NEAREST,
+        );
+        g.disable(Gl::DEPTH_TEST);
+        if self.full {
+            s.occlusion.bind(&g);
+            let p = &self.occlusion;
+            g.use_program(Some(&p.0));
+            g.uniform4f(p.at("cam"), 0., 0., 2. / v.span.0, 2. / v.span.1);
+            self.image(p, 0, "depth", &s.depth);
+            self.fill();
+            s.scene.bind(&g);
+            g.enable(Gl::BLEND);
+            g.blend_func(Gl::DST_COLOR, Gl::ZERO);
+            let p = &self.shade;
+            g.use_program(Some(&p.0));
+            self.image(p, 0, "depth", &s.depth);
+            self.image(p, 1, "occlusion", &s.occlusion.image);
+            self.fill();
+        }
+        s.scene.bind(&g);
+        if self.puffs.2 > 0 {
+            g.enable(Gl::BLEND);
+            g.blend_func(Gl::ONE, Gl::ONE_MINUS_SRC_ALPHA);
+            self.lit(&self.puff, v, &sun);
+            self.image(&self.puff, 0, "depth", &s.depth);
+            self.puffs.draw(&g);
+        }
+        g.disable(Gl::BLEND);
+
+        s.soft.bind(&g);
+        let p = &self.focus;
+        g.use_program(Some(&p.0));
+        // The ground recedes by .656/.755 of a unit per unit up the screen.
+        let edge = v.span.1 * 0.5 * C / S;
+        g.uniform3f(p.at("focus"), v.focus * S, edge * 0.52, edge * 0.8);
+        g.uniform1f(
+            p.at("radius"),
+            if self.full {
+                s.size.1 as f32 * 0.0125
+            } else {
+                0.
+            },
+        );
+        self.image(p, 0, "image", &s.scene.image);
+        self.image(p, 1, "depth", &s.depth);
+        self.fill();
+
+        let p = &self.down;
+        g.use_program(Some(&p.0));
+        for i in 0..BLOOM {
+            s.bloom[i].bind(&g);
+            g.uniform1f(p.at("threshold"), if i == 0 { 0.85 } else { 0. });
+            let from = if i == 0 { &s.scene } else { &s.bloom[i - 1] };
+            self.image(p, 0, "image", &from.image);
+            self.fill();
+        }
+        let p = &self.up;
+        g.use_program(Some(&p.0));
+        g.enable(Gl::BLEND);
+        g.blend_func(Gl::ONE, Gl::ONE);
+        for i in (1..BLOOM).rev() {
+            s.bloom[i - 1].bind(&g);
+            self.image(p, 0, "image", &s.bloom[i].image);
+            self.fill();
+        }
+        g.disable(Gl::BLEND);
+
+        g.bind_framebuffer(Gl::FRAMEBUFFER, None);
+        g.viewport(0, 0, w, h);
+        let p = &self.grade;
+        g.use_program(Some(&p.0));
+        self.image(p, 0, "image", &s.scene.image);
+        self.image(p, 1, "bloom", &s.bloom[0].image);
+        self.image(p, 2, "blurred", &s.soft.image);
+        g.uniform1f(p.at("exposure"), v.env.exposure);
+        g.uniform1f(p.at("time"), v.time % 60.);
+        for (name, c) in [
+            ("shadowsTint", v.env.tints[0]),
+            ("lightsTint", v.env.tints[1]),
+        ] {
+            g.uniform3f(p.at(name), c[0], c[1], c[2]);
+        }
+        self.fill();
+    }
+}
+/// Orthographic view from the sun around everything on screen, moved in whole
+/// shadow texels so edges do not crawl as the camera pans.
+fn sun_view(v: &View) -> [f32; 16] {
+    let l = v.env.sun;
+    let r = {
+        let n = l[0].hypot(l[2]);
+        [l[2] / n, 0., -l[0] / n]
+    };
+    let u = [
+        l[1] * r[2] - l[2] * r[1],
+        l[2] * r[0] - l[0] * r[2],
+        l[0] * r[1] - l[1] * r[0],
+    ];
+    let reach = (v.span.0 * 0.5).hypot(v.span.1 * 0.5 / S) + 5.;
+    let deep = 90. + reach;
+    let texel = 2. * reach / SHADOW as f32;
+    let along = |a: Pt| v.cam.0 * a[0] + v.cam.1 * a[2];
+    let snap = |a: Pt| (along(a) / texel).round() * texel / reach;
+    let row = |a: Pt, k: f32| a.map(|x| x / k);
+    let (x, y, z) = (row(r, reach), row(u, reach), row(l, -deep));
+    [
+        x[0],
+        y[0],
+        z[0],
+        0.,
+        x[1],
+        y[1],
+        z[1],
+        0.,
+        x[2],
+        y[2],
+        z[2],
+        0.,
+        -snap(r),
+        -snap(u),
+        along(l) / deep,
+        1.,
+    ]
+}
+#[test]
+fn sun_view_keeps_the_screen_inside_the_shadow_map() {
+    for level in Level::ALL {
+        let env = Env::of(level);
+        let v = View {
+            cam: V(12.3, -7.1),
+            span: V(40., 26.),
+            time: 0.,
+            tick: 0.,
+            zone: V(0., 0.),
+            cutaway: false,
+            env: &env,
+            lights: &[],
+            focus: 0.,
+        };
+        let m = sun_view(&v);
+        for (x, y, h) in [
+            (-20., -13., 0.),
+            (20., 13., 0.),
+            (20., -13., 3.),
+            (0., 0., 11.),
+        ] {
+            let q = v.cam + unproject(V(x, y));
+            let p = [q.0, h, q.1, 1.];
+            for row in 0..3 {
+                let c: f32 = (0..4).map(|i| m[i * 4 + row] * p[i]).sum();
+                assert!(c.abs() < 1., "{level:?} {row} {c}");
+            }
+        }
+    }
+}
