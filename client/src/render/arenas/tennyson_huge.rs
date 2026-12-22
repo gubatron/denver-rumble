@@ -800,7 +800,7 @@ fn build(m: &mut Mesh, layout: &[Cover]) {
     for (i, &Cover(p, r, k)) in layout.iter().enumerate() {
         let west = p.0 < 0.;
         match k {
-            22 if p.0 == 0. && p.1 == 17. => stage(m, p, r),
+            22 if p.0 == 0. && p.1 == 17. => super::tennyson::stage(m, p, r),
             22 if r.0 < 1. => hedge(m, p, r),
             22 => planter(m, p, r),
             23 if r.1 > 2. => moved(m, p, true, |m| wagon(m, V(0., 0.), i)),

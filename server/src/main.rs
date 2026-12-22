@@ -60,6 +60,10 @@ async fn session(h: Hub, s: WebSocket) {
                         if let Some(id) = me {
                             if text.as_str() == "start" {
                                 room.game.lock().unwrap().begin(id);
+                            } else if let Some(n) = text.strip_prefix("stage:") {
+                                if let Ok(n) = n.parse() {
+                                    room.game.lock().unwrap().travel(id, n);
+                                }
                             } else if let Ok(cmd) = serde_json::from_str(&text) {
                                 room.game.lock().unwrap().input(id,cmd);
                             }

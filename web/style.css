@@ -110,6 +110,7 @@ table{width:100%;text-align:left;font-size:17px}td,th{padding:4px 12px}
 #camp{position:fixed;left:50%;top:84px;transform:translateX(-50%);width:min(480px,92vw);padding:16px 22px 20px;background:#091119e6;border-top:4px solid var(--acid);border-radius:0 0 10px 10px;text-align:center;pointer-events:none}
 #camp[hidden],.paused #camp{display:none}#camp h2{margin:2px 0 6px}#camp p{margin:8px 0;font-size:16px}
 .code b{display:block;font:400 72px/1 var(--display);letter-spacing:5px;color:var(--acid)}.code span{font-size:18px;color:#fff}
+.go{display:flex;gap:8px;align-items:stretch}.go button{pointer-events:auto;cursor:pointer!important}.go #begin{flex:1}.go [data-stage]{flex:0 0 56px;text-align:center;background:#33434e;color:#fff;padding:0;font-size:34px}
 #begin{pointer-events:auto;text-align:center;cursor:pointer!important}#begin strong{font-size:14px}#camp .wait{font-size:20px;color:#fff}
 .score.coop{font-size:36px}.score.coop .time{font-size:30px}
 .boss{position:absolute;top:82px;left:50%;transform:translateX(-50%);width:min(520px,60vw);text-align:center}

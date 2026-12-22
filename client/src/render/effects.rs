@@ -60,17 +60,6 @@ pub(super) fn shot(m: &mut Mesh, puffs: &mut Mesh, b: &Shot, sub_tick: f32, t: f
                 }
             }
         }
-        RECORD => {
-            let r = radius(b.kind);
-            let u = ((b.time as f32 - sub_tick) / RECORD_TICKS as f32).clamp(0., 1.);
-            m.ring(b.end, b.end_h + 0.09, r, 0.1, 0xff3021, 48);
-            m.ring(b.end, b.end_h + 0.1, r * u, 0.08, 0xffcf30, 40);
-            let q = b.end + (b.p - b.end) * u;
-            let h = 0.3 + (b.start_h + 2.) * u + b.end_h * (1. - u) + 12. * u * (1. - u);
-            m.drum(q, h, 0.07, 0.75, 0x0d0d12, 28);
-            m.drum(q, h + 0.07, 0.015, 0.27, 0xd01028, 18);
-            m.line(q, q + V(0.7, 0.).rot(t * 20.), h + 0.09, 0.05, 0xf3ead2);
-        }
         _ => explosion(m, puffs, b, sub_tick),
     }
 }

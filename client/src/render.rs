@@ -259,11 +259,13 @@ mod airlift;
 mod arenas;
 pub use arenas::{arena, scene};
 mod colorado;
+mod comrade;
 mod coors;
 mod denver;
 mod mall;
 mod models;
 mod red_rocks;
+mod stages;
 mod wash_park;
 use models::{Look, Model, Pose};
 mod wolf;
@@ -559,7 +561,7 @@ impl Render {
             if p.dead > 0 && (p.point_blank || p.hit_weapon >= 4) {
                 continue;
             }
-            if p.role == Role::Speaker && p.dead > 0 {
+            if p.role.is_target() && p.dead > 0 {
                 continue;
             }
             if visible(p.p, 3. + p.height) {
@@ -579,11 +581,12 @@ impl Render {
                         _ => 0.6,
                     })
                     .fold(0., f32::max);
-                if p.role == Role::Speaker {
-                    models::speaker(m, p, hurt, t);
-                    continue;
-                }
                 let act = models::Act { t, kick, hurt };
+                if let Some(level) = p.role.level() {
+                    if (stages::show(level).figure)(m, puffs, p, &act) {
+                        continue;
+                    }
+                }
                 fighter(m, p, gait, act, id == p.id);
                 if p.power > 0 {
                     effects::sparkle(puffs, p.p, p.height, 0.8, 2.4, t);
@@ -595,14 +598,18 @@ impl Render {
                 }
             }
         }
-        if s.coop.is_some() && s.level == Level::RedRocks {
-            models::booth(m, t);
+        if s.coop.is_some() {
+            (stages::show(s.level).scene)(m, puffs, s, t);
         }
         for b in &s.shots {
             if b.kind != SHOCKWAVE
                 && !visible(b.end, RAID_RADIUS)
                 && (b.kind >= 5 || !visible(b.p, 30.))
             {
+                continue;
+            }
+            if matches!(b.kind, LOB | STRIKE | BEAM) {
+                stages::attack(m, puffs, s.level, b, sub_tick, t);
                 continue;
             }
             effects::shot(m, puffs, b, sub_tick, t);
@@ -807,6 +814,7 @@ fn casing_bounces_then_rests() {
         owner: 1,
         team: 0,
         kind: 3,
+        ..Default::default()
     };
     s.shots = vec![shot; 8];
     let mut v = vec![];
@@ -1001,6 +1009,7 @@ fn five_second_trails() {
             owner: kind as u32,
             team: 0,
             kind,
+            ..Default::default()
         });
     }
     let mut trails = vec![];
@@ -1029,6 +1038,7 @@ fn smoke_sizes_and_lifetimes() {
         owner: 1,
         team: 0,
         kind: 3,
+        ..Default::default()
     };
     s.shots = vec![shot; 8];
     let mut v = vec![];

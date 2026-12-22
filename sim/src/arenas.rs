@@ -21,6 +21,7 @@ mod meow_wolf_huge;
 mod red_rocks_huge;
 mod tennyson;
 mod tennyson_huge;
+mod underground;
 mod union_station_huge;
 mod wash_park_huge;
 mod zoo;
@@ -66,6 +67,7 @@ pub(super) fn layout(level: Level, huge: bool) -> Option<Vec<Cover>> {
         (Level::Colfax, true) => (colfax_huge::MIDDLE, colfax_huge::PIECES),
         (Level::Airport, false) => (airport::MIDDLE, airport::PIECES),
         (Level::Airport, true) => (airport_huge::MIDDLE, airport_huge::PIECES),
+        (Level::Underground, _) => (underground::MIDDLE, underground::PIECES),
         (Level::Denver, true) => (union_station_huge::MIDDLE, union_station_huge::PIECES),
         (Level::Coors, true) => (coors_huge::MIDDLE, coors_huge::PIECES),
         (Level::RedRocks, true) => (red_rocks_huge::MIDDLE, red_rocks_huge::PIECES),
@@ -78,7 +80,8 @@ pub(super) fn layout(level: Level, huge: bool) -> Option<Vec<Cover>> {
 }
 #[test]
 fn layouts_leave_room_to_play() {
-    for (level, huge) in Level::ALL.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+    let all = Level::ALL.into_iter().flat_map(|l| [(l, false), (l, true)]);
+    for (level, huge) in all.chain([(Level::Underground, false)]) {
         let Some(walls) = layout(level, huge) else {
             continue;
         };

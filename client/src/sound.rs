@@ -118,7 +118,8 @@ impl Bank {
                 let duration = match shot.kind {
                     2..=3 => 3,
                     4 => ((shot.p - shot.end).len() * 1.4) as u32 + 2,
-                    5 | RECORD => 42,
+                    5 => 42,
+                    LOB | STRIKE | BEAM => shot.span,
                     SHOCKWAVE => SHOCKWAVE_TICKS,
                     6 => RAID_TICKS,
                     _ => 14,
@@ -144,7 +145,7 @@ impl Bank {
                 src.set_buffer(Some(
                     &self.samples[match shot.kind {
                         _ if raid => 6,
-                        RECORD => 3,
+                        LOB | STRIKE | BEAM => 3,
                         k => k as usize - 2,
                     }],
                 ));

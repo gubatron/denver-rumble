@@ -21,6 +21,7 @@ mod meow_wolf_huge;
 mod red_rocks_huge;
 mod tennyson;
 mod tennyson_huge;
+mod underground;
 mod union_station_huge;
 mod wash_park_huge;
 mod zoo;
@@ -94,6 +95,7 @@ pub fn arena(level: Level) -> Option<&'static Arena> {
         Level::CasaBonita => &casa_bonita::ARENA,
         Level::Colfax => &colfax::ARENA,
         Level::Airport => &airport::ARENA,
+        Level::Underground => &underground::ARENA,
         _ => return None,
     })
 }

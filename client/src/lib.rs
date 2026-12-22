@@ -66,13 +66,13 @@ fn pointed_enemy<'a>(s: &'a State, me: &Player, cam: V, delta: V) -> Option<&'a 
             continue;
         }
         let crawling = p.down > 0;
-        let grown = p.role.tall() / Role::Soldier.tall();
+        let grown = p.role.figure().tall / SOLDIER.tall;
         let middle = if crawling { 0.3 } else { 0.95 * grown };
         let error = delta - screen(p.p - cam, p.height + middle);
         let (x, y) = if crawling {
             (1.03, 0.53)
         } else {
-            (0.68 * p.role.bulk(), 0.92 * grown)
+            (0.68 * p.role.figure().bulk, 0.92 * grown)
         };
         let score = (error.0 / x).powi(2) + (error.1 / y).powi(2);
         if score < best {
@@ -179,13 +179,14 @@ fn show_mode(hill: bool) {
     }
 }
 /// What the action in a campaign is called when it changes.
-fn cue(c: &Coop, stage: &str) -> Option<String> {
+fn cue(c: &Coop, level: Level) -> Option<String> {
+    let here = stage(level);
     Some(match c.phase {
         Phase::Gather => return None,
         Phase::Wave => format!("Wave {}", c.wave),
-        Phase::Speakers => "Smash the speakers!".into(),
-        Phase::Boss => "DJ Marx!".into(),
-        Phase::Won => format!("{stage} is free!"),
+        Phase::Objective => here.cue.into(),
+        Phase::Boss => format!("{}!", here.boss.name),
+        Phase::Won => format!("{} is free!", level.name()),
         Phase::Lost => "Overrun!".into(),
     })
 }
@@ -199,15 +200,22 @@ fn camp(s: &State, c: &Coop, me: u32, link: &str, touch: bool) -> String {
         .map_or("the host", |p| &p.name);
     let start = if c.host == me {
         let key = if touch { "" } else { " <strong>ENTER</strong>" };
-        format!("<button type=button id=begin>START{key}</button>")
+        format!(
+            "<div class=go><button type=button data-stage={} aria-label='Previous stage'>‹</button><button type=button id=begin>START{key}</button><button type=button data-stage={} aria-label='Next stage'>›</button></div>",
+            (c.stage + CAMPAIGN.len() - 1) % CAMPAIGN.len(),
+            (c.stage + 1) % CAMPAIGN.len()
+        )
     } else {
         format!("<p class=wait>Waiting for {host} to start</p>")
     };
     format!(
-        "<small>Stage 1</small><h2>{}</h2><p>The woke mind virus is on the air, and it is coming from the stage. Smash the speakers and pull the plug on DJ Marx.</p>\
+        "<small>Stage {} of {}</small><h2>{}</h2><p>{}</p>\
          <div class=code><small>Invite code</small><b>{}</b><span>{link}</span></div>\
          <p>{} of {SQUAD} here: {}. Friends can also join later.</p>{start}",
+        c.stage + 1,
+        CAMPAIGN.len(),
         s.level.name(),
+        stage(s.level).story,
         c.code,
         names.len(),
         names.join(", ")
@@ -387,6 +395,9 @@ struct Client {
     last: f32,
     manual: bool,
     zoom: f32,
+    /// Wheel travel so far and when it last moved, then when it last changed weapons.
+    wheeled: (f32, f32),
+    swapped: f32,
     muted: bool,
     audio: Option<AudioContext>,
     bank: Option<sound::Bank>,
@@ -512,6 +523,24 @@ impl Client {
             let at = V(e.client_x() as f32, e.client_y() as f32);
             self.touch
                 .press(e.pointer_id(), at, at.0 < self.wh.0 * 0.5, now());
+        }
+    }
+    /// One notch of the wheel is one weapon. A trackpad sends many small steps, so
+    /// they add up first, and a swipe that keeps rolling does not run through them all.
+    fn scroll(&mut self, by: f32) {
+        let t = now();
+        if t - self.wheeled.1 > 0.25 || by * self.wheeled.0 < 0. {
+            self.wheeled.0 = 0.;
+        }
+        self.wheeled = (self.wheeled.0 + by, t);
+        if self.wheeled.0.abs() < 40. || t - self.swapped < 0.09 {
+            return;
+        }
+        let step = if self.wheeled.0 > 0. { 1 } else { -1 };
+        self.wheeled.0 = 0.;
+        self.swapped = t;
+        if let Some(p) = self.s.players.iter().find(|p| p.id == self.id) {
+            self.slot = p.cycle(self.slot, step);
         }
     }
     fn zoom_by(&mut self, k: f32) {
@@ -670,7 +699,7 @@ impl Client {
             let was = self.s.coop.as_ref().map(|c| (c.phase, c.wave));
             // Whoever joins midway hears about the next change.
             if was.is_some_and(|w| w != (c.phase, c.wave)) {
-                if let Some(text) = cue(c, next.level.name()) {
+                if let Some(text) = cue(c, next.level) {
                     shout(&text, 6);
                     self.tone(520., 0.4);
                 }
@@ -1106,7 +1135,7 @@ impl Client {
                     } else if a.down > 0 {
                         0.8
                     } else {
-                        a.role.tall()
+                        a.role.figure().tall
                     },
             ) * span
                 + self.wh * 0.5;
@@ -1118,7 +1147,9 @@ impl Client {
                 format!("✚ {}", a.down.div_ceil(HZ))
             } else if a.id == self.id {
                 "YOU".to_owned()
-            } else if a.role != Role::Soldier || (q + V(0., 40.) - self.mouse).len() < 60. {
+            } else if !matches!(a.role, Role::Soldier | Role::Comrade | Role::Minion(_))
+                || (q + V(0., 40.) - self.mouse).len() < 60.
+            {
                 a.name.clone()
             } else {
                 String::new()
@@ -1167,14 +1198,19 @@ impl Client {
             }
         }
         if let Some(c) = &s.coop {
+            let here = stage(s.level);
             let foes = s.players.iter().filter(|a| a.bot && a.dead == 0);
             let left = foes.clone().count() + c.queued as usize;
             let (title, rest) = match c.phase {
                 Phase::Gather => ("Camp".to_owned(), c.code.clone()),
                 Phase::Wave => (format!("Wave {}/{WAVES}", c.wave), format!("{left} left")),
-                Phase::Speakers => {
-                    let n = foes.clone().filter(|a| a.role == Role::Speaker).count();
-                    ("Speakers".to_owned(), format!("{n} left"))
+                Phase::Objective => {
+                    let n = foes.clone().filter(|a| a.role.is_target()).count();
+                    let rest = match here.goal {
+                        Goal::Hold(_) => format!("{}%", c.goal),
+                        _ => format!("{n} left"),
+                    };
+                    (here.target.name.to_owned(), rest)
                 }
                 Phase::Boss => ("Boss".to_owned(), s.level.name().to_owned()),
                 Phase::Won => ("Victory".to_owned(), s.level.name().to_owned()),
@@ -1184,15 +1220,21 @@ impl Client {
                 hud,
                 "<div class='score coop' data-standings><div>{title}</div><div class=time>{rest}</div></div>"
             );
-            let boss = foes
-                .filter(|a| matches!(a.role, Role::DjMarx | Role::HatchetLady))
-                .max_by_key(|a| a.full());
-            if let Some(b) = boss {
+            // Several bosses share one bar, and the fallen still count as empty.
+            let bosses: Vec<_> = foes.clone().filter(|a| a.role.is_boss()).collect();
+            let elite = foes.clone().find(|a| matches!(a.role, Role::Elite(_)));
+            let bar = if let Some(b) = bosses.first() {
+                let hp: i32 = bosses.iter().map(|b| b.hp).sum();
+                let all = b.full() * here.bosses.len().max(bosses.len()) as i32;
+                Some((here.boss.name, hp * 100 / all.max(1)))
+            } else {
+                elite.map(|e| (e.name.as_str(), e.health()))
+            };
+            if let Some((name, health)) = bar {
                 let _ = write!(
                     hud,
                     "<div class=boss><b>{}</b><div class=bar><i style='width:{}%'></i></div></div>",
-                    b.name,
-                    b.health()
+                    name, health
                 );
             }
         } else if s.hill {
@@ -1358,10 +1400,8 @@ impl Client {
                 )
             } else if let Some(c) = &s.coop {
                 match c.phase {
-                    Phase::Speakers => "Smash the speakers to cut the signal".into(),
-                    Phase::Boss if s.tick < c.until + 12 * HZ => {
-                        "Fly or climb over the shockwaves".into()
-                    }
+                    Phase::Objective => stage(s.level).hint.into(),
+                    Phase::Boss if s.tick < c.until + 12 * HZ => stage(s.level).tip.into(),
                     _ => String::new(),
                 }
             } else {
@@ -1379,7 +1419,11 @@ impl Client {
             let title = if let Some(c) = over {
                 let wait = c.until.saturating_sub(s.tick).div_ceil(HZ);
                 if c.phase == Phase::Won {
-                    format!("{} IS FREE · CAMP IN {wait}s", s.level.name())
+                    format!(
+                        "{} IS FREE · {} · CAMP IN {wait}s",
+                        s.level.name(),
+                        stage(s.level).won
+                    )
                 } else {
                     format!("OVERRUN · TRY AGAIN IN {wait}s")
                 }
@@ -1558,6 +1602,8 @@ pub fn start() -> Result<(), JsValue> {
     ))?;
     let a = Rc::new(RefCell::new(Client {
         zoom: 1.,
+        wheeled: (0., 0.),
+        swapped: 0.,
         slot: 2,
         ..Default::default()
     }));
@@ -1642,8 +1688,11 @@ pub fn start() -> Result<(), JsValue> {
     let ws = socket.clone();
     bind(&el("camp"), "click", move |e| {
         let on = e.target().and_then(|t| t.dyn_into::<Element>().ok());
-        if on.is_some_and(|t| t.closest("#begin").ok().flatten().is_some()) {
+        let near = |what: &str| on.as_ref().and_then(|t| t.closest(what).ok().flatten());
+        if near("#begin").is_some() {
             let _ = ws.send_with_str("start");
+        } else if let Some(n) = near("[data-stage]").and_then(|t| t.get_attribute("data-stage")) {
+            let _ = ws.send_with_str(&format!("stage:{n}"));
         }
     });
     let b = a.clone();
@@ -1686,7 +1735,7 @@ pub fn start() -> Result<(), JsValue> {
                 2 => 600.,
                 _ => 1.,
             };
-            c.zoom_by((-e.delta_y() as f32 * unit * 0.001).exp());
+            c.scroll(e.delta_y() as f32 * unit);
         }
     });
     for (id, pressed) in [("keydown", true), ("keyup", false)] {
@@ -1734,6 +1783,11 @@ pub fn start() -> Result<(), JsValue> {
             if pressed {
                 if code == "Space" {
                     e.prevent_default();
+                }
+                match code.as_str() {
+                    "Equal" | "NumpadAdd" => a.zoom_by(1.1),
+                    "Minus" | "NumpadSubtract" => a.zoom_by(1. / 1.1),
+                    _ => {}
                 }
                 if code == "KeyB" && !e.repeat() {
                     a.quiet = !a.quiet;

@@ -1,4 +1,4 @@
-// The campaign script: waves, the speakers and the boss.
+// The campaign: waves, an objective and a boss. `stages` holds what differs.
 use super::*;
 
 /// How much one more player adds to the crowd, and to anything with a health bar.
@@ -8,27 +8,10 @@ fn crowd(base: u32, squad: usize) -> u32 {
 fn tough(base: i32, squad: usize) -> i32 {
     base + base * 3 / 4 * (squad.max(1) as i32 - 1)
 }
-const WAVE_SIZE: [u32; WAVES as usize] = [6, 9, 12];
-/// Centre stage, in front of the mural.
-const DECK: V = V(0., -17. * SCALE);
-const NAMES: [&str; 12] = [
-    "Comrade",
-    "Tankie",
-    "Commissar",
-    "Vanguard",
-    "Agitator",
-    "Organizer",
-    "Trust-Fund",
-    "Podcaster",
-    "Useful-Idiot",
-    "Grad-Student",
-    "Manifesto",
-    "Barista",
-];
 impl Game {
     /// A campaign nobody has joined yet.
     pub fn campaign(code: &str) -> Self {
-        let mut g = Self::with_level(0, Level::RedRocks);
+        let mut g = Self::with_level(0, CAMPAIGN[0]);
         g.s.coop = Some(Coop {
             code: code.into(),
             ..Default::default()
@@ -73,18 +56,32 @@ impl Game {
             self.wave(1);
         }
     }
+    /// The host picks where to fight, from the waiting room.
+    pub fn travel(&mut self, id: u32, stage: usize) {
+        let Some(c) = &mut self.s.coop else { return };
+        if c.host == id && c.phase == Phase::Gather && stage < CAMPAIGN.len() {
+            c.stage = stage;
+            self.arrive();
+        }
+    }
+    fn arrive(&mut self) {
+        let n = self.s.coop.as_ref().map_or(0, |c| c.stage);
+        self.s.level = CAMPAIGN[n % CAMPAIGN.len()];
+        self.reset();
+    }
     fn enter(&mut self, phase: Phase, pause: u32) {
         let tick = self.s.tick;
         if let Some(c) = &mut self.s.coop {
             c.phase = phase;
             c.queued = 0;
+            c.goal = 0;
             c.since = tick;
             c.until = tick + pause;
         }
     }
     fn wave(&mut self, n: u32) {
         self.enter(Phase::Wave, 3 * HZ);
-        let size = crowd(WAVE_SIZE[n as usize - 1], self.s.humans());
+        let size = crowd(stage(self.s.level).waves[n as usize - 1], self.s.humans());
         let c = self.s.coop.as_mut().unwrap();
         c.wave = n;
         c.queued = size;
@@ -93,17 +90,18 @@ impl Game {
         let live = |p: &&Player| p.team == 1 && p.dead == 0;
         self.s.players.iter().filter(live).count()
     }
-    fn alive_as(&self, role: Role) -> usize {
-        let live = |p: &&Player| p.role == role && p.dead == 0;
+    fn count(&self, which: fn(Role) -> bool) -> usize {
+        let live = |p: &&Player| which(p.role) && p.dead == 0;
         self.s.players.iter().filter(live).count()
     }
     /// Open ground away from every player.
     fn doorway(&mut self) -> V {
-        let mut best = (-1., V(X * 0.9, 0.));
+        let zone = self.s.zone();
+        let mut best = (-1., V(zone.0 * 0.9, 0.));
         for _ in 0..12 {
             let p = V(
-                (self.rng() * 2. - 1.) * X * 0.92,
-                (self.rng() * 2. - 1.) * Z * 0.9,
+                (self.rng() * 2. - 1.) * zone.0 * 0.92,
+                (self.rng() * 2. - 1.) * zone.1 * 0.9,
             );
             let gap = self
                 .s
@@ -120,13 +118,19 @@ impl Game {
         }
         self.clearing(best.1, false).unwrap_or(best.1)
     }
-    fn send_in(&mut self, role: Role, name: &str, hp: i32, p: V, height: f32) {
+    /// Add one enemy and return its place in the list.
+    pub(super) fn send_in(&mut self, role: Role, name: &str, p: V, height: f32) -> usize {
         self.seq += 1;
         let id = self.seq;
+        let f = role.figure();
+        let hp = match role {
+            Role::Soldier | Role::Comrade | Role::Minion(_) => f.hp,
+            _ => tough(f.hp, self.s.humans()),
+        };
         let mut foe = soldier(self.s.level, id, 1, true, name.into());
         foe.role = role;
         foe.p = p;
-        foe.height = height;
+        foe.height = height.max(f.hover);
         foe.max = hp;
         foe.hp = hp;
         foe.armor = 0;
@@ -139,11 +143,19 @@ impl Game {
             foe.reserve[3] = 999;
         }
         self.s.players.push(foe);
+        self.s.players.len() - 1
     }
-    fn grunt(&mut self) {
+    /// One more ordinary enemy: a soldier, or one of the stage's minions.
+    pub(super) fn grunt(&mut self) {
         let p = self.doorway();
-        let name = NAMES[self.seq as usize % NAMES.len()];
-        self.send_in(Role::Soldier, name, 70, p, 0.);
+        let level = self.s.level;
+        let here = stage(level);
+        if self.rng() < here.minions {
+            self.send_in(Role::Minion(level), here.minion.name, p, 0.);
+        } else {
+            let name = here.names[self.seq as usize % here.names.len()];
+            self.send_in(Role::Comrade, name, p, 0.);
+        }
     }
     /// What an enemy drops: always some ammo now and then, sometimes a medkit.
     pub(super) fn reward(&mut self, i: usize) {
@@ -152,7 +164,7 @@ impl Game {
             return;
         }
         let (p, role, end) = (v.p, v.role, v.p);
-        if role == Role::Speaker {
+        if role.is_target() {
             self.s.shots.push(Shot {
                 p: V(5., 0.),
                 end,
@@ -162,9 +174,10 @@ impl Game {
                 time: 14,
                 owner: v.id,
                 team: 1,
+                ..Default::default()
             });
         }
-        let special = role != Role::Soldier;
+        let special = !matches!(role, Role::Comrade | Role::Minion(_));
         if !special && self.rng() > 0.4 {
             return;
         }
@@ -187,8 +200,12 @@ impl Game {
     pub(super) fn direct(&mut self) {
         // Scripted enemies skip the usual update, so their bodies fade here.
         for p in &mut self.s.players {
-            if p.role.scripted() && p.dead > 1 {
+            if p.role.figure().scripted && p.dead > 1 {
                 p.dead -= 1;
+            }
+            let hover = p.role.figure().hover;
+            if hover > 0. && p.dead == 0 && !p.role.figure().scripted {
+                p.height = hover;
             }
         }
         self.s.players.retain(|p| !(p.bot && p.dead == 1));
@@ -197,13 +214,19 @@ impl Game {
         let c = self.s.coop.clone().unwrap();
         let tick = self.s.tick;
         let squad = self.s.humans();
-        let fighting = matches!(c.phase, Phase::Wave | Phase::Speakers | Phase::Boss);
+        let fighting = matches!(c.phase, Phase::Wave | Phase::Objective | Phase::Boss);
         if fighting && self.s.players.iter().all(|p| p.bot || p.dead > 0) {
             self.enter(Phase::Lost, 7 * HZ);
             return;
         }
         if tick < c.until {
             return;
+        }
+        let level = self.s.level;
+        let here = stage(level);
+        let script = stages::script(level);
+        if fighting {
+            (script.always)(self, tick - c.until);
         }
         // A few at a time, or one player would face a firing squad.
         let room = 3 + squad * 5 / 4;
@@ -218,11 +241,11 @@ impl Game {
             Phase::Gather => {}
             Phase::Wave => {
                 if c.queued > 0 {
-                    // The last wave is led by the ghost of the place.
-                    if c.wave == WAVES && c.queued == crowd(WAVE_SIZE[2], squad) / 2 {
+                    // The last wave is led by someone the locals warn about.
+                    if c.wave == WAVES && c.queued == crowd(here.waves[2], squad) / 2 {
                         let p = self.doorway();
-                        self.send_in(Role::HatchetLady, "Hatchet Lady", tough(500, squad), p, 0.);
-                        self.news("The Hatchet Lady rides".into());
+                        self.send_in(Role::Elite(level), here.elite.name, p, 0.);
+                        self.news(format!("{} is here", here.elite.name));
                         self.s.coop.as_mut().unwrap().queued -= 1;
                     } else if arrivals(self, 20, room) {
                         self.s.coop.as_mut().unwrap().queued -= 1;
@@ -231,27 +254,29 @@ impl Game {
                     if c.wave < WAVES {
                         self.wave(c.wave + 1);
                     } else {
-                        self.enter(Phase::Speakers, 2 * HZ);
-                        for spot in [V(-19., 9.), V(1., 14.), V(20., 9.)] {
+                        self.enter(Phase::Objective, 2 * HZ);
+                        for &spot in here.targets {
                             let at = spot * SCALE;
                             let p = self.clearing(at, false).unwrap_or(at);
-                            self.send_in(Role::Speaker, "Speaker", tough(600, squad), p, 0.);
+                            self.send_in(Role::Target(level), here.target.name, p, 0.);
                         }
                     }
                 }
             }
-            Phase::Speakers => {
-                let left = self.alive_as(Role::Speaker);
+            Phase::Objective => {
+                self.pursue(here.goal);
+                let left = self.count(Role::is_target);
                 if left == 0 {
                     self.enter(Phase::Boss, 3 * HZ);
-                    let deck = roof_height(10);
-                    self.send_in(Role::DjMarx, "DJ Marx", tough(3000, squad), DECK, deck);
+                    for &(name, at, height) in here.bosses {
+                        self.send_in(Role::Boss(level), name, at * SCALE, height);
+                    }
                 } else {
-                    arrivals(self, 75, left + 1 + squad);
+                    arrivals(self, 75, left.min(3) + 1 + squad);
                 }
             }
             Phase::Boss => {
-                if self.alive_as(Role::DjMarx) == 0 {
+                if self.count(Role::is_boss) == 0 {
                     for p in self.s.players.iter_mut().filter(|p| p.bot && p.dead == 0) {
                         p.hp = 0;
                         p.dead = RESPAWN;
@@ -265,66 +290,233 @@ impl Game {
                     self.enter(Phase::Won, 20 * HZ);
                     return;
                 }
-                self.perform(tick - c.until);
+                let bosses: Vec<_> = self
+                    .s
+                    .players
+                    .iter()
+                    .filter(|p| p.role.is_boss() && p.dead == 0)
+                    .map(|p| p.id)
+                    .collect();
+                for id in bosses {
+                    // A script may add or remove enemies, so look the boss up again.
+                    if let Some(i) = self.s.players.iter().position(|p| p.id == id) {
+                        (script.boss)(self, i, tick - c.until);
+                    }
+                }
                 arrivals(self, 110, 2 + squad);
             }
-            Phase::Won => self.reset(),
+            Phase::Won => {
+                let c = self.s.coop.as_mut().unwrap();
+                c.stage = (c.stage + 1) % CAMPAIGN.len();
+                self.arrive();
+            }
             Phase::Lost => {
                 self.reset();
                 self.wave(1);
             }
         }
     }
-    /// DJ Marx paces the stage, throws records and drops the bass.
-    fn perform(&mut self, beat: u32) {
-        let Some(i) = self.s.players.iter().position(|p| p.role == Role::DjMarx) else {
-            return;
-        };
-        let mut marks: Vec<V> = self
-            .s
-            .players
-            .iter()
-            .filter(|p| !p.bot && p.dead == 0 && p.down == 0)
-            .map(|p| p.p)
-            .collect();
+    /// Count what the squad did about the targets. Smashing needs no help.
+    fn pursue(&mut self, goal: Goal) {
+        let marks = self.marks();
+        let near = |p: V, far: f32| marks.iter().any(|&m| (m - p).len() < far);
+        let mut done = 0;
+        let mut held = false;
+        for p in self.s.players.iter_mut().filter(|p| p.role.is_target()) {
+            if p.dead > 0 {
+                continue;
+            }
+            match goal {
+                Goal::Smash => {}
+                Goal::Collect => {
+                    p.safe = HZ;
+                    if near(p.p, COLLECT) {
+                        p.hp = 0;
+                        p.dead = RESPAWN;
+                        done += 1;
+                    }
+                }
+                Goal::Hold(_) => {
+                    p.safe = HZ;
+                    held |= near(p.p, HOLD);
+                }
+            }
+        }
+        if done > 0 {
+            self.news("Got one".into());
+        }
+        if let (Goal::Hold(seconds), true) = (goal, held) {
+            let c = self.s.coop.as_mut().unwrap();
+            // Kept in ticks, then shown out of a hundred.
+            c.queued += 1;
+            c.goal = (c.queued * 100 / (seconds * HZ)).min(100);
+            if c.goal == 100 {
+                c.queued = 0;
+                for p in self.s.players.iter_mut().filter(|p| p.role.is_target()) {
+                    p.hp = 0;
+                    p.dead = RESPAWN;
+                }
+            }
+        }
+    }
+    // Tools for the scripts in `stages`. `i` is the enemy's place in the list.
+
+    /// Where every player who is still on their feet is.
+    pub(super) fn marks(&self) -> Vec<V> {
+        let up = |p: &&Player| !p.bot && p.dead == 0 && p.down == 0;
+        self.s.players.iter().filter(up).map(|p| p.p).collect()
+    }
+    /// The closest player on their feet.
+    pub(super) fn nearest(&self, p: V) -> Option<V> {
+        let far = |q: &V| (*q - p).len();
+        self.marks()
+            .into_iter()
+            .min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+    /// One player on their feet, at random.
+    pub(super) fn anyone(&mut self) -> Option<V> {
+        let marks = self.marks();
+        let n = (self.rng() * marks.len() as f32) as usize;
+        marks.get(n).copied()
+    }
+    /// Below half health. Bosses get meaner then.
+    pub(super) fn angry(&self, i: usize) -> bool {
+        self.s.players[i].hp < self.s.players[i].full() / 2
+    }
+    /// Turn towards a place.
+    pub(super) fn face(&mut self, i: usize, at: V) {
         let a = &mut self.s.players[i];
-        let was = a.p;
-        a.p = DECK + V((beat as f32 / HZ as f32 * 0.7).sin() * 7. * SCALE, 0.);
-        a.moving = (a.p - was).len() > 0.001;
-        let near = marks
-            .iter()
-            .min_by(|x, y| (**x - a.p).len().total_cmp(&(**y - a.p).len()));
-        a.dir = near.map_or(V(0., 1.), |&q| (q - a.p).unit());
-        let angry = a.hp < a.full() / 2;
-        let shot = Shot {
+        if (at - a.p).len() > 0.01 {
+            a.dir = (at - a.p).unit();
+        }
+    }
+    /// Move there at once and show the walk. Ignores walls.
+    pub(super) fn place(&mut self, i: usize, at: V) {
+        let a = &mut self.s.players[i];
+        a.moving = (a.p - at).len() > 0.001;
+        a.p = at.bounded(false);
+    }
+    /// Walk towards a place at `speed` units per second, around low cover it can step over.
+    /// True once it is there.
+    pub(super) fn walk(&mut self, i: usize, to: V, speed: f32) -> bool {
+        let a = &self.s.players[i];
+        let way = to - a.p;
+        let stride = (speed / HZ as f32).min(way.len());
+        let next = step(
+            false,
+            &self.walls,
+            a.p,
+            way.unit() * stride,
+            a.height.max(1.5),
+        );
+        self.face(i, to);
+        self.place(i, next);
+        way.len() < 0.5
+    }
+    /// The start of any attack by `i`.
+    fn attack(&self, i: usize, kind: u8, ticks: u32) -> Shot {
+        let a = &self.s.players[i];
+        Shot {
             p: a.p,
             end: a.p,
             start_h: a.height,
             end_h: 0.,
-            kind: SHOCKWAVE,
-            time: SHOCKWAVE_TICKS,
+            kind,
+            time: ticks,
+            span: ticks,
             owner: a.id,
             team: 1,
-        };
-        if beat % if angry { 85 } else { 130 } == 60 {
-            self.s.shots.push(shot);
+            ..Default::default()
         }
-        if beat % if angry { 45 } else { 70 } == 20 {
-            for _ in 0..1 + self.s.humans() / 3 {
-                if marks.is_empty() {
-                    break;
-                }
-                let n = (self.rng() * marks.len() as f32) as usize % marks.len();
-                let wide = V(self.rng() - 0.5, self.rng() - 0.5) * 3.;
-                let end = (marks.swap_remove(n) + wide).bounded(false);
-                self.s.shots.push(Shot {
-                    end,
-                    end_h: surface(&self.walls, end),
-                    kind: RECORD,
-                    time: RECORD_TICKS,
-                    ..shot
-                });
+    }
+    /// A shockwave along the ground from `i`.
+    pub(super) fn pulse(&mut self, i: usize) {
+        let shot = self.attack(i, SHOCKWAVE, SHOCKWAVE_TICKS);
+        self.s.shots.push(shot);
+    }
+    /// Throw something that bursts at `end` after `ticks`. Returned for extra settings.
+    pub(super) fn lob(&mut self, i: usize, end: V, size: f32, power: i32, ticks: u32) -> &mut Shot {
+        let end = end.bounded(false);
+        let shot = Shot {
+            end,
+            end_h: surface(&self.walls, end),
+            size,
+            power,
+            boom: true,
+            ..self.attack(i, LOB, ticks)
+        };
+        self.s.shots.push(shot);
+        self.s.shots.last_mut().unwrap()
+    }
+    /// Warn about a circle for `ticks`, then hit everyone in it. It stays drawn for half a second.
+    pub(super) fn mark(&mut self, i: usize, at: V, size: f32, power: i32, ticks: u32) -> &mut Shot {
+        let shot = Shot {
+            end: at.bounded(false),
+            size,
+            power,
+            after: HZ / 2,
+            ..self.attack(i, STRIKE, ticks + HZ / 2)
+        };
+        self.s.shots.push(shot);
+        self.s.shots.last_mut().unwrap()
+    }
+    /// Warn about a lane for `ticks`, then hit everyone in it. `size` is half its width.
+    pub(super) fn lane(
+        &mut self,
+        i: usize,
+        from: V,
+        to: V,
+        size: f32,
+        power: i32,
+        ticks: u32,
+    ) -> &mut Shot {
+        let shot = Shot {
+            p: from,
+            end: to,
+            size,
+            power,
+            after: HZ / 2,
+            ..self.attack(i, BEAM, ticks + HZ / 2)
+        };
+        self.s.shots.push(shot);
+        self.s.shots.last_mut().unwrap()
+    }
+    /// A thrown thing, a marked circle or a lane goes off.
+    pub(super) fn strike(&mut self, b: Shot) {
+        for i in 0..self.s.players.len() {
+            let p = &self.s.players[i];
+            if p.team == b.team || p.down > 0 || b.reach > 0. && p.height > b.reach {
+                continue;
             }
+            let (away, d) = if b.kind == BEAM {
+                let lane = b.end - b.p;
+                let along = (p.p - b.p).dot(lane.unit()).clamp(0., lane.len());
+                let off = p.p - (b.p + lane.unit() * along);
+                (lane, off.len())
+            } else {
+                (p.p - b.end, (p.p - b.end).len())
+            };
+            if d >= b.size {
+                continue;
+            }
+            let open = p.safe == 0 && p.power == 0 && p.dead == 0;
+            self.damage(i, b.owner, b.team, b.power, false, away, 5);
+            if open {
+                let p = &mut self.s.players[i];
+                p.slow = p.slow.max(b.chill);
+            }
+        }
+        if b.boom {
+            self.s.shots.push(Shot {
+                p: V(b.size.min(6.), 0.),
+                end: b.end,
+                end_h: b.end_h,
+                kind: 7,
+                time: 14,
+                owner: b.owner,
+                team: b.team,
+                ..Default::default()
+            });
         }
     }
     /// A shockwave hits whoever is on the ground as it passes.
@@ -348,25 +540,27 @@ impl Game {
             }
         }
     }
-    /// The Hatchet Lady needs no gun.
+    /// Enemies that hit instead of shooting.
     fn chop(&mut self) {
         for i in 0..self.s.players.len() {
             let a = &self.s.players[i];
-            if a.role != Role::HatchetLady || a.dead > 0 || a.cooldown > 0 {
+            let f = a.role.figure();
+            if f.melee == 0 || a.dead > 0 || a.cooldown > 0 {
                 continue;
             }
-            let (p, id, h) = (a.p, a.id, a.height);
+            let (p, id, h) = (a.p, a.id, a.height - f.hover);
+            let far = 0.7 + f.bulk * 0.87;
             let hit = self.s.players.iter().position(|t| {
                 t.team == 0
                     && t.dead == 0
                     && t.down == 0
-                    && (t.p - p).len() < 1.7
+                    && (t.p - p).len() < far
                     && (t.height - h).abs() < 1.2
             });
             if let Some(j) = hit {
                 self.s.players[i].cooldown = HZ;
                 let push = self.s.players[j].p - p;
-                self.damage(j, id, 1, 35, false, push, 2);
+                self.damage(j, id, 1, f.melee, false, push, 2);
             }
         }
     }
@@ -422,45 +616,242 @@ mod tests {
         assert!(g.enlist("Ninth").is_none());
         assert!(g.s.players.iter().all(|p| p.team == 0));
     }
+    /// Every stage, from the first wave to the next stage's waiting room.
     #[test]
-    fn the_stage_runs_from_waves_to_victory_and_back() {
-        let (mut g, ids) = squad(1);
-        g.begin(ids[0]);
-        let mut seen = vec![];
-        let mut lady = false;
-        let mut records = 0;
-        for _ in 0..200 {
-            run(&mut g, HZ);
-            lady |= g.alive_as(Role::HatchetLady) > 0;
-            records += g.s.shots.iter().filter(|b| b.kind == RECORD).count();
-            let now = (phase(&g), g.s.coop.as_ref().unwrap().wave);
-            if seen.last() != Some(&now) {
-                seen.push(now);
+    fn every_stage_runs_to_victory_and_leads_to_the_next() {
+        std::thread::scope(|s| {
+            for n in 0..CAMPAIGN.len() {
+                s.spawn(move || play_through(n));
             }
-            // Give the boss time to perform.
-            let c = g.s.coop.as_ref().unwrap();
-            if c.phase != Phase::Boss || g.s.tick > c.since + 12 * HZ {
-                clear(&mut g);
+        });
+    }
+    fn play_through(n: usize) {
+        {
+            let (mut g, ids) = squad(1);
+            g.travel(ids[0], n);
+            assert_eq!(g.s.level, CAMPAIGN[n]);
+            g.begin(ids[0]);
+            let mut seen = vec![];
+            let (mut elite, mut attacks) = (false, 0);
+            for _ in 0..260 {
+                // Walk to whatever has to be held or collected.
+                let goal =
+                    g.s.players
+                        .iter()
+                        .find(|p| p.role.is_target() && p.dead == 0);
+                if let Some(at) = goal.map(|p| p.p) {
+                    let me = g.s.players.iter_mut().find(|p| !p.bot).unwrap();
+                    me.p = at;
+                }
+                for _ in 0..HZ {
+                    run(&mut g, 1);
+                    let boss = phase(&g) == Phase::Boss;
+                    let theirs = g.s.shots.iter().filter(|b| b.team == 1).count();
+                    attacks += if boss { theirs } else { 0 };
+                    assert!(g.s.players.len() < 60, "{:?} floods the map", CAMPAIGN[n]);
+                    assert!(g.s.shots.len() < 200, "{:?} too many shots", CAMPAIGN[n]);
+                    for p in &g.s.players {
+                        assert!(p.p.len().is_finite() && p.p.len() < 60.);
+                    }
+                }
+                elite |= g.count(|r| matches!(r, Role::Elite(_))) > 0;
+                let now = (phase(&g), g.s.coop.as_ref().unwrap().wave);
+                if seen.last() != Some(&now) {
+                    seen.push(now);
+                }
+                // Give the boss time to perform.
+                let c = g.s.coop.as_ref().unwrap();
+                let smash = stage(g.s.level).goal == Goal::Smash;
+                match c.phase {
+                    Phase::Objective if !smash => {}
+                    Phase::Boss if g.s.tick < c.since + 25 * HZ => {}
+                    _ => clear(&mut g),
+                }
+                if now.0 == Phase::Gather {
+                    break;
+                }
             }
-            if seen.len() > 6 {
-                break;
+            use Phase::*;
+            assert_eq!(
+                seen,
+                [
+                    (Wave, 1),
+                    (Wave, 2),
+                    (Wave, 3),
+                    (Objective, 3),
+                    (Boss, 3),
+                    (Won, 3),
+                    (Gather, 0)
+                ],
+                "{:?}",
+                CAMPAIGN[n]
+            );
+            assert!(elite && attacks > 0, "{:?} boss never attacks", CAMPAIGN[n]);
+            assert_eq!(g.s.level, CAMPAIGN[(n + 1) % CAMPAIGN.len()]);
+            assert_eq!(g.s.players.len(), 1);
+        }
+    }
+    /// Saves what players see at the best moments of a stage, for taking pictures.
+    /// STAGE=casa_bonita SCENES=/some/folder cargo test -p rumble-server scenes -- --ignored
+    #[test]
+    #[ignore]
+    fn scenes() {
+        let want = std::env::var("STAGE").unwrap_or_default().replace('_', "");
+        let dir = std::env::var("SCENES").unwrap();
+        for n in 0..CAMPAIGN.len() {
+            let name = format!("{:?}", CAMPAIGN[n]).to_lowercase();
+            if !name.contains(&want) {
+                continue;
+            }
+            let (mut g, ids) = squad(2);
+            g.travel(ids[0], n);
+            g.begin(ids[0]);
+            let save = |g: &mut Game, tag: &str, star: Option<V>| {
+                if let Some(at) = star {
+                    // Below and beside the star of the picture on screen.
+                    for (id, off) in ids.iter().zip([V(2.4, 4.2), V(-2.6, 3.4)]) {
+                        let spot = g.clearing(at + off, false).unwrap_or(at + off);
+                        let p = g.s.players.iter_mut().find(|p| p.id == *id).unwrap();
+                        (p.p, p.height) = (spot, 0.);
+                        p.dir = (at - spot).unit();
+                    }
+                }
+                let text = serde_json::to_string(&g.s).unwrap();
+                std::fs::write(format!("{dir}/{name}-{tag}.json"), text).unwrap();
+            };
+            let (mut shots, mut met, mut last) = (0, 0, Phase::Gather);
+            for _ in 0..400 * HZ {
+                run(&mut g, 1);
+                let (c, now) = (g.s.coop.clone().unwrap(), phase(&g));
+                if now != last {
+                    (last, met) = (now, 0);
+                }
+                met += 1;
+                let find = |g: &Game, f: fn(Role) -> bool| {
+                    g.s.players
+                        .iter()
+                        .find(|p| f(p.role) && p.dead == 0)
+                        .map(|p| p.p)
+                };
+                match now {
+                    Phase::Wave => {
+                        let elite = find(&g, |r| matches!(r, Role::Elite(_)));
+                        if c.wave == 1 && met == 12 * HZ {
+                            let near = g.s.players.iter().find(|p| p.bot).map(|p| p.p);
+                            save(&mut g, "wave", near);
+                            clear(&mut g);
+                        } else if elite.is_some() {
+                            run(&mut g, 2 * HZ);
+                            let elite = find(&g, |r| matches!(r, Role::Elite(_)));
+                            save(&mut g, "elite", elite);
+                            clear(&mut g);
+                        } else if (c.wave > 1 || met > 13 * HZ) && g.s.tick % HZ == 0 {
+                            clear(&mut g);
+                        }
+                    }
+                    Phase::Objective if met == 4 * HZ => {
+                        let at = find(&g, Role::is_target);
+                        save(&mut g, "target", at);
+                        let goal = stage(g.s.level).goal;
+                        for p in &mut g.s.players {
+                            if p.bot && (goal == Goal::Smash || p.role.is_target()) {
+                                p.dead = RESPAWN;
+                            }
+                        }
+                    }
+                    Phase::Boss => {
+                        // The busiest moments, a few seconds apart.
+                        let busy =
+                            g.s.shots
+                                .iter()
+                                .filter(|b| b.team == 1 && b.kind >= SHOCKWAVE);
+                        if met > (4 + shots * 5) * HZ && busy.count() > 0 && shots < 5 {
+                            shots += 1;
+                            if shots == 4 {
+                                for p in g.s.players.iter_mut().filter(|p| p.role.is_boss()) {
+                                    p.hp = p.max * 2 / 5;
+                                }
+                            }
+                            let at = find(&g, Role::is_boss);
+                            save(&mut g, &format!("boss{shots}"), at);
+                        }
+                        if shots == 5 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(shots, 5, "{name}: the boss needs attacks to photograph");
+        }
+    }
+    /// Prints how a squad that never dodges does. Not a check, a tool for tuning:
+    /// STAGE=casa_bonita cargo test --release -p rumble-server balance -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn balance() {
+        let want = std::env::var("STAGE").unwrap_or_default().replace('_', "");
+        for n in 0..CAMPAIGN.len() {
+            let name = format!("{:?}", CAMPAIGN[n]).to_lowercase();
+            if !name.contains(&want) {
+                continue;
+            }
+            for players in [1, 2, 4, 8] {
+                for seed in 1..=5u32 {
+                    let (mut g, ids) = squad(players);
+                    g.travel(ids[0], n);
+                    g.seed = seed * 7919;
+                    g.begin(ids[0]);
+                    let mut log = String::new();
+                    let mut last = (Phase::Gather, 0);
+                    for t in 0..12 * MINUTE {
+                        for id in &ids {
+                            let i = g.s.players.iter().position(|p| p.id == *id).unwrap();
+                            let mut c = g.ai(i);
+                            let goal =
+                                g.s.players
+                                    .iter()
+                                    .find(|p| p.role.is_target() && p.dead == 0);
+                            if let Some(at) = goal.map(|p| p.p) {
+                                c.mv = at - g.s.players[i].p;
+                            }
+                            g.input(*id, c);
+                        }
+                        g.tick();
+                        let c = g.s.coop.as_ref().unwrap();
+                        if (c.phase, c.wave) != last {
+                            last = (c.phase, c.wave);
+                            log += &format!("{:?}{}@{}s ", c.phase, c.wave, t / HZ);
+                        }
+                        if matches!(c.phase, Phase::Won | Phase::Lost) {
+                            break;
+                        }
+                    }
+                    let deaths: u32 = g.s.players.iter().map(|p| p.deaths).sum();
+                    println!("{name} players {players}: {log} deaths {deaths}");
+                }
             }
         }
-        use Phase::*;
-        assert_eq!(
-            seen,
-            [
-                (Wave, 1),
-                (Wave, 2),
-                (Wave, 3),
-                (Speakers, 3),
-                (Boss, 3),
-                (Won, 3),
-                (Gather, 0)
-            ]
-        );
-        assert!(lady && records > 0);
-        assert_eq!(g.s.players.len(), 1);
+    }
+    #[test]
+    fn a_strike_hits_inside_only_and_slows() {
+        let (mut g, _) = squad(3);
+        for (i, x) in [0., 2., 6.].into_iter().enumerate() {
+            let p = &mut g.s.players[i];
+            (p.p, p.safe, p.armor) = (V(x, 0.), 0, 0);
+        }
+        g.s.players[1].height = 3.;
+        let i = g.send_in(Role::Soldier, "Foe", V(20., 0.), 0.);
+        let shot = g.mark(i, V(0., 0.), 3., 25, 1);
+        (shot.chill, shot.reach) = (30, 1.);
+        let shot = *shot;
+        g.strike(shot);
+        let hp: Vec<_> = g.s.players[..3].iter().map(|p| (p.hp, p.slow)).collect();
+        assert_eq!(hp, [(75, 30), (100, 0), (100, 0)]);
+        let shot = *g.lane(i, V(-9., 0.), V(9., 0.), 1., 25, 1);
+        g.strike(shot);
+        let hp: Vec<_> = g.s.players[..3].iter().map(|p| p.hp).collect();
+        assert_eq!(hp, [50, 75, 75]);
     }
     #[test]
     fn nobody_is_out_until_the_whole_squad_is() {
@@ -503,6 +894,7 @@ mod tests {
             time: SHOCKWAVE_TICKS,
             owner: 99,
             team: 1,
+            ..Default::default()
         });
         for left in (1..SHOCKWAVE_TICKS).rev() {
             g.s.shots[0].time = left;

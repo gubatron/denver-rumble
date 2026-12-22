@@ -1,6 +1,7 @@
 use rumble_sim::*;
 use std::sync::Arc;
 mod coop;
+mod stages;
 pub struct Game {
     pub s: State,
     pub stains: Arc<Vec<Stain>>,
@@ -192,6 +193,7 @@ impl Game {
         let coop = self.s.coop.take().map(|c| Coop {
             code: c.code,
             host: c.host,
+            stage: c.stage,
             ..Default::default()
         });
         if coop.is_some() {
@@ -519,7 +521,7 @@ impl Game {
                 } else {
                     0.67
                 };
-        let machine = v.role == Role::Speaker;
+        let machine = v.role.is_target();
         if !machine {
             self.wet.push_back((self.s.tick + BLOOD, center, v.height));
         }
@@ -710,7 +712,6 @@ impl Game {
         let r = radius(shot.kind);
         let power = match shot.kind {
             6 => 260.,
-            RECORD => 60.,
             _ => 155.,
         };
         for i in 0..self.s.players.len() {
@@ -724,7 +725,7 @@ impl Game {
                     (power * (1. - 0.72 * d / r)) as i32,
                     false,
                     if d < 0.01 { shot.end - shot.p } else { offset },
-                    if shot.kind == RECORD { 5 } else { shot.kind },
+                    shot.kind,
                 )
             }
         }
@@ -763,6 +764,7 @@ impl Game {
             time: 3,
             team,
             owner: id,
+            ..Default::default()
         };
         if k >= 4 {
             let max = if k == 6 {
@@ -787,7 +789,7 @@ impl Game {
                     let h = v.dot(dir);
                     if t.opponent(id, team, self.s.hill)
                         && h > 0.
-                        && (v - dir * h).len() < 0.65 * t.role.bulk()
+                        && (v - dir * h).len() < 0.65 * t.role.figure().bulk
                     {
                         range = range.min(h);
                     }
@@ -824,7 +826,7 @@ impl Game {
                 let side = (v - d * h).len();
                 if h >= 0.
                     && h < range
-                    && side < 0.67 * t.role.bulk()
+                    && side < 0.67 * t.role.figure().bulk
                     && ray(&self.walls, p, d, h, altitude, t.height) >= h
                 {
                     shot.end_h = t.height;
@@ -920,7 +922,7 @@ impl Game {
         } else if a.down > 0 {
             mv = mv * (-1.)
         }
-        if a.role == Role::HatchetLady {
+        if !a.role.figure().gun {
             fire = false;
         }
         let preferred = if dest.len() < 6. { 3 } else { 2 };
@@ -1071,6 +1073,7 @@ impl Game {
             &mut a.rapid,
             &mut a.cooldown,
             &mut a.power,
+            &mut a.slow,
         ] {
             *t = t.saturating_sub(1);
         }
@@ -1125,15 +1128,21 @@ impl Game {
             1.35
         } else if a.speed > 0 {
             9.
-        } else if a.role == Role::HatchetLady {
-            5.7
         } else if a.bot {
-            4.5
+            a.role.figure().pace
         } else {
             6.2
         };
         let pace = if wants_run { pace * 1.55 } else { pace };
-        let speed = if grounded || a.down > 0 { pace } else { 8.4 };
+        let floats = a.role.figure().hover > 0.;
+        let mut speed = if grounded || floats || a.down > 0 {
+            pace
+        } else {
+            8.4
+        };
+        if a.slow > 0 {
+            speed *= 0.5;
+        }
         // Integrate a quadratic ease-out. Keep the launch direction even if aim changes.
         let mut movement = cmd.mv.unit() * (speed / HZ as f32);
         if a.recoil_ticks > 0 {
@@ -1326,18 +1335,25 @@ impl Game {
         let mut blasts = vec![];
         self.s.shots.retain_mut(|x| {
             x.time -= 1;
-            if x.time == 0 && matches!(x.kind, 4..=6 | RECORD) {
+            // Campaign attacks may stay in sight for a moment after they strike.
+            if matches!(x.kind, LOB | STRIKE | BEAM) && x.time == x.after
+                || x.time == 0 && matches!(x.kind, 4..=6)
+            {
                 blasts.push(*x)
             }
             x.time > 0
         });
         for shot in blasts {
-            self.blast(shot)
+            if shot.kind >= LOB {
+                self.strike(shot)
+            } else {
+                self.blast(shot)
+            }
         }
         let n = self.s.players.len();
         for j in 0..n {
             let i = (j + self.s.tick as usize) % n;
-            if self.s.players[i].role.scripted() {
+            if self.s.players[i].role.figure().scripted {
                 continue;
             }
             if self.s.players[i].bot {
@@ -2173,6 +2189,7 @@ mod tests {
             time: 0,
             owner: 2,
             team: 1,
+            ..Default::default()
         });
         assert_eq!(g.s.players[0].dead, RESPAWN);
         assert_eq!(g.s.players[0].fall.1, 1.);
@@ -2320,6 +2337,7 @@ mod tests {
             start_h: 0.,
             end_h: 0.,
             time: 0,
+            ..Default::default()
         });
         assert_eq!(g.stains.len(), 1);
         assert_eq!(g.stains[0].weapon, 5);

@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 mod arenas;
 mod coop;
+mod stages;
 pub use coop::*;
+pub use stages::*;
 pub const HZ: u32 = 30;
 pub const MINUTE: u32 = 60 * HZ;
 pub const HILL_ROUND: u32 = 10 * MINUTE;
@@ -38,7 +40,6 @@ pub fn radius(kind: u8) -> f32 {
     match kind {
         4 => 5.,
         5 => 5.5,
-        RECORD => 3.5,
         _ => RAID_RADIUS,
     }
 }
@@ -246,6 +247,8 @@ pub enum Level {
     CasaBonita,
     Colfax,
     Airport,
+    /// Under the airport. Only the campaign goes there.
+    Underground,
 }
 impl Level {
     pub const ALL: [Self; 16] = [
@@ -285,11 +288,12 @@ impl Level {
             Self::CasaBonita => "CASA BONITA",
             Self::Colfax => "COLFAX AVENUE",
             Self::Airport => "DENVER AIRPORT",
+            Self::Underground => "THE UNDERGROUND",
         }
     }
     pub fn next(self) -> Self {
-        let i = Self::ALL.iter().position(|&l| l == self).unwrap();
-        Self::ALL[(i + 1) % Self::ALL.len()]
+        let i = Self::ALL.iter().position(|&l| l == self);
+        Self::ALL[i.map_or(0, |i| i + 1) % Self::ALL.len()]
     }
     pub fn cover(self) -> Vec<Cover> {
         self.layout()
@@ -460,6 +464,9 @@ pub struct Player {
     pub max: i32,
     #[serde(default)]
     pub role: Role,
+    /// Ticks left of walking at half speed.
+    #[serde(default)]
+    pub slow: u32,
     /// Campaign only: ticks to sit out before the respawn countdown.
     #[serde(default)]
     pub wait: u32,
@@ -577,7 +584,7 @@ pub struct DropSite {
     #[serde(skip)]
     pub bag: Bag,
 }
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
 pub struct Shot {
     pub p: V,
     pub end: V,
@@ -587,6 +594,34 @@ pub struct Shot {
     pub time: u32,
     pub owner: u32,
     pub team: usize,
+    /// The rest is for campaign attacks. Radius, or half the width of a lane.
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub size: f32,
+    /// Ticks it lasts in all. It strikes when `time` comes down to `after`.
+    #[serde(default, skip_serializing_if = "none")]
+    pub span: u32,
+    #[serde(default, skip_serializing_if = "none")]
+    pub after: u32,
+    /// Lets one stage draw several attacks of the same kind differently.
+    #[serde(default, skip_serializing_if = "none")]
+    pub style: u32,
+    #[serde(skip)]
+    pub power: i32,
+    /// Ticks of half speed for whoever is hit.
+    #[serde(skip)]
+    pub chill: u32,
+    /// Players higher than this are missed. Zero reaches everyone.
+    #[serde(skip)]
+    pub reach: f32,
+    /// Ends in an explosion.
+    #[serde(skip)]
+    pub boom: bool,
+}
+fn nothing(x: &f32) -> bool {
+    *x == 0.
+}
+fn none(x: &u32) -> bool {
+    *x == 0
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct State {
@@ -705,6 +740,13 @@ impl Player {
             (2..=6).find(|&k| self.loaded(k)).unwrap_or(slot)
         }
     }
+    /// The next weapon with rounds, `step` places along and around the ends.
+    pub fn cycle(&self, slot: u8, step: i32) -> u8 {
+        (1..5)
+            .map(|n| ((slot as i32 - 2 + step * n).rem_euclid(5) + 2) as u8)
+            .find(|&k| self.loaded(k))
+            .unwrap_or(slot)
+    }
     pub fn rank(&self) -> (bool, u32, u32, i32) {
         (
             self.dead == 0,
@@ -722,6 +764,16 @@ impl Player {
     }
 }
 
+#[test]
+fn the_wheel_skips_empty_weapons_and_wraps() {
+    let mut p = Player::default();
+    (p.ammo[2], p.reserve[4], p.ammo[6]) = (5, 1, 1);
+    assert_eq!([p.cycle(2, 1), p.cycle(4, 1), p.cycle(6, 1)], [4, 6, 2]);
+    assert_eq!([p.cycle(2, -1), p.cycle(6, -1), p.cycle(3, -1)], [6, 4, 2]);
+    p.ammo[6] = 0;
+    p.reserve[4] = 0;
+    assert_eq!(p.cycle(2, 1), 2);
+}
 #[test]
 fn empty_weapon_falls_back_to_the_leftmost_loaded_one() {
     let mut p = Player::default();
