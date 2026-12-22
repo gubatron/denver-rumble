@@ -1,6 +1,6 @@
 // Procedural one-shots. Build once after a user gesture, then reuse the PCM.
 use relay_sim::*;
-use web_sys::{AudioBuffer, AudioContext};
+use web_sys::{AudioBuffer, AudioContext, AudioNode};
 pub struct Bank {
     samples: Vec<AudioBuffer>,
 }
@@ -103,7 +103,7 @@ impl Bank {
         }
         Some(Self { samples })
     }
-    pub fn mix(&self, ctx: &AudioContext, s: &State, prev: u32, me: &Player) {
+    pub fn mix(&self, ctx: &AudioContext, to: &AudioNode, s: &State, prev: u32, me: &Player) {
         if s.tick == prev {
             return;
         }
@@ -161,7 +161,7 @@ impl Bank {
                 });
                 let _ = src.connect_with_audio_node(&pan);
                 let _ = pan.connect_with_audio_node(&gain);
-                let _ = gain.connect_with_audio_node(&ctx.destination());
+                let _ = gain.connect_with_audio_node(to);
                 let _ = src.start();
                 heard.push((shot.owner, shot.kind));
                 if heard.len() >= 5 {
