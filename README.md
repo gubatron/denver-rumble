@@ -6,7 +6,7 @@ A 25v25 isometric shooter for desktop browsers. Rust runs the authoritative matc
 
 ## Arenas
 
-When the lobby is empty, use **Next Arena** on the title screen to preview a map. The first player to deploy sets the arena. Players joining later enter the same match. After each played round the server advances through the fifteen arenas in the order below.
+When the lobby is empty, use **Next Arena** on the title screen to preview a map. The first player to deploy sets the arena. Players joining later enter the same match. After each played round the server advances through the sixteen arenas in the order below.
 
 Every arena is built twice: a small one for Team Deathmatch and a huge one, five times the ground, for King of the Hill.
 
@@ -39,6 +39,8 @@ Every arena is built twice: a small one for Team Deathmatch and a huge one, five
 **Casa Bonita** puts the fight outside the pink restaurant on West Colfax in Lakewood at sunset, under its bell tower and gold dome. The cliff divers' waterfall, Black Bart's cave, the mariachi band and the sopapillas have all moved outdoors around the fountain and parking lot. King of the Hill adds a market, a mural yard, a motel, a diner and light-rail tracks.
 
 **Colfax Avenue** is East Colfax late at night, with the Bluebird's neon marquee over wet asphalt, a motel sign missing a letter, and a taped-off chalk outline of someone and their scooter. Fight around the 15 bus, police cruisers, dumpsters and kerbside sofas. King of the Hill adds the Ogden and Fillmore, a motel court with a drained pool, back alleys, flats and bungalows.
+
+**Denver Airport** is a stormy golden dusk on Peña Boulevard, fought around the rearing Blue Mustang and its glowing red eyes. The road splits around the horse's grassy mound, with solar panels, shuttle buses, guard rails and spilled luggage for cover and the terminal's white tents behind. King of the Hill follows the highway to its end at the terminal, with a solar farm, rail station and hotel to the west and a jet apron, garage and rental lot to the east. Look out for the gargoyle in the suitcase.
 
 ## Launch
 

@@ -10,4 +10,4 @@ opt-level=3
 strip=true
 
 [workspace.package]
-version = "0.1.25"
+version = "0.1.26"
