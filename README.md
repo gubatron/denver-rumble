@@ -78,6 +78,8 @@ The last survivor wins. At ten minutes, surviving players rank by kills, then re
 
 ### Team Deathmatch
 
+**Co-op campaign.** One to eight players take Denver back, one stage at a time. Choose *Co-op campaign* on the title screen, start one and share the word it shows, or the link that ends in it. Friends can join before or during a stage, by code, by link or from the list of open campaigns. The server runs every match, so the campaign goes on if the host leaves. An empty campaign closes after three minutes. Red Rocks is the first stage. The rest are planned in [docs/campaign.md](docs/campaign.md).
+
 One five-minute round, 25 per team, followed by a 30-second results break (60 seconds in King of the Hill) and automatic restart. Incoming humans join the smaller human roster, replacing bots first. By default bots maintain at least six combatants per side and can fill an odd slot. Set RUMBLE_BOTS=0 for a human-only match or RUMBLE_BOTS=25 for full teams. Bots score normally. Humans are never switched during a match.
 
 Kills decide the winner. If tied, more revives wins. Equal kills and revives means a draw. Team points are shown separately (100 per kill, 25 per revive). Friendly fire and self-damage are off. Downing alone does not score a kill.
