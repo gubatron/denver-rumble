@@ -45,7 +45,7 @@ impl Stick {
 }
 /// Rockets, grenades and air raids leave on release, so there is time to aim.
 fn thrown(slot: u8) -> bool {
-    slot >= 4
+    (4..=6).contains(&slot)
 }
 #[derive(Default)]
 pub struct Touch {
@@ -172,7 +172,7 @@ impl Touch {
                 } * 7.;
         }
         let way = unproject(pull).unit();
-        if slot >= 5 {
+        if matches!(slot, 5 | 6) {
             // The push sets the distance of a throw.
             let far = if slot == 5 { 13. } else { SIGHT };
             let q = me.p + way * (far * pull.len().min(1.));

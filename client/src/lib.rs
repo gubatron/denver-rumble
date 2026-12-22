@@ -428,6 +428,8 @@ struct Client {
     swapped: f32,
     /// How far the camera has moved up to show a boss, and when.
     leaned: (f32, f32),
+    /// The champion to play, from `HEROES`, counted from one.
+    hero: u8,
     muted: bool,
     audio: Option<AudioContext>,
     bank: Option<sound::Bank>,
@@ -1356,21 +1358,23 @@ impl Client {
                 hud.push_str("<b class=wait>Reloading</b>");
             } else if p.ammo[k] == 0 && p.reserve[k] == 0 {
                 hud.push_str("<b class=wait>No ammo</b>");
+            } else if self.slot == CHAINSAW {
+                hud.push_str("<b>∞</b>");
             } else {
                 let _ = write!(hud, "<b>{}</b>", p.ammo[k]);
             }
             hud.push_str("</div><div class=dock><div class=gear>");
-            for i in 2..=6usize {
-                let (packs, kind) = if i == 6 {
-                    (p.ammo[6] as u16, 4)
-                } else {
-                    (p.reserve[i], i + 4)
+            for i in 2..=LAST_SLOT as usize {
+                let (packs, kind) = match i {
+                    6 => (p.ammo[6].to_string(), 4),
+                    8 => ("∞".to_owned(), 12),
+                    _ => (p.reserve[i].to_string(), i + 4),
                 };
                 let _ = write!(
                     hud,
                     "<div class='{}{}' data-slot={i} title='{}'><b>{}</b>{}<span>{packs}</span></div>",
                     if i == k { "active" } else { "" },
-                    if packs == 0 && p.ammo[i] == 0 {
+                    if p.reserve[i] == 0 && p.ammo[i] == 0 {
                         " empty"
                     } else {
                         ""
@@ -1554,7 +1558,8 @@ impl Client {
         let u = key("KeyD") - key("KeyA");
         let v = key("KeyS") - key("KeyW");
         let delta = (self.mouse - self.wh * 0.5) * (self.span.0 / self.wh.0);
-        let mut aim = self.cam + unproject(delta + V(0., if self.slot <= 3 { 0.86 } else { 0. }));
+        let mut aim =
+            self.cam + unproject(delta + V(0., if matches!(self.slot, 4..=6) { 0. } else { 0.86 }));
         if let Some(me) = self.s.players.iter().find(|p| p.id == self.id) {
             if self.touch.on {
                 aim = self.touch.target(&self.s, &self.walls, me, self.slot);
@@ -1581,6 +1586,21 @@ fn field(id: &str) -> HtmlInputElement {
     el(id).unchecked_into()
 }
 /// Leave the title screen: remember the callsign, wake the sound and ask to join.
+const HERO: &str = "denver-rumble.hero";
+/// The champions to pick from, on both screens that start a game.
+fn lineup(picked: u8) {
+    let mut out = String::new();
+    for (i, name) in HEROES.iter().enumerate() {
+        let n = i + 1;
+        let on = n == picked as usize;
+        let _ = write!(
+            out,
+            "<button type=button data-hero={n} aria-pressed={on} title='{name}' style='--n:{i}'><i></i>{name}</button>"
+        );
+    }
+    html("heroes", &out);
+    html("heroes2", &out);
+}
 fn enter(a: &Rc<RefCell<Client>>, ws: &WebSocket, prefix: &str) {
     let name = field("name").value();
     let _ = el("deploy").set_attribute("disabled", "");
@@ -1615,6 +1635,11 @@ fn enter(a: &Rc<RefCell<Client>>, ws: &WebSocket, prefix: &str) {
     if let Some(ctx) = &a.borrow().audio {
         attempt(ctx, "resume", &JsValue::UNDEFINED);
     }
+    let hero = a.borrow().hero;
+    if hero == LION {
+        a.borrow_mut().slot = CHAINSAW;
+    }
+    let _ = ws.send_with_str(&format!("hero:{hero}"));
     let _ = ws.send_with_str(&format!("{prefix}{name}"));
 }
 #[wasm_bindgen(start)]
@@ -1638,6 +1663,7 @@ pub fn start() -> Result<(), JsValue> {
         wheeled: (0., 0.),
         swapped: 0.,
         leaned: (0., 0.),
+        hero: 1,
         slot: 2,
         ..Default::default()
     }));
@@ -1669,6 +1695,31 @@ pub fn start() -> Result<(), JsValue> {
         el("name")
             .unchecked_into::<HtmlInputElement>()
             .set_value(&saved);
+    }
+    let saved = storage
+        .as_ref()
+        .and_then(|s| s.get_item(HERO).ok().flatten())
+        .and_then(|n| n.parse().ok())
+        .filter(|n| (1..=HEROES.len() as u8).contains(n));
+    a.borrow_mut().hero = saved.unwrap_or(1);
+    lineup(a.borrow().hero);
+    for id in ["heroes", "heroes2"] {
+        let b = a.clone();
+        bind(&el(id), "click", move |e| {
+            let pick = e
+                .target()
+                .and_then(|t| t.dyn_into::<Element>().ok())
+                .and_then(|t| t.closest("[data-hero]").ok().flatten())
+                .and_then(|t| t.get_attribute("data-hero"))
+                .and_then(|n| n.parse().ok());
+            if let Some(n) = pick {
+                b.borrow_mut().hero = n;
+                if let Ok(Some(s)) = win().local_storage() {
+                    let _ = s.set_item(HERO, &n.to_string());
+                }
+                lineup(n);
+            }
+        });
     }
     let ws = socket.clone();
     bind(&el("form"), "submit", move |e| {
@@ -1836,7 +1887,7 @@ pub fn start() -> Result<(), JsValue> {
                     .strip_prefix("Digit")
                     .and_then(|s| s.parse::<u8>().ok())
                 {
-                    if (1..=5).contains(&k) {
+                    if (1..LAST_SLOT).contains(&k) {
                         a.slot = k + 1;
                     }
                 }

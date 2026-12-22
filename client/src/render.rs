@@ -9,9 +9,9 @@ const DARK: u32 = 0x202d38;
 const GOLD: u32 = 0xffbc27;
 const PAINT: u32 = 0xe1e2cf;
 pub const TEAM: [u32; 2] = [0x35caff, 0xffc91f];
-pub const PICK: [u32; 11] = [
+pub const PICK: [u32; 12] = [
     0x4ebaff, 0x7cff96, 0xffdc35, 0xeb83ff, 0xff8640, 0xffec9d, 0xffd468, 0xff6154, 0xa8edff,
-    0xbffa64, 0xffffff,
+    0xbffa64, 0xffffff, 0xff7a2a,
 ];
 pub const S: f32 = 0.755;
 pub const C: f32 = 0.656;
@@ -262,6 +262,7 @@ mod colorado;
 mod comrade;
 mod coors;
 mod denver;
+mod heroes;
 mod mall;
 mod models;
 mod red_rocks;
@@ -298,7 +299,7 @@ fn fighter(m: &mut Mesh, p: &Player, gait: &models::Gait, act: models::Act, me: 
                 m.oriented(pt(q, y), size, 0xff5a4a, V(0.8, 0.6));
             }
         });
-    } else if p.armor > 0 && p.dead == 0 {
+    } else if p.armor > 0 && p.dead == 0 && p.hero == 0 {
         // An armor plate shows on the back.
         m.oriented(
             pt(q - p.dir * 0.37, up + 0.88),
@@ -523,7 +524,7 @@ impl Render {
         for b in &stains[settled..] {
             let age = s.tick.saturating_sub(b.tick) as f32 / HZ as f32;
             impact::paint(m, b, age, &self.walls);
-            if (b.point_blank || b.weapon >= 4) && visible(b.p, 10.) {
+            if (b.point_blank || explosive(b.weapon)) && visible(b.p, 10.) {
                 impact::scatter(m, b, age, &self.walls);
             }
         }
@@ -559,7 +560,7 @@ impl Render {
                 continue;
             }
             // Blown to pieces, except a boss, who always gets to fall.
-            if p.dead > 0 && !p.role.is_boss() && (p.point_blank || p.hit_weapon >= 4) {
+            if p.dead > 0 && !p.role.is_boss() && p.in_bits() {
                 continue;
             }
             if p.role.is_target() && p.dead > 0 {
@@ -575,14 +576,21 @@ impl Render {
                 let kick = s
                     .shots
                     .iter()
-                    .filter(|b| b.owner == p.id && matches!(b.kind, 2..=4))
+                    .filter(|b| b.owner == p.id && matches!(b.kind, 2..=4 | FLAME | SAW))
                     .map(|b| match b.kind {
                         2 => b.time as f32 / 3.,
                         3 => 2.2 * b.time as f32 / 3.,
+                        FLAME | SAW => 0.3 + 0.15 * (t * 60.).sin(),
                         _ => 0.6,
                     })
                     .fold(0., f32::max);
                 let act = models::Act { t, kick, hurt };
+                if p.burn > 0 {
+                    effects::burning(puffs, p, t);
+                }
+                if let Some(cut) = models::cut_of(p) {
+                    effects::gore(puffs, p, cut, sub_tick);
+                }
                 if let Some(level) = p.role.level() {
                     if (stages::show(level).figure)(m, puffs, p, &act) {
                         continue;

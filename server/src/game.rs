@@ -65,7 +65,9 @@ fn spawn(level: Level, team: usize, id: u32) -> V {
         ((id * 7 % 25) as f32 - 12.) * 1.55 * k,
     ) * SCALE
 }
-const RELOAD: [u32; 7] = [0, 0, 57, 50, 85, 65, 0];
+const RELOAD: [u32; 9] = [0, 0, 57, 50, 85, 65, 0, 60, 0];
+/// What the saw does each time it bites something too big to cut in half.
+const SAW_BITE: i32 = 22;
 const KICK_TICKS: u32 = HZ / 3;
 fn pellet_damage(distance: f32) -> i32 {
     2 * (40. * (-0.24 * distance).exp()).round() as i32
@@ -101,7 +103,7 @@ fn plunder(a: &mut Player, bag: &Bag) -> String {
     if bag.medkits > 0 {
         list.push(format!("{} {}", bag.medkits, LOOT[1]));
     }
-    for k in 2..=5 {
+    for k in PACKED {
         a.reserve[k] = a.reserve[k].saturating_add(bag.packs[k]);
         if bag.packs[k] > 0 {
             list.push(format!("{} {}", bag.packs[k], LOOT[k + 4]));
@@ -138,7 +140,7 @@ fn soldier(level: Level, id: u32, team: usize, bot: bool, name: String) -> Playe
         safe: 90,
         slot: 2,
         ammo: MAGS,
-        reserve: [0, 0, 1, 1, 1, 1, 0],
+        reserve: [0, 0, 1, 1, 1, 1, 0, 0, 0],
         stamina: STAMINA,
         fuel: FUEL,
         input: Input {
@@ -182,7 +184,10 @@ impl Game {
         self.round += 1;
         let mut players = std::mem::take(&mut self.s.players);
         for p in &mut players {
-            *p = soldier(self.s.level, p.id, p.team, p.bot, p.name.clone());
+            *p = Player {
+                hero: p.hero,
+                ..soldier(self.s.level, p.id, p.team, p.bot, p.name.clone())
+            };
         }
         let random = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -231,6 +236,8 @@ impl Game {
                 (8., -12., 8),
                 (19., -3., 9),
                 (2., 14., 9),
+                (10., -15., 11),
+                (6., -16., 11),
             ] {
                 let mall = self.s.level == Level::Mall;
                 let target = if mall { V(z * 0.69, x * 0.73) } else { V(x, z) } * scale;
@@ -286,6 +293,8 @@ impl Game {
                     (8., -12., 8),
                     (19., -3., 9),
                     (2., 14., 9),
+                    (10., -15., 11),
+                    (19., -7., 11),
                 ] {
                     self.s.drops.push(DropSite {
                         p: V(side * x, z) * scale,
@@ -365,6 +374,7 @@ impl Game {
                     b.p.0 = if team == 0 { -30. } else { 30. } * SCALE;
                 }
                 b.safe = 0;
+                b.hero = 1 + (id % HEROES.len() as u32) as u8;
                 self.s.players.push(b);
             }
         }
@@ -473,6 +483,18 @@ impl Game {
         }
         Some(id)
     }
+    /// Wear one of the looks in `HEROES`, counted from one.
+    pub fn dress(&mut self, id: u32, hero: u8) {
+        if hero as usize <= HEROES.len() {
+            if let Some(p) = self.s.players.iter_mut().find(|p| p.id == id) {
+                p.hero = hero;
+                if hero == LION {
+                    p.slot = CHAINSAW;
+                    p.input.slot = CHAINSAW;
+                }
+            }
+        }
+    }
     pub fn leave(&mut self, id: u32) {
         self.s.players.retain(|p| p.id != id);
         self.s.drops.retain(|d| d.owner != id);
@@ -486,7 +508,7 @@ impl Game {
         }
     }
     pub fn input(&mut self, id: u32, mut input: Input) {
-        if input.slot > 6 || !input.mv.len().is_finite() || !input.aim.len().is_finite() {
+        if input.slot > LAST_SLOT || !input.mv.len().is_finite() || !input.aim.len().is_finite() {
             return;
         }
         input.slot = input.slot.max(2);
@@ -514,13 +536,7 @@ impl Game {
         let team = 1 - v.team;
         v.flying = false;
         v.height = surface(&self.walls, v.p);
-        let center = v.p
-            + v.fall
-                * if v.point_blank || v.hit_weapon >= 4 {
-                    0.25
-                } else {
-                    0.67
-                };
+        let center = v.p + v.fall * if v.in_bits() { 0.25 } else { 0.67 };
         let machine = v.role.is_target();
         if !machine {
             self.wet.push_back((self.s.tick + BLOOD, center, v.height));
@@ -542,6 +558,7 @@ impl Game {
         v.eliminated = self.s.tick;
         v.deaths += 1;
         v.dead = RESPAWN;
+        v.burn = 0;
         if self.s.coop.is_some() && !v.bot {
             v.wait = SIT_OUT;
         }
@@ -634,7 +651,7 @@ impl Game {
         let v = &self.s.players[i];
         let mut packs = v.reserve;
         // A magazine they had started counts as a pack.
-        for k in 2..=5 {
+        for k in PACKED {
             packs[k] += u16::from(v.ammo[k] > 0);
         }
         // Nobody finds an empty bag.
@@ -683,6 +700,11 @@ impl Game {
         } else {
             p.dir * (-1.)
         };
+        if weapon == SAW && !p.tough() {
+            // No armor stops the chain, and nobody crawls away from it.
+            self.kill(i, by);
+            return;
+        }
         let used = p.armor.min(amount * 2 / 3);
         p.armor -= used;
         p.hp -= amount - used;
@@ -695,6 +717,7 @@ impl Game {
         };
         if falls && p.down == 0 {
             p.flying = false;
+            p.burn = 0;
             if squad {
                 p.safe = HZ;
             }
@@ -707,6 +730,96 @@ impl Game {
         } else if p.hp <= 0 {
             self.kill(i, by)
         }
+    }
+    /// Everyone on fire loses a little more, wherever they run.
+    fn smoulder(&mut self) {
+        for i in 0..self.s.players.len() {
+            let p = &mut self.s.players[i];
+            if p.burn == 0 {
+                continue;
+            }
+            p.burn -= 1;
+            if p.dead > 0 || p.power > 0 {
+                p.burn = 0;
+            } else if p.burn % 10 == 0 {
+                let (by, team) = (p.lit_by, 1 - p.team);
+                self.damage(i, by, team, 3, false, V(0., 0.), FLAME);
+            }
+        }
+    }
+    /// A cone of fire that lights everyone in it.
+    fn torch(&mut self, i: usize, shot: Shot) {
+        let a = &self.s.players[i];
+        let (p, dir, bot) = (a.p, a.dir, a.bot);
+        let reach = ray(&self.walls, p, dir, FLAME_REACH, shot.start_h, shot.start_h);
+        for j in 0..self.s.players.len() {
+            let t = &self.s.players[j];
+            let v = t.p - p;
+            let h = v.dot(dir);
+            let wide = (0.55 + 0.2 * h) * t.role.figure().bulk.max(1.);
+            if !t.opponent(shot.owner, shot.team, self.s.hill)
+                || !(0. ..FLAME_REACH).contains(&h)
+                || (v - dir * h).len() > wide
+                || (t.height - shot.start_h).abs() > 2.2
+                || ray(&self.walls, p, v.unit(), v.len(), shot.start_h, t.height) < v.len()
+            {
+                continue;
+            }
+            let burns = t.safe == 0 && t.power == 0;
+            let amount = if bot { 4 } else { 7 };
+            self.damage(j, shot.owner, shot.team, amount, false, dir, FLAME);
+            let t = &mut self.s.players[j];
+            if burns && t.dead == 0 && t.down == 0 {
+                t.burn = BURN;
+                t.lit_by = shot.owner;
+            }
+        }
+        self.s.shots.push(Shot {
+            end: p + dir * reach,
+            end_h: shot.start_h,
+            kind: FLAME,
+            time: 6,
+            ..shot
+        });
+    }
+    /// The chain cuts the nearest one it touches.
+    fn saw(&mut self, i: usize, shot: Shot) {
+        let a = &self.s.players[i];
+        let (p, dir) = (a.p, a.dir);
+        let near = (0..self.s.players.len())
+            .filter(|&j| {
+                let t = &self.s.players[j];
+                let v = t.p - p;
+                let h = v.dot(dir);
+                let bulk = t.role.figure().bulk.max(1.);
+                t.opponent(shot.owner, shot.team, self.s.hill)
+                    && t.safe == 0
+                    && h > -0.2
+                    && h < SAW_REACH + (bulk - 1.) * 0.67
+                    && (v - dir * h).len() < 0.8 * bulk
+                    && (t.height - shot.start_h).abs() < 1.5
+                    && ray(&self.walls, p, v.unit(), v.len(), shot.start_h, t.height) >= v.len()
+            })
+            .min_by(|&a, &b| {
+                let far = |j: usize| (self.s.players[j].p - p).len();
+                far(a).total_cmp(&far(b))
+            });
+        if let Some(j) = near {
+            self.damage(j, shot.owner, shot.team, SAW_BITE, false, dir, SAW);
+            // It takes a moment to get through someone.
+            let a = &mut self.s.players[i];
+            a.slow = a.slow.max(12);
+            if self.s.players[j].dead > 0 {
+                self.s.players[i].cooldown = 15;
+            }
+        }
+        self.s.shots.push(Shot {
+            end: p + dir * SAW_REACH,
+            end_h: shot.start_h,
+            kind: SAW,
+            time: 6,
+            ..shot
+        });
     }
     fn blast(&mut self, shot: Shot) {
         let r = radius(shot.kind);
@@ -745,10 +858,12 @@ impl Game {
         if a.ammo[k] == 0 {
             return;
         }
-        a.ammo[k] -= 1;
-        start_reload(a);
+        if a.slot != CHAINSAW {
+            a.ammo[k] -= 1;
+            start_reload(a);
+        }
         a.safe = 0;
-        a.cooldown = [0, 0, 3, 27, 30, 24, 30][k];
+        a.cooldown = [0, 0, 3, 27, 30, 24, 30, 4, 5][k];
         let (p, team, id, dir, aim, bot) = (a.p, a.team, a.id, a.dir, a.input.aim, a.bot);
         if k == 4 {
             a.recoil = dir * (-2.);
@@ -766,6 +881,11 @@ impl Game {
             owner: id,
             ..Default::default()
         };
+        match k as u8 {
+            FLAMER => return self.torch(i, shot),
+            CHAINSAW => return self.saw(i, shot),
+            _ => {}
+        }
         if k >= 4 {
             let max = if k == 6 {
                 45.
@@ -925,16 +1045,31 @@ impl Game {
         if !a.role.figure().gun {
             fire = false;
         }
-        let preferred = if dest.len() < 6. { 3 } else { 2 };
+        // Between players, some bots like it hot and some like it close.
+        let duel = self.s.coop.is_none() && !help;
+        let preferred = match a.id % 4 {
+            1 if duel && dest.len() < 4.5 => CHAINSAW as usize,
+            2 if duel && dest.len() < 7. => FLAMER as usize,
+            _ if dest.len() < 6. => 3,
+            _ => 2,
+        };
         let slot = if a.load > 0 {
             a.slot
         } else {
-            [preferred, 2, 3, 4, 5]
+            [preferred, 2, 3, 4, 5, 7, 8]
                 .into_iter()
                 .find(|&k| a.ammo[k] > 0 || a.reserve[k] > 0)
                 .unwrap_or(2) as u8
         };
-        if !help && a.ammo[slot as usize] == 0 && a.reserve[slot as usize] == 0 {
+        if slot == CHAINSAW {
+            // Get close instead of circling.
+            fire &= dest.len() < SAW_REACH;
+            if dest.len() < 9. && a.down == 0 {
+                mv = dest.unit();
+            }
+        }
+        let dry = a.ammo[slot as usize] == 0 && a.reserve[slot as usize] == 0;
+        if !help && (dry || slot == CHAINSAW && dest.len() > 9.) {
             fire = false;
             if let Some(d) = self
                 .s
@@ -1035,6 +1170,7 @@ impl Game {
                 // Preserve exact quantities, including empty magazines and unspent reloads.
                 *a = Player {
                     p: spawn(s.level, a.team, a.id + a.kills + s.tick % 23),
+                    hero: a.hero,
                     deaths: a.deaths,
                     kills: a.kills,
                     saves: a.saves,
@@ -1227,7 +1363,7 @@ impl Game {
                         // Gone at the end of this tick.
                         d.until = s.tick;
                     }
-                    k @ 6..=9 => a.reserve[k - 4] += 1,
+                    k @ (6..=9 | 11) => a.reserve[k - 4] += 1,
                     BAG_KIND => {
                         a.haul = plunder(a, &d.bag);
                         a.haul_until = s.tick + 4 * HZ;
@@ -1350,6 +1486,7 @@ impl Game {
                 self.blast(shot)
             }
         }
+        self.smoulder();
         let n = self.s.players.len();
         for j in 0..n {
             let i = (j + self.s.tick as usize) % n;
@@ -1477,8 +1614,8 @@ mod tests {
         g.s.players[1].dead = 0;
         let v = &mut g.s.players[2];
         v.armor = 40;
-        v.ammo = [0, 0, 12, 0, 1, 0, 2];
-        v.reserve = [0, 0, 3, 1, 0, 0, 0];
+        v.ammo = [0, 0, 12, 0, 1, 0, 2, 0, 0];
+        v.reserve = [0, 0, 3, 1, 0, 0, 0, 0, 0];
         // Even someone who fell on a roof leaves loot within reach.
         let roof = g.walls.iter().find(|c| c.2 == 8).unwrap().0;
         v.p = roof;
@@ -1674,8 +1811,8 @@ mod tests {
     fn respawn_keeps_inventory_until_round_reset() {
         let mut g = trio();
         let a = &mut g.s.players[0];
-        a.ammo = [0, 0, 17, 0, 0, 1, 3];
-        a.reserve = [0, 0, 0, 4, 0, 2, 0];
+        a.ammo = [0, 0, 17, 0, 0, 1, 3, 0, 0];
+        a.reserve = [0, 0, 0, 4, 0, 2, 0, 0, 0];
         a.slot = 3;
         start_reload(a);
         assert!(a.load > 0);
@@ -1697,7 +1834,7 @@ mod tests {
         g.reset();
         let a = &g.s.players[0];
         assert_eq!(a.ammo, MAGS);
-        assert_eq!(a.reserve, [0, 0, 1, 1, 1, 1, 0]);
+        assert_eq!(a.reserve, [0, 0, 1, 1, 1, 1, 0, 0, 0]);
     }
     #[test]
     fn deaths_survive_respawn_but_reset_each_round() {
@@ -1980,7 +2117,7 @@ mod tests {
             for a in &g.s.players {
                 assert_eq!(surface(&g.walls, a.p), 0.);
             }
-            assert_eq!(g.s.drops.len(), 36);
+            assert_eq!(g.s.drops.len(), 40);
             for d in &g.s.drops {
                 assert_eq!(surface(&g.walls, d.p), 0.);
                 assert!(g.s.drops.iter().any(|o| o.kind == d.kind
@@ -2494,5 +2631,106 @@ mod tests {
         assert!(g.s.players[1].dead > 0);
         assert_eq!(g.s.players[0].hp, 100);
         assert_eq!(g.s.players[2].hp, 100);
+    }
+    /// Two enemies `gap` apart, the first holding `slot` and pulling the trigger.
+    fn facing(slot: u8, gap: f32) -> Game {
+        let mut g = trio();
+        g.s.players.truncate(2);
+        g.s.drops.clear();
+        g.walls.clear();
+        g.s.players[1].p = V(gap, 0.);
+        g.s.players[0].slot = slot;
+        g.input(
+            1,
+            Input {
+                slot,
+                fire: true,
+                aim: V(gap, 0.),
+                ..Default::default()
+            },
+        );
+        g
+    }
+    #[test]
+    fn the_chainsaw_kills_at_once_and_never_runs_out() {
+        for hill in [false, true] {
+            let mut g = facing(CHAINSAW, 3.);
+            g.s.hill = hill;
+            g.s.players[1].armor = 500;
+            g.tick();
+            let v = &g.s.players[1];
+            assert!(v.dead > 0 && v.down == 0 && !v.in_bits());
+            assert_eq!((v.hit_weapon, g.s.players[0].kills), (SAW, 1));
+            assert_eq!(g.s.players[0].ammo[CHAINSAW as usize], 1);
+        }
+        let mut g = facing(CHAINSAW, 4.5);
+        g.tick();
+        assert_eq!(g.s.players[1].hp, 100, "out of reach");
+        for (safe, power) in [(90, 0), (0, 90)] {
+            let mut g = facing(CHAINSAW, 2.);
+            (g.s.players[1].safe, g.s.players[1].power) = (safe, power);
+            g.tick();
+            assert_eq!(g.s.players[1].dead, 0, "protected");
+        }
+        let mut g = facing(CHAINSAW, 2.);
+        (g.s.players[1].role, g.s.players[1].hp) = (Role::Boss(Level::Zoo), 900);
+        g.tick();
+        assert_eq!(g.s.players[1].hp, 900 - SAW_BITE, "bosses take a while");
+    }
+    #[test]
+    fn walls_stop_the_saw_and_the_flames() {
+        for slot in [CHAINSAW, FLAMER] {
+            let mut g = facing(slot, 3.);
+            g.walls.push(Cover(V(1.5, 0.), V(0.3, 2.), 8));
+            g.tick();
+            assert_eq!((g.s.players[1].hp, g.s.players[1].burn), (100, 0));
+        }
+    }
+    #[test]
+    fn flames_keep_burning_after_the_trigger_is_released() {
+        let mut g = facing(FLAMER, 5.);
+        g.tick();
+        let first = g.s.players[1].hp;
+        assert!(first < 100 && g.s.players[1].burn > 0);
+        assert_eq!(
+            g.s.players[0].ammo[FLAMER as usize],
+            MAGS[FLAMER as usize] - 1
+        );
+        let at = g.s.players[1].p;
+        g.input(
+            1,
+            Input {
+                slot: FLAMER,
+                aim: at,
+                ..Default::default()
+            },
+        );
+        for _ in 0..BURN + 2 {
+            g.tick();
+        }
+        let v = &g.s.players[1];
+        assert_eq!((v.burn, v.hp), (0, first - 36));
+        // The burn itself can kill, and counts for whoever lit it.
+        let mut g = facing(FLAMER, 5.);
+        g.s.players[1].hp = 9;
+        g.tick();
+        g.s.players[0].slot = 2;
+        g.s.players[0].input.fire = false;
+        for _ in 0..30 {
+            g.tick();
+        }
+        assert_eq!((g.s.players[0].kills, g.s.players[1].burn), (1, 0));
+    }
+    #[test]
+    fn a_look_lasts_through_deaths_and_rounds() {
+        let mut g = trio();
+        g.dress(1, 4);
+        g.dress(2, 99);
+        assert_eq!((g.s.players[0].hero, g.s.players[1].hero), (4, 0));
+        g.s.players[0].dead = 1;
+        g.tick();
+        assert_eq!((g.s.players[0].dead, g.s.players[0].hero), (0, 4));
+        g.reset();
+        assert_eq!(g.s.players[0].hero, 4);
     }
 }

@@ -20,6 +20,7 @@ fn shape(weapon: u8, close: bool) -> (u32, u32, f32, f32, f32) {
         4 => (16, 14, 0.9, 2.5, 0.72),
         5 => (15, 12, 1., 2.1, 0.62),
         6 => (22, 18, 1.4, 3.4, 0.98),
+        SAW => (18, 22, 1.1, 2.4, 0.5),
         _ => (6, 4, 0.5, 1.9, 0.27),
     }
 }
@@ -28,7 +29,7 @@ pub fn track_mist(list: &mut Vec<Mist>, old: &State, new: &State, now: f32) {
     list.retain(|m| now - m.born < shape(m.weapon, m.close).2);
     for p in &new.players {
         // Zone damage carries no weapon, so it flashes without a spray.
-        if p.hurt == 0 || p.hit_weapon < 2 || p.role.is_target() {
+        if p.hurt == 0 || p.hit_weapon < 2 || p.hit_weapon == FLAME || p.role.is_target() {
             continue;
         }
         let known = old.players.iter().find(|a| a.id == p.id);

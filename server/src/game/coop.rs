@@ -136,8 +136,8 @@ impl Game {
         foe.armor = 0;
         foe.safe = 0;
         // Plenty of rounds. One in four brings a shotgun for close work.
-        foe.ammo = [0, 0, MAGS[2], 0, 0, 0, 0];
-        foe.reserve = [0, 0, 999, 0, 0, 0, 0];
+        foe.ammo = [0, 0, MAGS[2], 0, 0, 0, 0, 0, 0];
+        foe.reserve = [0, 0, 999, 0, 0, 0, 0, 0, 0];
         if id % 4 == 0 {
             foe.ammo[3] = MAGS[3];
             foe.reserve[3] = 999;

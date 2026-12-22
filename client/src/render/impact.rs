@@ -50,11 +50,11 @@ pub(super) fn paint(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
         }
         return;
     }
-    let blast = b.point_blank || b.weapon >= 4;
+    let blast = b.point_blank || explosive(b.weapon);
     let axis = if b.dir.len() > 0.01 { b.dir } else { V(1., 0.) };
     let size = if blast {
         1.15
-    } else if b.weapon == 3 {
+    } else if matches!(b.weapon, 3 | SAW) {
         0.94
     } else {
         0.68
@@ -72,7 +72,7 @@ pub(super) fn paint(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
     );
     let count = if blast {
         24
-    } else if b.weapon == 3 {
+    } else if matches!(b.weapon, 3 | SAW) {
         16
     } else {
         10

@@ -46,6 +46,7 @@ fn admit(h: &Hub, text: &str) -> Result<Option<(Option<String>, Arc<Room>, u32)>
 async fn session(h: Hub, s: WebSocket) {
     let (mut tx, mut rx) = s.split();
     let mut me = None;
+    let mut hero = 0;
     // Title screens watch the arena until they join something.
     let mut room = h.rooms.arena.clone();
     let mut frames = room.frames.subscribe();
@@ -69,11 +70,16 @@ async fn session(h: Hub, s: WebSocket) {
                             }
                             continue;
                         }
+                        if let Some(n) = text.strip_prefix("hero:") {
+                            hero = n.parse().unwrap_or(0);
+                            continue;
+                        }
                         let reply = match admit(&h, &text) {
                             Ok(None) => continue,
                             Err(why) => why.to_owned(),
                             Ok(Some((code, joined, id))) => {
                                 me = Some(id);
+                                joined.game.lock().unwrap().dress(id, hero);
                                 if let Some(code) = code {
                                     room = joined;
                                     frames = room.frames.subscribe();

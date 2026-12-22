@@ -47,6 +47,8 @@ pub(super) fn shot(m: &mut Mesh, puffs: &mut Mesh, b: &Shot, sub_tick: f32, t: f
             particle(puffs, q, h + 0.3, 0.3, 0.6, SPARK);
         }
         6 => raid(m, puffs, b, sub_tick, k),
+        FLAME => flames(puffs, b, t),
+        SAW => exhaust(puffs, b, t),
         SHOCKWAVE => {
             // Sound you can see. Jump over the bright front edge.
             let r = shockwave((b.time as f32 - sub_tick).max(0.));
@@ -61,6 +63,106 @@ pub(super) fn shot(m: &mut Mesh, puffs: &mut Mesh, b: &Shot, sub_tick: f32, t: f
             }
         }
         _ => explosion(m, puffs, b, sub_tick),
+    }
+}
+/// A roaring cone that widens and climbs as it goes.
+fn flames(puffs: &mut Mesh, b: &Shot, t: f32) {
+    let full = b.end - b.p;
+    let f = full.unit();
+    let side = V(-f.1, f.0);
+    let fade = (b.time as f32 / 4.).min(1.);
+    let rand = |n: f32| ((n * 12.9898).sin() * 43758.547).fract().abs();
+    for i in 0..60 {
+        let n = i as f32;
+        // Every puff takes a new line each time it leaves the nozzle.
+        let life = t * 2.6 + n / 60.;
+        let u = life.fract();
+        let n = n + 61. * (life.floor() % 23.);
+        let far = 1.1 + (full.len() - 1.1).max(0.) * u;
+        let wide = 2. * rand(n) - 1.;
+        particle(
+            puffs,
+            b.p + f * far + side * (wide * (0.04 + 1.3 * u)),
+            b.start_h + 1.15 + 0.4 * u * u + 0.6 * u * (rand(n + 0.5) - 0.5),
+            0.12 + 0.55 * u * (0.7 + 0.6 * rand(n + 0.3)),
+            fade * (1.1 - 0.8 * u),
+            FIERY,
+        );
+    }
+    particle(
+        puffs,
+        b.p + f * 1.3,
+        b.start_h + 1.15,
+        0.6,
+        0.6 * fade,
+        SPARK,
+    );
+}
+/// Blue smoke and sparks from a two-stroke that needs service.
+fn exhaust(puffs: &mut Mesh, b: &Shot, t: f32) {
+    let f = (b.end - b.p).unit();
+    let side = V(-f.1, f.0);
+    for i in 0..3 {
+        let u = (t * 2.1 + i as f32 / 3.).fract();
+        let q = b.p + side * (0.3 + 0.3 * u) - f * (0.2 * u);
+        puff(
+            puffs,
+            q,
+            b.start_h + 1.3 + 0.7 * u,
+            0.1 + 0.2 * u,
+            0.4 * (1. - u),
+        );
+    }
+    for i in 0..4 {
+        let u = (t * 5.3 + i as f32 * 0.27).fract();
+        let q = b.p + f * (1.2 + 1.3 * (i as f32 * 0.37).fract()) + side * (0.4 * u);
+        particle(puffs, q, b.start_h + 1.1 - 0.7 * u, 0.06, 1. - u, SPARK);
+    }
+}
+/// Flames that cling to someone who was hit by a flamethrower.
+pub(super) fn burning(puffs: &mut Mesh, p: &Player, t: f32) {
+    let tall = p.role.figure().tall * if p.down > 0 { 0.4 } else { 0.8 };
+    let wide = 0.3 * p.role.figure().bulk.max(1.);
+    let left = (p.burn as f32 / 20.).min(1.);
+    for i in 0..14 {
+        let n = i as f32 + p.id as f32;
+        let u = (t * 1.7 + n * 0.618).fract();
+        let q = p.p + V(wide * (1. - 0.5 * u), 0.).rot(n * 2.4);
+        let size = wide * (1.05 - 0.6 * u);
+        particle(
+            puffs,
+            q,
+            p.height + 0.2 + tall * u,
+            size,
+            left * (1. - u),
+            FIERY,
+        );
+    }
+}
+/// Blood that pumps from a chainsaw cut.
+pub(super) fn gore(puffs: &mut Mesh, p: &Player, cut: usize, sub_tick: f32) {
+    let age = (RESPAWN as f32 - p.dead as f32 + sub_tick) / HZ as f32;
+    let from = p.height + [1.45, 0.85, 1.3, 0.45][cut];
+    for i in 0..44 {
+        let n = i as f32;
+        let life = (age * 1.8 + n * 0.618).fract() * 0.7;
+        if age > 1.5 || age < life {
+            continue;
+        }
+        let a = (n * 7.3).sin() * if cut == 0 { 3.1 } else { 1.1 };
+        let v = p.fall.rot(a) * (0.7 + 0.9 * (n * 3.7).sin().abs());
+        let up = if cut == 0 { 4.2 } else { 2.4 };
+        let y = from + up * life - 6.5 * life * life;
+        if y > p.height + 0.04 {
+            particle(
+                puffs,
+                p.p + v * life * 1.6,
+                y,
+                0.05 + 0.07 * life,
+                0.95 - life,
+                BLOODY,
+            );
+        }
     }
 }
 /// Gold glints that rise around a star or whoever took one.

@@ -257,7 +257,9 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         // Topple about the feet, away from the impact.
         let age = (RESPAWN - p.dead.min(RESPAWN)) as f32 / HZ as f32;
         let u = (age / 0.46).min(1.);
-        root = topple(root, p, u * u * std::f32::consts::FRAC_PI_2);
+        if cut_of(p).is_none() {
+            root = topple(root, p, u * u * std::f32::consts::FRAC_PI_2);
+        }
     } else if crawl {
         root = root.of(Pose::at(-0.95, 0., 0.24).pitch(1.45));
     }
@@ -283,7 +285,17 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
     .yaw(if crawl { 0. } else { 0.42 } + 0.09 * phase.sin() * pace)
     .pitch(lean)
     .roll(-0.12 * pace * way.1);
-    let mut part = |model, pose: Pose| {
+    let level = p.role.level();
+    let cut = cut_of(p);
+    let Pieces {
+        head: top,
+        torso,
+        arms,
+        legs,
+        shins,
+    } = cut.map_or(Pieces::whole(root), |c| Pieces::carve(root, p, c, size));
+    let champion = p.hero > 0 && level.is_none() && p.role != Role::Comrade;
+    let mut part = |root: Pose, model, pose: Pose| {
         let at = root.of(pose);
         let bare = !matches!(
             model,
@@ -298,11 +310,13 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         );
         if p.role == Role::Comrade && !bare {
             comrade::wear(m, p.id, model, &at, &act);
+        } else if champion && !bare && model != Model::JET {
+            heroes::wear(m, p, model, &at, &act);
         } else {
             m.model(model, at, look);
         }
     };
-    part(Model::BODY, body);
+    part(torso, Model::BODY, body);
     let neck = body.point([0.01, 0., 0.7 + breath]);
     let nod = if crawl {
         -1.0
@@ -316,9 +330,8 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         ..Pose::HOME
     }
     .pitch(nod);
-    let level = p.role.level();
     if level.is_none_or(|l| (stages::show(l).helmet)(p.role)) {
-        part(Model::HEAD, head);
+        part(top, Model::HEAD, head);
     }
 
     for (i, s) in [(0., -1.), (1., 1.)] {
@@ -338,14 +351,19 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
             0.108 + lift,
         ];
         let (knee, ankle) = bend(hip, foot, 0.4, 0.4, [1., s * 0.18, 0.1]);
-        part(Model::THIGH, Pose::bone(hip, knee, [1., 0., 0.35]));
-        part(Model::SHIN, Pose::bone(knee, ankle, [1., 0., 0.1]));
+        part(legs, Model::THIGH, Pose::bone(hip, knee, [1., 0., 0.35]));
+        part(
+            shins[i as usize],
+            Model::SHIN,
+            Pose::bone(knee, ankle, [1., 0., 0.1]),
+        );
         let tip = if airborne || crawl {
             0.7
         } else {
             (-swing.cos()).max(0.) * 0.15 * pace + lift * 1.7
         };
         part(
+            shins[i as usize],
             Model::FOOT,
             Pose {
                 o: ankle,
@@ -365,6 +383,8 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         4 => (Pose::at(-0.06, 0.29, 1.44), [0.42, 0., -0.12]),
         5 | 6 => (Pose::at(0.36, 0.2, 1.16), [-0.02, -0.12, -0.04]),
         3 => (Pose::at(0.16, 0.17, 1.24), [0.56, 0., -0.08]),
+        CHAINSAW => (Pose::at(0.3, 0.12, 1.1), [0.3, 0., 0.24]),
+        FLAMER => (Pose::at(0.16, 0.17, 1.2), [0.36, 0., -0.12]),
         _ => (Pose::at(0.16, 0.17, 1.24), [0.5, 0., -0.07]),
     };
     let mut gun = gun;
@@ -380,19 +400,24 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
             gun_free(gun, [0.2, 0.36, 1.62 + pull]),
             gun_free(gun, [0.2, -0.36, 1.62 - pull]),
         ];
+    } else if cut.is_some() {
+        // Hanging from hands that have other worries.
+        gun = if cut == Some(1) {
+            Pose::at(0.2, 0.08, 0.8).pitch(-1.4)
+        } else {
+            Pose::at(0.22, 0.1, 1.42).pitch(1.3)
+        };
     } else if p.dead > 0 {
         // Clutched along the body, so it does not sink into the ground.
         gun = Pose::at(0.2, 0.08, 0.95).pitch(-1.4);
     }
     let armed = p.role.figure().gun;
-    if armed {
-        part(equipped(p.slot), gun);
-    }
+    let held = arms[0].of(gun);
     if p.load > 0 && !crawl {
         grips[1][2] -= 0.12 + 0.1 * (t * 9.).sin();
         grips[1][0] -= 0.14;
     }
-    for (s, grip) in [(1., grips[0]), (-1., grips[1])] {
+    for (s, grip, arm) in [(1., grips[0], arms[0]), (-1., grips[1], arms[1])] {
         let shoulder = body.point([-0.02, s * 0.335, 0.555]);
         let (elbow, hand) = bend(
             shoulder,
@@ -402,20 +427,39 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
             [-0.25, s * 0.75, -0.8],
         );
         part(
+            arm,
             Model::ARM,
             Pose::bone(shoulder, elbow, [0.1, s * 0.7, 0.75]),
         );
-        part(Model::FORE, Pose::bone(elbow, hand, [0.2, s * 0.5, 0.8]));
+        part(
+            arm,
+            Model::FORE,
+            Pose::bone(elbow, hand, [0.2, s * 0.5, 0.8]),
+        );
     }
     if p.flying || airborne && !p.chute {
         for s in [-1., 1.] {
-            part(Model::JET, body.of(Pose::at(-0.43, s * 0.17, 0.42)));
+            part(torso, Model::JET, body.of(Pose::at(-0.43, s * 0.17, 0.42)));
         }
     }
-    if let Some(level) = p.role.level() {
+    if armed {
+        let color = TEAM[p.team];
+        match p.slot {
+            CHAINSAW => heroes::chainsaw(m, &held, act.t, act.kick > 0., p.hero == LION, color),
+            FLAMER => {
+                heroes::flamer(m, &held, act.t, color);
+                heroes::tanks(m, &torso.of(body));
+            }
+            _ => m.model(equipped(p.slot), held, look),
+        }
+    }
+    if let Some(cut) = cut {
+        stumps(m, cut, &legs, &torso, &body, neck);
+    }
+    if let Some(level) = level {
         let mut kit = Kit {
             m,
-            root,
+            root: torso,
             head,
             body,
             size,
@@ -424,6 +468,152 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
             hurt: act.hurt > 0.3,
         };
         (stages::show(level).dress)(&mut kit, p);
+    }
+}
+/// Which of the four ways a chainsaw took this body apart: head, waist, arms or legs.
+pub(super) fn cut_of(p: &Player) -> Option<usize> {
+    let sawn = p.dead > 0 && p.hit_weapon == SAW && !p.tough();
+    sawn.then(|| {
+        let n = (p.id + p.deaths) as usize % 4;
+        // A stage's own creatures wear their heads and arms as costume.
+        if matches!(p.role, Role::Minion(_)) {
+            n | 1
+        } else {
+            n
+        }
+    })
+}
+/// Where each piece of a body belongs. They share one place until something cuts them.
+struct Pieces {
+    head: Pose,
+    torso: Pose,
+    arms: [Pose; 2],
+    legs: Pose,
+    shins: [Pose; 2],
+}
+impl Pieces {
+    fn whole(root: Pose) -> Self {
+        Self {
+            head: root,
+            torso: root,
+            arms: [root; 2],
+            legs: root,
+            shins: [root; 2],
+        }
+    }
+    /// The blade goes in slowly, the piece comes off, then the rest gives way.
+    fn carve(mut root: Pose, p: &Player, cut: usize, size: f32) -> Self {
+        let age = (RESPAWN - p.dead.min(RESPAWN)) as f32 / HZ as f32;
+        let along = pt(p.fall, 0.);
+        let across = pt(V(-p.fall.1, p.fall.0), 0.);
+        let at = [0.75, 0.7, 0.35, 0.65][cut];
+        let still = root;
+        if age < at + 0.4 {
+            let shake = (age * 73.).sin() * 0.035;
+            root.o = plus(root.o, times(across, shake));
+        }
+        let fall = |late: f32| {
+            let u = ((age - late) / 0.46).clamp(0., 1.);
+            u * u * std::f32::consts::FRAC_PI_2
+        };
+        // Legs left behind tip the other way.
+        let back = |r: Pose, a: f32| spin(r, r.o, p.fall, -a, [0., 0.16 * a.sin(), 0.]);
+        // How far something has dropped after `u` seconds, thrown up at `v`.
+        let drop = |u: f32, v: f32, room: f32| (v * u - 4.9 * u * u).max(-room);
+        let mut out;
+        let u = (age - at).max(0.);
+        match cut {
+            0 => {
+                let neck = root.point([0., 0., HIPS + 0.75]);
+                let room = (HIPS + 0.6) * size;
+                let go = u.min(0.95);
+                let mut shift = times(along, go * 1.5);
+                shift[1] = drop(u, 2.4, room);
+                out = Self::whole(topple(root, p, fall(1.2)));
+                out.head = spin(root, neck, p.fall, go * 8.6, shift);
+            }
+            1 => {
+                let hip = root.point([0., 0., HIPS]);
+                let tip = (u * 2.6).min(std::f32::consts::FRAC_PI_2);
+                let mut shift = times(along, (u * 1.4).min(0.55));
+                shift[1] = drop((u - 0.15).max(0.), 0., (HIPS - 0.3) * size);
+                out = Self::whole(spin(root, hip, p.fall, tip, shift));
+                let legs = back(root, fall(1.3));
+                (out.legs, out.shins) = (legs, [legs; 2]);
+            }
+            2 => {
+                out = Self::whole(topple(root, p, fall(1.2)));
+                for (i, s) in [(0, 1.), (1, -1.)] {
+                    let u = (age - at - 0.4 * i as f32).max(0.);
+                    if u > 0. {
+                        let joint = root.point([0., s * 0.34, HIPS + 0.55]);
+                        let away = norm(less(root.point([0., s, 0.]), root.o));
+                        let mut shift = times(away, u.min(0.7) * 1.1);
+                        shift[1] = drop(u, 1., (HIPS + 0.4) * size);
+                        out.arms[i] =
+                            spin(root, joint, V(away[0], away[2]), u.min(0.7) * 2.24, shift);
+                    }
+                }
+            }
+            _ => {
+                // Down onto what is left of the legs, then over.
+                let mut low = root;
+                // Lying down, the body rests on the ground again.
+                low.o[1] += drop(u, 0., 0.42 * size) * (1. - fall(1.15).sin());
+                out = Self::whole(topple(low, p, fall(1.15)));
+                out.shins = [0.85, 1.].map(|late| back(still, fall(late)));
+            }
+        }
+        out
+    }
+}
+/// Turn a pose towards `d` about a point in the world, then move it.
+fn spin(p: Pose, pivot: Pt, d: V, a: f32, shift: Pt) -> Pose {
+    let (sin, cos) = a.sin_cos();
+    let d = pt(d, 0.);
+    let turn = |v: Pt| {
+        let (along, up) = (dot(v, d), v[1]);
+        let mut out = plus(v, times(d, along * (cos - 1.) + up * sin));
+        out[1] = up * cos - along * sin;
+        out
+    };
+    Pose {
+        x: turn(p.x),
+        y: turn(p.y),
+        z: turn(p.z),
+        o: plus(plus(pivot, turn(less(p.o, pivot))), shift),
+    }
+}
+/// Raw ends where something used to be.
+fn stumps(m: &mut Mesh, cut: usize, legs: &Pose, torso: &Pose, body: &Pose, neck: Pt) {
+    const RED: u32 = 0xa30c14;
+    const BONE: u32 = 0xeee2cc;
+    let mut end = |root: &Pose, at: Pt, box_: Pt| {
+        comrade::slab(m, root, at, box_, RED);
+        comrade::slab(
+            m,
+            root,
+            at,
+            [box_[0] * 0.4, box_[1] * 0.35, box_[2] * 1.3],
+            BONE,
+        );
+    };
+    match cut {
+        0 => end(torso, plus(neck, [0., 0., 0.03]), [0.13, 0.14, 0.05]),
+        1 => {
+            end(legs, [0., 0., HIPS + 0.03], [0.26, 0.34, 0.06]);
+            end(torso, [0., 0., HIPS - 0.03], [0.26, 0.34, 0.06]);
+        }
+        2 => {
+            for s in [-1., 1.] {
+                end(torso, body.point([0., s * 0.29, 0.52]), [0.17, 0.08, 0.17]);
+            }
+        }
+        _ => {
+            for s in [-1., 1.] {
+                end(legs, [0.02, s * 0.14, 0.44], [0.18, 0.17, 0.06]);
+            }
+        }
     }
 }
 /// For dressing up the usual fighter. Places are x forward, y to its right and z up,
@@ -538,6 +728,12 @@ pub(super) fn pickup(m: &mut Mesh, d: &DropSite, t: f32) {
                 }
             }
             8 => draw(ROCKET, q, 0.68, 1.),
+            11 => {
+                let can = Pose::stand(q, 0.72, f).grow(SUPPLY);
+                comrade::slab(m, &can, [0., 0., 0.2], [0.44, 0.24, 0.5], 0xd23a1c);
+                comrade::slab(m, &can, [0., 0., 0.2], [0.3, 0.26, 0.1], 0xffd23c);
+                comrade::slab(m, &can, [0.12, 0., 0.5], [0.12, 0.12, 0.12], DARK);
+            }
             _ => {
                 for s in [-1., 1.] {
                     draw(GRN, q + f * (0.23 * s) + r * 0.03, 0.72, 1.7);
@@ -656,4 +852,12 @@ fn fighters_stand_on_the_ground_in_every_state() {
     p.down = 0;
     p.dead = 1;
     check(&p, -0.25, 1.3);
+    p.hit_weapon = SAW;
+    for id in 0..4 {
+        p.id = id;
+        p.dead = RESPAWN;
+        check(&p, -0.1, 2.1);
+        p.dead = 1;
+        check(&p, -0.3, 1.5);
+    }
 }

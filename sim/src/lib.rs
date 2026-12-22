@@ -51,13 +51,44 @@ pub const DROP_HEIGHT: f32 = 18.;
 pub const X: f32 = 34. * SCALE;
 pub const Z: f32 = 23. * SCALE;
 // Keep network IDs 2–6 stable for weapon effects.
-pub const WEAPONS: [&str; 5] = [
+pub const WEAPONS: [&str; 7] = [
     "Machine gun",
     "Shotgun",
     "Rocket launcher",
     "Grenade",
     "Air raid",
+    "Flamethrower",
+    "Chainsaw",
 ];
+/// Weapon slots, as in `Player.slot`. Slots start at 2.
+pub const FLAMER: u8 = 7;
+pub const CHAINSAW: u8 = 8;
+pub const LAST_SLOT: u8 = CHAINSAW;
+/// Slots with magazines and spare packs.
+pub const PACKED: [usize; 5] = [2, 3, 4, 5, FLAMER as usize];
+/// What these two leave in `Shot.kind` and `Player.hit_weapon`. The numbers in
+/// between belong to explosions and campaign attacks.
+pub const FLAME: u8 = 12;
+pub const SAW: u8 = 13;
+pub const FLAME_REACH: f32 = 8.5;
+pub const SAW_REACH: f32 = 3.4;
+/// How long someone keeps burning after the last lick of flame.
+pub const BURN: u32 = 4 * HZ;
+/// Looks to choose from. Zero is plain armor.
+pub const HEROES: [&str; 6] = [
+    "Rocket Baron",
+    "The Gadfly",
+    "Kettlebell",
+    "Fast Facts",
+    "Professor Lobster",
+    "El León",
+];
+/// The one in `HEROES`, counted from one, who starts with a chainsaw in hand.
+pub const LION: u8 = 6;
+/// Whether a hit throws the body apart.
+pub fn explosive(weapon: u8) -> bool {
+    (4..FLAME).contains(&weapon)
+}
 pub const STAMINA: u32 = 5 * HZ * 2;
 /// Health below this uses up a medkit.
 pub const HURT: i32 = 50;
@@ -71,7 +102,7 @@ pub const INVINCIBLE: u32 = 30 * HZ;
 pub const STAR_KIND: usize = 5;
 /// What a fallen player leaves behind in King of the Hill. Index in `LOOT`.
 pub const BAG_KIND: usize = 10;
-pub const LOOT: [&str; 11] = [
+pub const LOOT: [&str; 12] = [
     "Armor",
     "Medkit",
     "Overdrive",
@@ -83,8 +114,10 @@ pub const LOOT: [&str; 11] = [
     "Rocket",
     "Grenades",
     "Loot",
+    "Fuel",
 ];
-pub const MAGS: [u8; 7] = [0, 0, 45, 6, 1, 2, 0];
+/// The chainsaw never runs out, so its one round is never spent.
+pub const MAGS: [u8; 9] = [0, 0, 45, 6, 1, 2, 0, 60, 1];
 pub const TEAMS: [&str; 2] = ["Cobalt", "Amber"];
 #[derive(Default, Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct V(pub f32, pub f32);
@@ -464,6 +497,14 @@ pub struct Player {
     pub max: i32,
     #[serde(default)]
     pub role: Role,
+    /// A look from `HEROES`, counted from one.
+    #[serde(default)]
+    pub hero: u8,
+    /// Ticks left on fire, and who lit it.
+    #[serde(default)]
+    pub burn: u32,
+    #[serde(skip)]
+    pub lit_by: u32,
     /// Ticks left of walking at half speed.
     #[serde(default)]
     pub slow: u32,
@@ -501,9 +542,9 @@ pub struct Player {
     pub rapid: u32,
     pub load: u32,
     pub rescue: u32,
-    pub ammo: [u8; 7],
+    pub ammo: [u8; 9],
     pub moving: bool,
-    pub reserve: [u16; 7],
+    pub reserve: [u16; 9],
     pub stamina: u32,
     pub fuel: u32,
     pub flying: bool,
@@ -566,7 +607,7 @@ impl Score {
 pub struct Bag {
     pub armor: i32,
     /// Spare packs by weapon slot.
-    pub packs: [u16; 7],
+    pub packs: [u16; 9],
     pub raids: u8,
     pub medkits: u16,
 }
@@ -737,13 +778,14 @@ impl Player {
         if self.loaded(slot) {
             slot
         } else {
-            (2..=6).find(|&k| self.loaded(k)).unwrap_or(slot)
+            (2..=LAST_SLOT).find(|&k| self.loaded(k)).unwrap_or(slot)
         }
     }
     /// The next weapon with rounds, `step` places along and around the ends.
     pub fn cycle(&self, slot: u8, step: i32) -> u8 {
-        (1..5)
-            .map(|n| ((slot as i32 - 2 + step * n).rem_euclid(5) + 2) as u8)
+        let n = WEAPONS.len() as i32;
+        (1..n)
+            .map(|i| ((slot as i32 - 2 + step * i).rem_euclid(n) + 2) as u8)
             .find(|&k| self.loaded(k))
             .unwrap_or(slot)
     }
@@ -754,6 +796,14 @@ impl Player {
             self.kills,
             self.hp + self.armor,
         )
+    }
+    /// Too big to saw in half in one go.
+    pub fn tough(&self) -> bool {
+        matches!(self.role, Role::Boss(_) | Role::Elite(_) | Role::Target(_))
+    }
+    /// Blown to pieces, so there is no body to draw.
+    pub fn in_bits(&self) -> bool {
+        self.point_blank || explosive(self.hit_weapon)
     }
     /// Something to hold or collect. Shooting it does nothing.
     pub fn bulletproof(&self) -> bool {

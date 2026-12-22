@@ -12,6 +12,8 @@ fn waveform(k: usize, rate: f32) -> Vec<f32> {
         4 => (0.9, 64., 6., 0.62),
         5 => (0.29, 360., 25., 0.15),
         6 => (RAID_SECONDS, 640., 3., 0.07),
+        9 => (0.34, 70., 4., 0.),
+        10 => (0.3, 88., 2., 0.),
         _ => (1.15, 48., 4.8, 0.9),
     };
     let mut low = 0.;
@@ -77,6 +79,18 @@ fn waveform(k: usize, rate: f32) -> Vec<f32> {
                     + 0.46 * action(0.094)
                     + (low * 3. + 0.6 * (t * std::f32::consts::TAU * 47.).sin()) * (-t * 3.4).exp()
             }
+            // Flames roar. Each piece swells and fades, so a stream has no seams.
+            9 => {
+                let swell = (t / duration * std::f32::consts::PI).sin();
+                (low * 5. + mid * 0.9 + noise * 0.08) * swell * (0.8 + 0.2 * (t * 83.).sin())
+            }
+            // A two-stroke engine with the chain on top.
+            10 => {
+                let swell = (t / duration * std::f32::consts::PI).sin();
+                let saw = |hz: f32| 2. * (t * hz).fract() - 1.;
+                let rev = 96. + 14. * (t * 21.).sin();
+                (saw(rev) * 0.5 + saw(rev * 2.02) * 0.3 + mid * 0.5 + saw(1210.) * 0.1) * swell
+            }
             7 => body + snap + low * 2.6 * (-t * 3.).exp(),
             _ => body + snap + action(0.043) * 0.29,
         };
@@ -93,7 +107,7 @@ fn waveform(k: usize, rate: f32) -> Vec<f32> {
 impl Bank {
     pub fn new(ctx: &AudioContext) -> Option<Self> {
         let mut samples = vec![];
-        for k in 2..=8 {
+        for k in 2..=10 {
             let data = waveform(k, ctx.sample_rate());
             let buf = ctx
                 .create_buffer(1, data.len() as u32, ctx.sample_rate())
@@ -117,6 +131,7 @@ impl Bank {
                 }
                 let duration = match shot.kind {
                     2..=3 => 3,
+                    FLAME | SAW => 6,
                     4 => ((shot.p - shot.end).len() * 1.4) as u32 + 2,
                     5 => 42,
                     LOB | STRIKE | BEAM => shot.span,
@@ -146,6 +161,8 @@ impl Bank {
                     &self.samples[match shot.kind {
                         _ if raid => 6,
                         LOB | STRIKE | BEAM => 3,
+                        FLAME => 7,
+                        SAW => 8,
                         k => k as usize - 2,
                     }],
                 ));
@@ -180,7 +197,7 @@ impl Bank {
 }
 #[test]
 fn bounded_effects() {
-    for k in 2..=8 {
+    for k in 2..=10 {
         let pcm = waveform(k, 48000.);
         assert!(pcm.iter().all(|x| x.abs() < 1.));
         assert!(pcm.iter().any(|x| x.abs() > 0.1));
