@@ -1,0 +1,69 @@
+"""Record the kill-streak announcer into web/voice.
+
+The voice is synthetic and described in words, not cloned from anyone. The model is
+Qwen3-TTS VoiceDesign (Apache 2.0). Needs mlx-audio and ffmpeg:
+
+    python client/assets/announcer.py [model path] [line ...]
+"""
+import pathlib
+import subprocess
+import sys
+import tempfile
+import wave
+
+import mlx.core as mx
+import numpy as np
+from mlx_audio.tts.utils import load
+
+VOICE = (
+    "A huge, deep, gravelly male arcade announcer from an over-the-top nineties wrestling show. "
+    "He screams at the top of his lungs with ridiculous, cheesy excitement, stretching his vowels, "
+    "growling and laughing with delight. Extremely loud, theatrical and hyped."
+)
+# The number is the random seed of the chosen take: clear words, short, one matching voice.
+LINES = {
+    "2": (6, "Twoooo kills! Ohhh yeah!"),
+    "3": (2, "Threeee kills! Somebody call the cops!"),
+    "4": (1, "Fourrr kills! Oh, the humanity!"),
+    "5": (5, "¡Cinco! ¡VERGATARIO!"),  # Venezuelan for magnificent, said with pride.
+    "6": (8, "SIX kills! Absolutely disgusting!"),
+    "7": (7, "SEVEN kills! Are you even human?!"),
+    "8": (6, "EIGHT kills! Mamma mia!"),
+    "9": (3, "Niiiine kills! This is ridiculous!"),
+    "10": (1, "TEN KILLS! LEGENDARY!"),
+    "unstoppable": (1, "UNSTOPPABLE! Ha ha haaa!"),
+    "invincible": (6, "INVINCIBLLLE!"),
+}
+# Trim silence, pitch the voice down to a giant's, add weight, grit and a stadium echo, then level every line the same.
+FINISH = (
+    "silenceremove=start_periods=1:start_threshold=-42dB,areverse,"
+    "silenceremove=start_periods=1:start_threshold=-42dB,areverse,"
+    "asetrate=24000*0.8,aresample=44100,atempo=1.2,"
+    "bass=g=5:f=130,treble=g=3:f=3500,acompressor=threshold=-20dB:ratio=5:attack=3:release=80,"
+    "apad=pad_dur=0.4,aecho=0.85:0.75:70|150|290:0.28|0.18|0.10,"
+    "loudnorm=I=-13:TP=-1.5:LRA=7"
+)
+
+
+def main():
+    model = load(sys.argv[1] if len(sys.argv) > 1 else "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-8bit")
+    out = pathlib.Path(__file__).resolve().parents[2] / "web" / "voice"
+    out.mkdir(exist_ok=True)
+    for name in sys.argv[2:] or LINES:
+        seed, text = LINES[name]
+        mx.random.seed(seed)
+        parts = model.generate_voice_design(text, instruct=VOICE, language="Spanish" if name == "5" else "English", max_tokens=60)
+        audio = np.concatenate([np.array(p.audio) for p in parts])
+        with tempfile.NamedTemporaryFile(suffix=".wav") as raw:
+            with wave.open(raw.name, "wb") as w:
+                w.setparams((1, 2, model.sample_rate, 0, "NONE", ""))
+                w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-i", raw.name, "-af", FINISH, "-ar", "44100", "-ac", "1",
+                 "-b:a", "96k", str(out / f"{name}.mp3")],
+                check=True,
+            )
+        print(name, round(len(audio) / model.sample_rate, 2), "s")
+
+
+main()
