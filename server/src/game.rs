@@ -16,35 +16,6 @@ pub struct Game {
 fn wall(walls: &[Cover], p: V, d: V, max: f32) -> f32 {
     ray(walls, p, d, max, 0., 0.)
 }
-// Clip a ray against each cover footprint and test height across that interval.
-fn ray(walls: &[Cover], p: V, d: V, range: f32, h0: f32, h1: f32) -> f32 {
-    let mut max = range;
-    let slope = (h1 - h0) / range.max(0.001);
-    for &Cover(q, r, kind) in walls {
-        let mut lo = 0f32;
-        let mut hi = max;
-        for (a, b, c) in [(q.0 - p.0, r.0, d.0), (q.1 - p.1, r.1, d.1)] {
-            if c.abs() < 0.00001 {
-                if a.abs() > b {
-                    hi = -1.;
-                }
-            } else {
-                let (u, v) = ((a - b) / c, (a + b) / c);
-                lo = lo.max(u.min(v));
-                hi = hi.min(u.max(v));
-            }
-        }
-        if hi >= lo {
-            let clearance = roof_height(kind) - 1.13;
-            if h0 + slope * lo <= clearance {
-                max = lo
-            } else if slope < 0. && h0 + slope * hi <= clearance {
-                max = (clearance - h0) / slope
-            }
-        }
-    }
-    max
-}
 // Clear the player radius when descending immediately beside a wall.
 fn land(walls: &[Cover], a: &mut Player) {
     a.flying = false;
@@ -109,6 +80,25 @@ fn start_reload(a: &mut Player) {
     } else if a.load == 0 {
         a.load = RELOAD[k];
     }
+}
+/// Hand over a bag and say what was in it.
+fn plunder(a: &mut Player, bag: &Bag) -> String {
+    let mut list = vec![];
+    a.armor = a.armor.saturating_add(bag.armor);
+    if bag.armor > 0 {
+        list.push(format!("{} armor", bag.armor));
+    }
+    for k in 2..=5 {
+        a.reserve[k] = a.reserve[k].saturating_add(bag.packs[k]);
+        if bag.packs[k] > 0 {
+            list.push(format!("{} {}", bag.packs[k], LOOT[k + 4]));
+        }
+    }
+    a.ammo[6] = a.ammo[6].saturating_add(bag.raids);
+    if bag.raids > 0 {
+        list.push(format!("{} {}", bag.raids, LOOT[4]));
+    }
+    list.join(" · ")
 }
 /// Put a downed player back on their feet.
 fn get_up(a: &mut Player) {
@@ -245,8 +235,7 @@ impl Game {
                         p: if mall { p * side } else { V(side * p.0, p.1) },
                         kind,
                         timer: 0,
-                        owner: 0,
-                        until: 0,
+                        ..Default::default()
                     });
                 }
             }
@@ -279,8 +268,7 @@ impl Game {
                         p: V(side * x, z) * scale,
                         kind,
                         timer: 0,
-                        owner: 0,
-                        until: 0,
+                        ..Default::default()
                     });
                 }
             }
@@ -532,6 +520,9 @@ impl Game {
         v.hp = 0;
         v.down = 0;
         let name = v.name.clone();
+        if self.s.hill {
+            self.spill(i);
+        }
         if by == 0 {
             self.news(format!("ZONE × {name}"));
             return;
@@ -562,22 +553,9 @@ impl Game {
     }
     /// Drop a star for one player on open ground near `spot`.
     fn star(&mut self, owner: u32, spot: V) {
-        let zone = self.s.hill.then(|| self.s.zone());
-        let open = |p: V| {
-            zone.is_none_or(|z| p.0.abs() < z.0 - 1. && p.1.abs() < z.1 - 1.)
-                && (p - p.bounded(self.s.hill)).len() < 0.001
-                && self.walls.iter().all(|&Cover(q, r, _)| {
-                    (p.0 - q.0).abs() > r.0 + 0.6 || (p.1 - q.1).abs() > r.1 + 0.6
-                })
+        let Some(p) = self.clearing(spot, true) else {
+            return;
         };
-        let place = (0..90)
-            .flat_map(|ring| {
-                (0..16).map(move |i| {
-                    spot + V(ring as f32 * 0.6, 0.).rot(i as f32 * std::f32::consts::TAU / 16.)
-                })
-            })
-            .find(|&p| open(p));
-        let Some(p) = place else { return };
         // One star at a time. A new one replaces the old.
         self.s.drops.retain(|d| d.owner != owner);
         self.s.drops.push(DropSite {
@@ -586,7 +564,55 @@ impl Game {
             timer: 0,
             owner,
             until: self.s.tick + STAR,
+            ..Default::default()
         });
+    }
+    /// The nearest open ground to `spot`, clear of stars and bags already there.
+    fn clearing(&self, spot: V, safe: bool) -> Option<V> {
+        let zone = (safe && self.s.hill).then(|| self.s.zone());
+        let open = |p: V| {
+            zone.is_none_or(|z| p.0.abs() < z.0 - 1. && p.1.abs() < z.1 - 1.)
+                && (p - p.bounded(self.s.hill)).len() < 0.001
+                && self.walls.iter().all(|&Cover(q, r, _)| {
+                    (p.0 - q.0).abs() > r.0 + 0.6 || (p.1 - q.1).abs() > r.1 + 0.6
+                })
+                && self
+                    .s
+                    .drops
+                    .iter()
+                    .all(|d| !matches!(d.kind, STAR_KIND | BAG_KIND) || (d.p - p).len() > 1.2)
+        };
+        (0..90)
+            .flat_map(|ring| {
+                (0..16).map(move |i| {
+                    spot + V(ring as f32 * 0.6, 0.).rot(i as f32 * std::f32::consts::TAU / 16.)
+                })
+            })
+            .find(|&p| open(p))
+    }
+    /// Leave everything the player at `i` was carrying where they fell.
+    fn spill(&mut self, i: usize) {
+        let v = &self.s.players[i];
+        let mut packs = v.reserve;
+        // A magazine they had started counts as a pack.
+        for k in 2..=5 {
+            packs[k] += u16::from(v.ammo[k] > 0);
+        }
+        // Nobody finds an empty bag.
+        packs[2] = packs[2].max(1);
+        let bag = Bag {
+            armor: v.armor,
+            packs,
+            raids: v.ammo[6],
+        };
+        if let Some(p) = self.clearing(v.p, false) {
+            self.s.drops.push(DropSite {
+                p,
+                kind: BAG_KIND,
+                bag,
+                ..Default::default()
+            });
+        }
     }
     fn damage(
         &mut self,
@@ -978,6 +1004,9 @@ impl Game {
         if a.flying {
             a.fuel -= 1;
         }
+        if !a.haul.is_empty() && s.tick >= a.haul_until {
+            a.haul.clear();
+        }
         let old_height = a.height;
         let floor = surface(&self.walls, a.p);
         let target = if a.flying { ALTITUDE } else { floor };
@@ -1060,11 +1089,11 @@ impl Game {
             if a.bloody_steps > 0 && s.tick < a.wet_until {
                 let travel = pos - a.p;
                 a.stride += travel.len();
-                if a.stride >= 0.84 {
-                    a.stride -= 0.84;
+                if a.stride >= 0.7 {
+                    a.stride -= 0.7;
                     a.left_foot = !a.left_foot;
                     let dir = travel.unit();
-                    let foot = pos + V(-dir.1, dir.0) * if a.left_foot { 0.19 } else { -0.19 };
+                    let foot = pos + V(-dir.1, dir.0) * if a.left_foot { 0.13 } else { -0.13 };
                     if surface(&self.walls, foot) == floor {
                         Arc::make_mut(&mut self.stains).push(Stain {
                             print: a.bloody_steps,
@@ -1109,6 +1138,11 @@ impl Game {
                         d.until = s.tick;
                     }
                     k @ 6..=9 => a.reserve[k - 4] += 1,
+                    BAG_KIND => {
+                        a.haul = plunder(a, &d.bag);
+                        a.haul_until = s.tick + 4 * HZ;
+                        d.until = s.tick;
+                    }
                     _ => continue,
                 }
                 d.timer = if d.kind == 4 { 45 * HZ } else { 18 * HZ };
@@ -1291,10 +1325,12 @@ mod tests {
             for n in 1..=4 {
                 g.kill(1, 1);
                 assert_eq!(g.s.players[0].streak, n);
-                assert!(g.s.drops.is_empty());
+                assert_eq!(g.s.drops.len(), usize::from(hill), "only loot");
+                g.s.drops.clear();
                 g.s.players[1].dead = 0;
             }
             g.kill(1, 1);
+            g.s.drops.retain(|d| d.kind != BAG_KIND);
             assert_eq!(g.s.drops.len(), 1);
             let star = g.s.drops[0].p;
             assert!(g.s.drops[0].kind == STAR_KIND && g.s.drops[0].owner == 1);
@@ -1320,6 +1356,48 @@ mod tests {
             assert!(g.s.players[0].dead > 0);
             assert_eq!(g.s.players[0].streak, 0);
         }
+    }
+    #[test]
+    fn the_fallen_leave_loot_in_king_of_the_hill() {
+        let mut g = trio();
+        g.s.drops.clear();
+        g.kill(1, 1);
+        assert!(g.s.drops.is_empty(), "teams respawn with their gear");
+
+        g.s.hill = true;
+        g.s.players[1].dead = 0;
+        let v = &mut g.s.players[2];
+        v.armor = 40;
+        v.ammo = [0, 0, 12, 0, 1, 0, 2];
+        v.reserve = [0, 0, 3, 1, 0, 0, 0];
+        // Even someone who fell on a roof leaves loot within reach.
+        let roof = g.walls.iter().find(|c| c.2 == 8).unwrap().0;
+        v.p = roof;
+        g.kill(2, 0);
+        assert_eq!(g.s.drops.len(), 1);
+        let at = g.s.drops[0].p;
+        assert!(surface(&g.walls, at) == 0. && (at - roof).len() < 4.);
+
+        let a = &mut g.s.players[0];
+        (a.p, a.down, a.hp) = (at, BLEED, 35);
+        let (ammo, reserve) = (a.ammo, a.reserve);
+        g.tick();
+        let a = &g.s.players[0];
+        assert_eq!((a.armor, a.down), (40, 0), "loot gets you up too");
+        assert_eq!(a.ammo[6], ammo[6] + 2);
+        for (k, n) in [(2, 4), (3, 1), (4, 1), (5, 0)] {
+            assert_eq!(a.reserve[k], reserve[k] + n, "slot {k}");
+        }
+        assert_eq!(
+            a.haul,
+            "40 armor · 4 MG ammo · 1 Shotgun shells · 1 Rocket · 2 Air raid"
+        );
+        g.tick();
+        assert!(g.s.drops.is_empty(), "one bag, one looter");
+        for _ in 0..4 * HZ {
+            g.tick();
+        }
+        assert!(g.s.players[0].haul.is_empty());
     }
     #[test]
     fn stars_expire_and_never_go_to_bots() {

@@ -61,7 +61,9 @@ pub const STAR: u32 = 30 * HZ;
 pub const INVINCIBLE: u32 = 30 * HZ;
 /// Index of the star in `LOOT`.
 pub const STAR_KIND: usize = 5;
-pub const LOOT: [&str; 10] = [
+/// What a fallen player leaves behind in King of the Hill. Index in `LOOT`.
+pub const BAG_KIND: usize = 10;
+pub const LOOT: [&str; 11] = [
     "Armor",
     "Medkit",
     "Overdrive",
@@ -72,6 +74,7 @@ pub const LOOT: [&str; 10] = [
     "Shotgun shells",
     "Rocket",
     "Grenades",
+    "Loot",
 ];
 pub const MAGS: [u8; 7] = [0, 0, 45, 6, 1, 2, 0];
 pub const TEAMS: [&str; 2] = ["Cobalt", "Amber"];
@@ -171,6 +174,36 @@ pub fn surface(walls: &[Cover], p: V) -> f32 {
             (delta.0.abs() <= r.0 && delta.1.abs() <= r.1).then(|| roof_height(k))
         })
         .fold(0., f32::max)
+}
+/// How far a shot gets from `p` towards `d`. Clips against each cover footprint
+/// and tests the height across that interval.
+pub fn ray(walls: &[Cover], p: V, d: V, range: f32, h0: f32, h1: f32) -> f32 {
+    let mut max = range;
+    let slope = (h1 - h0) / range.max(0.001);
+    for &Cover(q, r, kind) in walls {
+        let mut lo = 0f32;
+        let mut hi = max;
+        for (a, b, c) in [(q.0 - p.0, r.0, d.0), (q.1 - p.1, r.1, d.1)] {
+            if c.abs() < 0.00001 {
+                if a.abs() > b {
+                    hi = -1.;
+                }
+            } else {
+                let (u, v) = ((a - b) / c, (a + b) / c);
+                lo = lo.max(u.min(v));
+                hi = hi.min(u.max(v));
+            }
+        }
+        if hi >= lo {
+            let clearance = roof_height(kind) - 1.13;
+            if h0 + slope * lo <= clearance {
+                max = lo
+            } else if slope < 0. && h0 + slope * hi <= clearance {
+                max = (clearance - h0) / slope
+            }
+        }
+    }
+    max
 }
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Stain {
@@ -473,6 +506,11 @@ pub struct Player {
     pub hurt: u32,
     #[serde(default)]
     pub point_blank: bool,
+    /// What the last bag held, shown to whoever took it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub haul: String,
+    #[serde(skip)]
+    pub haul_until: u32,
     #[serde(skip)]
     pub rest: u32,
     #[serde(skip)]
@@ -498,7 +536,15 @@ impl Score {
         self.kills * 100 + self.saves * 25
     }
 }
-#[derive(Clone, Copy, Serialize, Deserialize)]
+/// Everything a fallen player was carrying.
+#[derive(Clone, Copy, Default)]
+pub struct Bag {
+    pub armor: i32,
+    /// Spare packs by weapon slot.
+    pub packs: [u16; 7],
+    pub raids: u8,
+}
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
 pub struct DropSite {
     pub p: V,
     pub kind: usize,
@@ -509,6 +555,8 @@ pub struct DropSite {
     /// Tick when an unclaimed star vanishes. Zero is never.
     #[serde(default)]
     pub until: u32,
+    #[serde(skip)]
+    pub bag: Bag,
 }
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Shot {
