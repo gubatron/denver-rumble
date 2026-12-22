@@ -150,6 +150,7 @@ impl Touch {
                 let v = p.p - me.p;
                 let d = v.len();
                 p.opponent(me.id, me.team, s.hill)
+                    && !p.bulletproof()
                     && d < SIGHT
                     && ray(walls, me.p, v.unit(), d, me.height, p.height) >= d
             })
@@ -223,6 +224,17 @@ mod tests {
     fn push(t: &mut Touch, way: V, far: f32) {
         t.press(7, V(600., 200.), false, 0.);
         t.drag(7, V(600., 200.) + screen(way, 0.).unit() * (50. * far), 50.);
+    }
+    #[test]
+    fn thumbs_ignore_what_cannot_be_hurt() {
+        let (mut s, me) = field(&[V(3., 0.), V(6., 0.)]);
+        let mut t = Touch::default();
+        t.press(7, V(600., 200.), false, 0.);
+        assert_eq!(t.target(&s, &[], &me, 2).0, 3.);
+        s.players[1].role = Role::Target(Level::Underground);
+        assert_eq!(t.target(&s, &[], &me, 2).0, 3., "targets to smash count");
+        s.players[1].safe = 9;
+        assert_eq!(t.target(&s, &[], &me, 2).0, 6.);
     }
     #[test]
     fn a_tap_shoots_the_nearest_enemy_in_the_open() {

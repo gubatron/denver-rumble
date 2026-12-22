@@ -178,6 +178,34 @@ fn show_mode(hill: bool) {
         );
     }
 }
+/// How far up the screen to look so that a boss close by is not behind the score.
+/// Never so far that the player loses sight of what is below. Up is negative.
+fn lean(s: &State, me: &Player, tall: f32) -> f32 {
+    let bosses = s.players.iter().filter(|b| b.role.is_boss() && b.dead == 0);
+    let near = bosses
+        .filter(|b| (b.p - me.p).len() < 15.)
+        .min_by(|a, b| (a.p - me.p).len().total_cmp(&(b.p - me.p).len()));
+    near.map_or(0., |b| {
+        let top = screen(b.p - me.p, b.height + b.role.figure().tall).1;
+        (top + tall * 0.3).clamp(-tall * 0.22, 0.)
+    })
+}
+#[test]
+fn the_camera_leans_towards_a_boss_above_only() {
+    let me = Player::default();
+    let mut s = State::default();
+    assert_eq!(lean(&s, &me, 20.), 0.);
+    s.players.push(Player {
+        role: Role::Boss(Level::Zoo),
+        p: unproject(V(0., -7.)),
+        ..Default::default()
+    });
+    assert!(lean(&s, &me, 20.) < -1. && lean(&s, &me, 20.) >= -4.4);
+    s.players[0].p = unproject(V(0., 7.));
+    assert_eq!(lean(&s, &me, 20.), 0.);
+    s.players[0].p = V(40., 0.);
+    assert_eq!(lean(&s, &me, 20.), 0.);
+}
 /// What the action in a campaign is called when it changes.
 fn cue(c: &Coop, level: Level) -> Option<String> {
     let here = stage(level);
@@ -398,6 +426,8 @@ struct Client {
     /// Wheel travel so far and when it last moved, then when it last changed weapons.
     wheeled: (f32, f32),
     swapped: f32,
+    /// How far the camera has moved up to show a boss, and when.
+    leaned: (f32, f32),
     muted: bool,
     audio: Option<AudioContext>,
     bank: Option<sound::Bank>,
@@ -954,6 +984,9 @@ impl Client {
         let unit = s.plan().1;
         let span = if me.is_none() { span / unit } else { span };
         self.span = self.wh * (1. / span);
+        let want = me.map_or(0., |p| lean(&s, p, self.span.1));
+        let ease = 1. - (-3. * (t - self.leaned.1).clamp(0., 0.1)).exp();
+        self.leaned = (self.leaned.0 + (want - self.leaned.0) * ease, t);
         self.cam = if let Some(p) = me {
             if s.hill && p.dead > 0 {
                 s.players.iter().find(|a| a.dead == 0).map_or(p.p, |a| a.p)
@@ -961,7 +994,7 @@ impl Client {
                 if p.chute || p.aboard {
                     p.p + unproject(V(0., -p.height * C * 0.67))
                 } else {
-                    p.p
+                    p.p + unproject(V(0., self.leaned.0))
                 }
             }
         } else {
@@ -1420,7 +1453,7 @@ impl Client {
                 let wait = c.until.saturating_sub(s.tick).div_ceil(HZ);
                 if c.phase == Phase::Won {
                     format!(
-                        "{} IS FREE · {} · CAMP IN {wait}s",
+                        "{} IS FREE<i>{}</i><i>Camp in {wait}s</i>",
                         s.level.name(),
                         stage(s.level).won
                     )
@@ -1604,6 +1637,7 @@ pub fn start() -> Result<(), JsValue> {
         zoom: 1.,
         wheeled: (0., 0.),
         swapped: 0.,
+        leaned: (0., 0.),
         slot: 2,
         ..Default::default()
     }));

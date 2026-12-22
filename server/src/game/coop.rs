@@ -90,7 +90,7 @@ impl Game {
         let live = |p: &&Player| p.team == 1 && p.dead == 0;
         self.s.players.iter().filter(live).count()
     }
-    fn count(&self, which: fn(Role) -> bool) -> usize {
+    pub(super) fn count(&self, which: fn(Role) -> bool) -> usize {
         let live = |p: &&Player| which(p.role) && p.dead == 0;
         self.s.players.iter().filter(live).count()
     }
@@ -200,6 +200,9 @@ impl Game {
     pub(super) fn direct(&mut self) {
         // Scripted enemies skip the usual update, so their bodies fade here.
         for p in &mut self.s.players {
+            if p.role.figure().scripted {
+                p.cooldown = p.cooldown.saturating_sub(1);
+            }
             if p.role.figure().scripted && p.dead > 1 {
                 p.dead -= 1;
             }
@@ -258,7 +261,11 @@ impl Game {
                         for &spot in here.targets {
                             let at = spot * SCALE;
                             let p = self.clearing(at, false).unwrap_or(at);
-                            self.send_in(Role::Target(level), here.target.name, p, 0.);
+                            let i = self.send_in(Role::Target(level), here.target.name, p, 0.);
+                            // Only bullets can end a smash. Cover the pause before it counts.
+                            if here.goal != Goal::Smash {
+                                self.s.players[i].safe = 3 * HZ;
+                            }
                         }
                     }
                 }
@@ -832,6 +839,47 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn targets_to_hold_or_collect_cannot_be_shot() {
+        for (n, &level) in CAMPAIGN.iter().enumerate() {
+            if stage(level).goal == Goal::Smash {
+                continue;
+            }
+            let (mut g, ids) = squad(1);
+            g.travel(ids[0], n);
+            g.begin(ids[0]);
+            for _ in 0..200 * HZ {
+                if phase(&g) == Phase::Objective {
+                    break;
+                }
+                clear(&mut g);
+                run(&mut g, 1);
+            }
+            for _ in 0..4 * HZ {
+                for i in 0..g.s.players.len() {
+                    if g.s.players[i].role.is_target() {
+                        // Nobody collects while down, so only the shots could finish it.
+                        g.s.players[0].down = LAST_STAND;
+                        g.damage(i, ids[0], 0, 999, false, V(1., 0.), 2);
+                        assert_eq!(g.s.players[i].dead, 0, "{level:?}");
+                    }
+                }
+                run(&mut g, 1);
+            }
+        }
+    }
+    #[test]
+    fn scripted_enemies_can_strike_up_close_more_than_once() {
+        let (mut g, _) = squad(1);
+        let scripted = stage(Level::RedRocks).boss;
+        assert!(scripted.scripted);
+        let i = g.send_in(Role::Boss(Level::RedRocks), "Foe", V(9., 0.), 0.);
+        g.s.players[i].cooldown = 3;
+        for _ in 0..3 {
+            g.direct();
+        }
+        assert_eq!(g.s.players[i].cooldown, 0);
     }
     #[test]
     fn a_strike_hits_inside_only_and_slows() {

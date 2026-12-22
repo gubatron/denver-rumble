@@ -872,7 +872,7 @@ impl Game {
                 continue;
             }
             // Campaign enemies leave the wounded to their friends.
-            if self.s.coop.is_some() && t.down > 0 {
+            if self.s.coop.is_some() && (t.down > 0 || t.bulletproof()) {
                 continue;
             }
             let v = t.p - p;

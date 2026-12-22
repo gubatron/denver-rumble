@@ -426,7 +426,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         (stages::show(level).dress)(&mut kit, p);
     }
 }
-/// For dressing up the usual fighter. Places are x forward, y to its left and z up,
+/// For dressing up the usual fighter. Places are x forward, y to its right and z up,
 /// in the space of the part they hang on. The fighter is about 2.1 tall before scaling.
 pub(super) struct Kit<'a> {
     pub m: &'a mut Mesh,

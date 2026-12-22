@@ -755,6 +755,10 @@ impl Player {
             self.hp + self.armor,
         )
     }
+    /// Something to hold or collect. Shooting it does nothing.
+    pub fn bulletproof(&self) -> bool {
+        self.role.is_target() && self.safe > 0
+    }
     pub fn opponent(&self, owner: u32, team: usize, hill: bool) -> bool {
         self.id != owner
             && (hill || self.team != team)

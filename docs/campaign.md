@@ -6,11 +6,11 @@ The woke mind virus has taken over Denver, and a squad of Independent Patriots i
 
 The tone is a tall tale: every conspiracy theory about Denver turns out to be true. Bosses are invented characters, never real people. Local legends are folklore, and they are marked as such below. "Invented" means we found no legend for that place and made one up.
 
-Each stage: three waves, one objective, then the boss. More players meet bigger crowds (+25% each) and tougher bosses (+75% each).
+Each stage: three waves with a mini-boss in the last one, one objective, then the boss. The host can pick any stage in the waiting room. Each stage lives in three files of the same name: who is there (`sim/src/stages`), how the boss fights (`server/src/game/stages`) and how it looks (`client/src/render/stages`). More players meet bigger crowds (+25% each) and tougher bosses (+75% each).
 
-| # | Stage | Boss | Local lore to use |
+| # | Stage | Boss | Local lore |
 |---|---|---|---|
-| 1 | Red Rocks (**playable**) | DJ Marx | Legend: the Hatchet Lady, a headless ghost with a bloody hatchet, is the mini-boss. A grouchy bearded miner with a bottle also haunts the place [1] |
+| 1 | Red Rocks | DJ Marx | Legend: the Hatchet Lady, a headless ghost with a bloody hatchet, is the mini-boss. A grouchy bearded miner with a bottle also haunts the place [1] |
 | 2 | Casa Bonita | Comrade Sopapilla | Black Bart's Cave is a "haunted tunnel" inside the restaurant [2]. Staff and guests tell ghost stories [3] |
 | 3 | Tennyson Street | The Zoning Board | Legend: Mary Elitch Long and Helen Bonfils haunt the Elitch Theatre at 38th and Tennyson [4] |
 | 4 | Meow Wolf | The Lived Experience | The exhibit's own story has memory storms and memories used as money. Theirs, so only wink at it [5] |

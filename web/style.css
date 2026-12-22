@@ -76,6 +76,7 @@ aside{position:absolute;right:5vw;bottom:6vh;text-align:right;font:normal 44px/1
 .health i{background:currentColor}
 
 .leader{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);padding:22px 26px;max-height:94vh;overflow:auto;background:#091119f2;border-radius:10px;text-align:center;white-space:nowrap;text-shadow:none}
+.leader i{display:block;font:400 19px/1.35 Arial,sans-serif;white-space:normal;max-width:min(560px,84vw);margin:6px auto}
 .leader b{display:block;font:normal 34px var(--display)}
 table{width:100%;text-align:left;font-size:17px}td,th{padding:4px 12px}
 .leader:has(tr:nth-child(19)) td{padding:1px 10px;font-size:min(2.1vh,17px)}

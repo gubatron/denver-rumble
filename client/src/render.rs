@@ -558,7 +558,8 @@ impl Render {
             if s.hill && p.dead == 1 {
                 continue;
             }
-            if p.dead > 0 && (p.point_blank || p.hit_weapon >= 4) {
+            // Blown to pieces, except a boss, who always gets to fall.
+            if p.dead > 0 && !p.role.is_boss() && (p.point_blank || p.hit_weapon >= 4) {
                 continue;
             }
             if p.role.is_target() && p.dead > 0 {
@@ -602,7 +603,8 @@ impl Render {
             (stages::show(s.level).scene)(m, puffs, s, t);
         }
         for b in &s.shots {
-            if b.kind != SHOCKWAVE
+            // Rings and lanes can cross the screen from far outside it.
+            if !matches!(b.kind, SHOCKWAVE | BEAM)
                 && !visible(b.end, RAID_RADIUS)
                 && (b.kind >= 5 || !visible(b.p, 30.))
             {
