@@ -8,19 +8,19 @@ A 25v25 isometric shooter for desktop browsers. Rust runs the authoritative matc
 
 When the lobby is empty, use **Next Arena** on the title screen to preview a map. The first player to deploy sets the arena. Players joining later enter the same match. After each played round the server advances through the fifteen arenas in the order below.
 
-The nine arenas from Cheesman Park on are built twice: a small one for Team Deathmatch and a huge one, five times the ground, for King of the Hill. In the first six, King of the Hill stretches the small arena.
+Every arena is built twice: a small one for Team Deathmatch and a huge one, five times the ground, for King of the Hill.
 
-**16th St Mall** opens the rotation. Teams approach from the upper left and lower right along the shuttle lanes. Use the kiosks, parked buses and cross street to flank.
+**16th St Mall** opens the rotation. Teams approach from the upper left and lower right along the shuttle lanes. Use the kiosks, parked buses and cross street to flank. King of the Hill opens up several blocks around the Daniels & Fisher Tower, with Skyline Park, the Paramount Theatre, light rail on the cross streets and alleys behind the shops.
 
-**Union Station** is a stylized version of downtown Denver facing the historic station across a pedestrian plaza. Take cover behind the kiosks, fly onto a planter or cross Wynkoop Street between the parked cars.
+**Union Station** is a stylized version of downtown Denver facing the historic station across a pedestrian plaza. Take cover behind the kiosks, fly onto a planter or cross Wynkoop Street between the parked cars. King of the Hill opens up the whole station district, with trains under the white canopy behind the hall, the bridge landing and light rail to the west, the bus concourse and 17th Street gardens to the east, and LoDo's brick warehouses and rooftop bars across the street.
 
-**Coors Field** takes place outside the home plate gates. Play the open baseball diamond or use the ticket counters and parked cars along the street.
+**Coors Field** takes place outside the home plate gates. Play the open baseball diamond or use the ticket counters and parked cars along the street. King of the Hill moves inside the ballpark, from the diamond, dugouts and purple mile-high seats to the bullpens, the rock garden, McGregor Square and the bars on Blake Street.
 
-**Red Rocks** brings the action to the amphitheatre near Morrison. Fly onto the stage, take cover behind speaker stacks, or cross the rows of benches between the sandstone formations.
+**Red Rocks** brings the action to the amphitheatre near Morrison. Fly onto the stage, take cover behind speaker stacks, or cross the rows of benches between the sandstone formations. King of the Hill opens up the whole park: Ship Rock and Creation Rock tower over the rows, with tour trucks backstage, the Trading Post, a tailgate car park, the tracks of Dinosaur Ridge and trails where mule deer graze.
 
-**Wash Park** has long sight lines across the Big Field. Volleyball nets mark the courts and do not block movement or shots. Picnic tables, shade tents and trees provide cover around the edges.
+**Wash Park** has long sight lines across the Big Field. Volleyball nets mark the courts and do not block movement or shots. Picnic tables, shade tents and trees provide cover around the edges. King of the Hill opens up the whole park, from the white boathouse and pedal boats on Smith Lake to the tennis courts, bowling greens, flower gardens and the bungalows along Downing Street.
 
-**Meow Wolf** takes place at Convergence Station in Denver. Flank around the stepped exterior or fight between the highway supports. The elevated roads and moving cars, buses and trucks fade near your player. Traffic is scenery.
+**Meow Wolf** takes place at Convergence Station in Denver. Flank around the stepped exterior or fight between the highway supports. The elevated roads and moving cars, buses and trucks fade near your player. Traffic is scenery. In King of the Hill, four alien worlds spill into the streets around the building: an ice cathedral, a neon alley city, a glowing mushroom lagoon and a cosmic junkyard.
 
 **Cheesman Park** is fought around the white marble pavilion at dusk. Fly onto its terrace to fire over the balustrade, push along the hedges beside the long pool, or flank on the curving park drive. King of the Hill opens up the neighborhood, from the Botanic Gardens conservatory and Capitol Hill mansions to a playground and a Pride stage. The park was once a cemetery, so watch for sunken patches in the grass and a few graves that nobody closed.
 
@@ -97,7 +97,7 @@ Gunshots leave directional marks, while explosive eliminations scatter stylized 
 
 ## Code
 
-- sim — shared arena collision geometry (`arenas/` holds one small and one huge layout per newer arena, with scenery to match in `client/src/render/arenas/`), constants, wire types, scoring and win rules.
+- sim — shared arena collision geometry (`arenas/` holds the layouts, one small and one huge file per arena except for the first six small ones, which live in `lib.rs`, with scenery to match in `client/src/render/arenas/`), constants, wire types, scoring and win rules.
 - server — Axum WebSockets at /ws. One authoritative 30 Hz simulation. The server accepts input intent, resolves movement, hits, pickups, timers, bots and scores, and broadcasts JSON snapshots at 15 Hz during play. Slow clients skip obsolete snapshots.
 - client — Rust compiled to WebAssembly. WebGL 2 renderer styled as a tabletop miniature, isometric camera, interpolation, DOM HUD and Web Audio. `render/gpu.rs` runs the frame: sun shadow map, physically based lighting with up to 24 point lights into a multisampled HDR target, ambient occlusion, soft particles, tilt-shift lens blur, bloom and a filmic grade. Shaders live in `render/shaders`, time of day and lights per arena in `render/light.rs`. Fighters are jointed models posed twelve times a second, like stop-motion. A slow machine first loses resolution, then anti-aliasing, occlusion and lens blur. `music.rs` synthesizes each note, then Web Audio adds reverb, echo, sidechain and compression. HTML/CSS supply the page shell and styling. The only JS is WebAssembly loading and generated bindings.
 - web/pkg — generated by run.sh, ignored by Git.
