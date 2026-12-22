@@ -1,9 +1,10 @@
 mod music;
 mod render;
 mod sound;
+mod touch;
 mod voice;
-use relay_sim::*;
 use render::*;
+use relay_sim::*;
 use std::{cell::RefCell, collections::HashSet, fmt::Write, rc::Rc};
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::*;
@@ -65,7 +66,7 @@ fn pointed_enemy<'a>(s: &'a State, me: &Player, cam: V, delta: V) -> Option<&'a 
             continue;
         }
         let crawling = p.down > 0;
-        let error = delta - screen(p.p - cam, p.height + if crawling { 0.38 } else { 1.06 });
+        let error = delta - screen(p.p - cam, p.height + if crawling { 0.3 } else { 0.95 });
         let (x, y) = if crawling { (1.03, 0.53) } else { (0.68, 0.92) };
         let score = (error.0 / x).powi(2) + (error.1 / y).powi(2);
         if score < best {
@@ -119,6 +120,30 @@ fn el(id: &str) -> HtmlElement {
         .get_element_by_id(id)
         .unwrap()
         .unchecked_into()
+}
+fn root() -> Element {
+    win().document().unwrap().document_element().unwrap()
+}
+/// Call a browser method that may be missing or refuse, and carry on either way.
+fn attempt(on: &JsValue, name: &str, with: &JsValue) -> Option<js_sys::Promise> {
+    let f = js_sys::Reflect::get(on, &name.into()).ok()?;
+    let promise = f.dyn_ref::<js_sys::Function>()?.call1(on, with).ok()?;
+    let promise = promise.dyn_into::<js_sys::Promise>().ok()?;
+    let ignore = Closure::once_into_js(|| {});
+    let _ = js_sys::Reflect::get(&promise, &"catch".into())
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+        .and_then(|f| f.call1(&promise, &ignore).ok());
+    Some(promise)
+}
+/// Phones hide their address bar and turn sideways, where they allow it.
+fn fill_screen() {
+    attempt(&root(), "requestFullscreen", &JsValue::UNDEFINED);
+    if let Ok(o) = js_sys::Reflect::get(&win(), &"screen".into())
+        .and_then(|s| js_sys::Reflect::get(&s, &"orientation".into()))
+    {
+        attempt(&o, "lock", &"landscape".into());
+    }
 }
 fn html(id: &str, v: &str) {
     el(id).set_inner_html(v)
@@ -281,6 +306,10 @@ struct Client {
     trails: Vec<Trail>,
     mists: Vec<Mist>,
     charted: Option<(Level, bool)>,
+    walls: Vec<Cover>,
+    touch: touch::Touch,
+    /// Words on the jet button.
+    lift: &'static str,
     master: Option<DynamicsCompressorNode>,
     received: f32,
     keys: HashSet<String>,
@@ -346,6 +375,9 @@ impl Client {
         self.keys.clear();
         self.fire = false;
         self.click = false;
+        self.touch.release();
+        self.settings();
+        el("leave").set_hidden(self.id == 0);
         el("manual").set_hidden(!v);
         win()
             .document()
@@ -359,6 +391,106 @@ impl Client {
             } else {
                 ""
             });
+    }
+    /// Label the switches in the field manual.
+    fn settings(&self) {
+        for (id, name, on) in [
+            ("setMusic", "Music", !self.quiet && !self.muted),
+            ("setSound", "Sound", !self.muted),
+            ("setShake", "Shake", !self.no_shake),
+        ] {
+            html(id, &format!("{name} {}", if on { "on" } else { "off" }));
+            el(id).set_class_name(if on { "" } else { "off" });
+        }
+    }
+    /// Fingers and mice need different layouts and instructions.
+    fn fingers(&mut self, on: bool) {
+        if self.touch.on != on {
+            self.touch.on = on;
+            self.touch.release();
+            root().set_class_name(if on { "touch" } else { "" });
+        }
+    }
+    /// A finger landed on the arena or on part of the HUD.
+    fn press(&mut self, e: &PointerEvent) {
+        if self.id == 0 || self.manual {
+            return;
+        }
+        if !self.online {
+            let _ = win().location().reload();
+            return;
+        }
+        let part = |name: &str| {
+            e.target()
+                .and_then(|t| t.dyn_into::<Element>().ok())
+                .and_then(|t| t.closest(&format!("[{name}]")).ok().flatten())
+                .and_then(|t| t.get_attribute(name))
+        };
+        if let Some(slot) = part("data-slot").and_then(|n| n.parse().ok()) {
+            self.slot = slot;
+        } else if let Some(way) = part("data-follow").and_then(|n| n.parse().ok()) {
+            let id = follow(&self.s, self.id, self.watching, way);
+            self.watch(id);
+        } else if part("data-standings").is_some() {
+            if !self.keys.remove("Tab") {
+                self.keys.insert("Tab".into());
+            }
+        } else if self.keys.remove("Tab") {
+            // A tap anywhere closes the standings.
+        } else {
+            let at = V(e.client_x() as f32, e.client_y() as f32);
+            self.touch
+                .press(e.pointer_id(), at, at.0 < self.wh.0 * 0.5, now());
+        }
+    }
+    fn zoom_by(&mut self, k: f32) {
+        self.zoom = (self.zoom * k).clamp(if self.touch.on { 0.6 } else { 0.8 }, 2.3);
+    }
+    /// How far a thumb pushes a stick, in pixels.
+    fn travel(&self) -> f32 {
+        (self.wh.0.min(self.wh.1) * 0.13).clamp(44., 76.)
+    }
+    /// Put the sticks under the thumbs and name what the jet button does.
+    fn controls(&mut self, p: &Player) {
+        if p.chute || p.dead > 0 || p.down > 0 || p.fuel == 0 {
+            self.touch.jet = false;
+        }
+        let lift = if self.watching.is_some() || p.dead > 0 {
+            ""
+        } else if p.aboard {
+            "JUMP"
+        } else if self.touch.jet {
+            "LAND"
+        } else {
+            "FLY"
+        };
+        if self.lift != lift {
+            self.lift = lift;
+            html("jet", lift);
+            el("jet").set_class_name(match lift {
+                "" => "gone",
+                "LAND" => "lit",
+                _ => "",
+            });
+        }
+        let travel = self.travel();
+        for (id, stick) in [("walk", &self.touch.walk), ("aim", &self.touch.aim)] {
+            let held = stick.finger.is_some();
+            el(id).set_class_name(if held { "stick held" } else { "stick" });
+            let knob = stick.pull * travel;
+            let place = if held {
+                format!(
+                    "left:{}px;top:{}px;bottom:auto;right:auto;",
+                    stick.at.0, stick.at.1
+                )
+            } else {
+                String::new()
+            };
+            let _ = el(id).set_attribute(
+                "style",
+                &format!("{place}--r:{travel}px;--x:{}px;--y:{}px", knob.0, knob.1),
+            );
+        }
     }
     fn watch(&mut self, id: Option<u32>) {
         if self.watching != id {
@@ -439,8 +571,9 @@ impl Client {
                 if !died {
                     shout(&text, p.streak);
                 }
-                if let (false, Some(a)) = (self.muted, &mut self.announcer) {
-                    a.say(line);
+                if let (false, Some(a), Some(ctx)) = (self.muted, &mut self.announcer, &self.audio)
+                {
+                    a.say(ctx, line);
                 }
             }
         }
@@ -575,7 +708,12 @@ impl Client {
         if dt > 0. && dt < 0.25 {
             self.frame_avg += 0.12 * (dt - self.frame_avg);
         }
-        let max_scale = (3_000_000. / (w * h))
+        let pixels = if self.touch.on {
+            1_700_000.
+        } else {
+            3_000_000.
+        };
+        let max_scale = (pixels / (w * h))
             .sqrt()
             .min(win().device_pixel_ratio() as f32)
             .min(2.);
@@ -630,10 +768,16 @@ impl Client {
             }
         }
         let me = s.players.iter().find(|p| p.id == focus);
+        // A phone shows less ground, or nobody could make out the fighters.
+        let close = if self.touch.on && w.min(h) < 600. {
+            w.min(h) / 17.
+        } else {
+            (h / 23.).min(w / 30.)
+        };
         let span = if let Some(a) = me.filter(|a| a.aboard || a.chute) {
-            (h / 28.).min(w / 37.) / (1. + a.height * 0.086)
+            close / (1. + a.height * 0.086)
         } else if me.is_some() {
-            (h / 28.).min(w / 37.) * self.zoom
+            close * self.zoom
         } else if let Some(b) = render::scene(s.level, s.hill) {
             (h / b.reach).min(w / (b.reach * 1.3))
         } else if matches!(s.level, Level::Mall | Level::MeowWolf) {
@@ -700,6 +844,14 @@ impl Client {
             if preview { &[] } else { &self.mists },
         );
         let Some(p) = me else { return };
+        if self.charted != Some((s.level, s.hill)) {
+            self.walls = s.walls();
+        }
+        if self.touch.on {
+            self.controls(p);
+            let aim = self.touch.target(&s, &self.walls, p, self.slot);
+            self.mouse = screen(aim - view, 0.86) * span + self.wh * 0.5;
+        }
         if t >= self.radar_at {
             self.radar_at = t + 0.16;
             if self.charted != Some((s.level, s.hill)) {
@@ -736,7 +888,7 @@ impl Client {
                 size.1
             );
             for d in &s.drops {
-                let wanted = matches!(d.kind, 4 | STAR_KIND)
+                let wanted = matches!(d.kind, 4 | STAR_KIND | BAG_KIND)
                     || d.kind == p.slot as usize + 4
                     || (p.down > 0);
                 if d.timer > 0 || !wanted {
@@ -752,6 +904,7 @@ impl Client {
                         1 => "#7cff96",
                         4 => "#ff8040",
                         STAR_KIND => "#ffd000",
+                        BAG_KIND => "#ffffff",
                         _ => "#fff3c4",
                     }
                 );
@@ -782,13 +935,15 @@ impl Client {
             );
             html("blips", &radar);
         }
-        el("reticle").set_class_name(if self.watching.is_some() {
-            "watching"
-        } else if p.confirm > s.tick {
-            "hit"
-        } else {
-            ""
-        });
+        el("reticle").set_class_name(
+            if self.watching.is_some() || self.touch.on && !self.touch.aiming() {
+                "watching"
+            } else if p.confirm > s.tick {
+                "hit"
+            } else {
+                ""
+            },
+        );
         for a in &s.players {
             if a.dead > 0 || a.aboard {
                 continue;
@@ -799,9 +954,9 @@ impl Client {
                     + if a.chute {
                         6.85
                     } else if a.down > 0 {
-                        0.93
+                        0.8
                     } else {
-                        2.19
+                        2.1
                     },
             ) * span
                 + self.wh * 0.5;
@@ -829,7 +984,7 @@ impl Client {
             if d.timer > 0 {
                 continue;
             }
-            let q = screen(d.p - view, if d.kind == STAR_KIND { 2.9 } else { 1.58 }) * span
+            let q = screen(d.p - view, if d.kind == STAR_KIND { 2.3 } else { 1.15 }) * span
                 + self.wh * 0.5;
             if q.0 < 0. || q.0 > w || q.1 < 0. || q.1 > h + 35. {
                 continue;
@@ -863,7 +1018,7 @@ impl Client {
         if s.hill {
             let _ = write!(
                 hud,
-                "<div class=score><div>{}<small>left</small></div><div class=time>{}</div><div>{}<small>kills</small></div></div>",
+                "<div class=score data-standings><div>{}<small>left</small></div><div class=time>{}</div><div>{}<small>kills</small></div></div>",
                 s.alive(),
                 clock(s.left),
                 p.kills
@@ -871,7 +1026,7 @@ impl Client {
         } else {
             let _ = write!(
                 hud,
-                "<div class=score><div style='color:{}'>{}</div><div class=time>{}</div><div style='color:{}'>{}</div></div>",
+                "<div class=score data-standings><div style='color:{}'>{}</div><div class=time>{}</div><div style='color:{}'>{}</div></div>",
                 rgb(TEAM[0]),
                 s.scores[0].kills,
                 clock(s.left),
@@ -893,7 +1048,7 @@ impl Client {
             if !self.keys.contains("Tab") {
                 let _ = write!(
                     hud,
-                    "<div class='spectator'><div><kbd>←</kbd> </div><div class='followed'><small>Watching{} · {} HP</small><b>{}</b></div><div><kbd>→</kbd></div></div>",
+                    "<div class='spectator'><div data-follow=-1><kbd>←</kbd> </div><div class='followed'><small>Watching{} · {} HP</small><b>{}</b></div><div data-follow=1><kbd>→</kbd></div></div>",
                     if p.bot { " bot" } else { "" },
                     p.hp,
                     p.name
@@ -949,7 +1104,7 @@ impl Client {
                 };
                 let _ = write!(
                     hud,
-                    "<div class='{}{}' title='{}'><b>{}</b>{}<span>{packs}</span></div>",
+                    "<div class='{}{}' data-slot={i} title='{}'><b>{}</b>{}<span>{packs}</span></div>",
                     if i == k { "active" } else { "" },
                     if packs == 0 && p.ammo[i] == 0 {
                         " empty"
@@ -963,14 +1118,25 @@ impl Client {
             }
             hud.push_str("</div></div>");
             let msg = if !self.online {
-                "Disconnected. Reload to rejoin.".into()
+                if self.touch.on {
+                    "Disconnected. Tap to rejoin."
+                } else {
+                    "Disconnected. Reload to rejoin."
+                }
+                .into()
             } else if p.aboard {
                 format!(
-                    "Space to jump · {}",
+                    "{} to jump · {}",
+                    if self.touch.on { "Tap JUMP" } else { "Space" },
                     FLIGHT.saturating_sub(s.tick).div_ceil(HZ)
                 )
             } else if p.chute {
-                "WASD to steer".into()
+                if self.touch.on {
+                    "Left thumb to steer"
+                } else {
+                    "WASD to steer"
+                }
+                .into()
             } else if s.hill && p.dead > 0 {
                 "You are in next round".into()
             } else if p.dead > 0 {
@@ -985,6 +1151,8 @@ impl Client {
                 .any(|b| b.team == p.team && b.down > 0 && (p.p - b.p).len() < 2.7)
             {
                 "Stay close to revive".into()
+            } else if !p.haul.is_empty() {
+                format!("Looted {}", p.haul)
             } else if p.power > 0 {
                 format!("Invincible · {}", p.power.div_ceil(HZ))
             } else if let Some(d) = s.drops.iter().find(|d| d.kind == STAR_KIND) {
@@ -1034,7 +1202,8 @@ impl Client {
                     for (i, a) in chunk.iter().enumerate() {
                         let _ = write!(
                             hud,
-                            "<tr style='color:{}'><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                            "<tr{} style='color:{}'><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                            if a.id == self.id { " class=me" } else { "" },
                             if a.id == self.id {
                                 "#d2ff34"
                             } else if a.dead > 0 {
@@ -1069,7 +1238,8 @@ impl Client {
                     for a in list {
                         let _ = write!(
                             hud,
-                            "<tr><td>{}{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                            "<tr{}><td>{}{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                            if a.id == self.id { " class=me" } else { "" },
                             if a.bot { "" } else { "● " },
                             a.name,
                             a.kills,
@@ -1097,18 +1267,22 @@ impl Client {
         let delta = (self.mouse - self.wh * 0.5) * (self.span.0 / self.wh.0);
         let mut aim = self.cam + unproject(delta + V(0., if self.slot <= 3 { 0.86 } else { 0. }));
         if let Some(me) = self.s.players.iter().find(|p| p.id == self.id) {
-            if let Some(enemy) = pointed_enemy(&self.s, me, self.cam, delta) {
+            if self.touch.on {
+                aim = self.touch.target(&self.s, &self.walls, me, self.slot);
+            } else if let Some(enemy) = pointed_enemy(&self.s, me, self.cam, delta) {
                 aim = enemy.p;
             }
         }
+        let touch = &self.touch;
         let input = Input {
             aim,
-            mv: unproject(V(u, v)),
-            fire: (self.fire || self.click) && !self.manual,
+            mv: unproject(V(u, v) + touch.stride()),
+            fire: (self.fire || self.click || touch.firing(self.slot, now())) && !self.manual,
             slot: self.slot,
-            thrust: self.keys.contains("Space"),
-            sprint: key("ShiftLeft") + key("ShiftRight") > 0.,
+            thrust: self.keys.contains("Space") || touch.jet,
+            sprint: key("ShiftLeft") + key("ShiftRight") > 0. || touch.sprinting(),
         };
+        self.touch.sent();
         let _ = ws.send_with_str(&serde_json::to_string(&input).unwrap());
         self.click = false;
     }
@@ -1153,12 +1327,13 @@ pub fn start() -> Result<(), JsValue> {
         }
     });
     let b = a.clone();
-    const CALLSIGN: &str = "iron-relay.callsign";
+    const CALLSIGN: &str = "denver-rumble.callsign";
     let storage = win().local_storage().ok().flatten();
-    if let Some(saved) = storage
-        .as_ref()
-        .and_then(|s| s.get_item(CALLSIGN).ok().flatten())
-    {
+    if let Some(saved) = storage.as_ref().and_then(|s| {
+        let get = |key| s.get_item(key).ok().flatten();
+        // The game used to be called Iron Relay.
+        get(CALLSIGN).or_else(|| get("iron-relay.callsign"))
+    }) {
         el("name")
             .unchecked_into::<HtmlInputElement>()
             .set_value(&saved);
@@ -1172,6 +1347,9 @@ pub fn start() -> Result<(), JsValue> {
             let _ = s.set_item(CALLSIGN, name.trim());
         }
         let _ = el("name").blur();
+        if b.borrow().touch.on {
+            fill_screen();
+        }
         // Keep one audio context when retrying after a full match.
         let silent = b.borrow().audio.is_none();
         if let (true, Ok(ctx)) = (silent, AudioContext::new()) {
@@ -1185,10 +1363,14 @@ pub fn start() -> Result<(), JsValue> {
                 let mut c = b.borrow_mut();
                 c.bank = sound::Bank::new(&ctx);
                 c.music = music::Deck::new(&ctx, &master).ok();
-                c.announcer = voice::Announcer::new(&ctx, &master);
+                c.announcer = Some(voice::Announcer::new(&ctx, &master));
                 c.master = Some(master);
                 c.audio = Some(ctx);
             }
+        }
+        // Phones start and return with the sound asleep.
+        if let Some(ctx) = &b.borrow().audio {
+            attempt(ctx, "resume", &JsValue::UNDEFINED);
         }
         let choice = b
             .borrow()
@@ -1230,7 +1412,7 @@ pub fn start() -> Result<(), JsValue> {
                 2 => 600.,
                 _ => 1.,
             };
-            c.zoom = (c.zoom * (-e.delta_y() as f32 * unit * 0.001).exp()).clamp(1., 2.3);
+            c.zoom_by((-e.delta_y() as f32 * unit * 0.001).exp());
         }
     });
     for (id, pressed) in [("keydown", true), ("keyup", false)] {
@@ -1296,11 +1478,89 @@ pub fn start() -> Result<(), JsValue> {
         a.keys.clear();
         a.fire = false;
         a.click = false;
+        a.touch.release();
     });
+    if win()
+        .match_media("(hover: none) and (pointer: coarse)")
+        .ok()
+        .flatten()
+        .is_some_and(|m| m.matches())
+    {
+        a.borrow_mut().fingers(true);
+    }
+    // Runs before the page reacts to the same press.
+    for id in [
+        "pad", "hud", "jet", "menu", "closer", "wider", "home", "manual",
+    ] {
+        let b = a.clone();
+        bind(&el(id), "pointerdown", move |e| {
+            let e = e.unchecked_into::<PointerEvent>();
+            let mut a = b.borrow_mut();
+            a.fingers(e.pointer_type() == "touch");
+            if !a.touch.on {
+                return;
+            }
+            if let Some(ctx) = &a.audio {
+                if ctx.state() != AudioContextState::Running {
+                    attempt(ctx, "resume", &JsValue::UNDEFINED);
+                }
+            }
+            match id {
+                "jet" if a.id != 0 && !a.manual => a.touch.jet = !a.touch.jet,
+                "closer" => a.zoom_by(1.2),
+                "wider" => a.zoom_by(1. / 1.2),
+                "pad" | "hud" => a.press(&e),
+                _ => {}
+            }
+        });
+    }
+    // Otherwise a long press selects text, and a double tap zooms the page.
+    for id in ["pad", "hud", "jet", "closer", "wider"] {
+        bind(&el(id), "touchstart", |e| e.prevent_default());
+    }
+    let b = a.clone();
+    bind(&el("menu"), "click", move |_| b.borrow_mut().manual(true));
+    // Closing the connection leaves the match. A fresh page is the title screen.
+    bind(&el("leave"), "click", |_| {
+        let _ = win().location().reload();
+    });
+    for id in ["setMusic", "setSound", "setShake"] {
+        let b = a.clone();
+        bind(&el(id), "click", move |_| {
+            let mut a = b.borrow_mut();
+            match id {
+                "setMusic" => a.quiet = !a.quiet,
+                "setSound" => a.muted = !a.muted,
+                _ => a.no_shake = !a.no_shake,
+            }
+            a.settings();
+        });
+    }
+    for k in ["pointermove", "pointerup", "pointercancel"] {
+        let b = a.clone();
+        bind(&win(), k, move |e| {
+            let e = e.unchecked_into::<PointerEvent>();
+            let mut a = b.borrow_mut();
+            let finger = e.pointer_id();
+            if k == "pointermove" {
+                let travel = a.travel();
+                let to = V(e.client_x() as f32, e.client_y() as f32);
+                let k = a.touch.drag(finger, to, travel);
+                a.zoom_by(k);
+            } else {
+                let slot = a.slot;
+                a.touch.lift(finger, slot, now());
+            }
+        });
+    }
     for k in ["mousedown", "mousemove", "mouseup"] {
         let b = a.clone();
         bind(&win(), k, move |e| {
             let mut a = b.borrow_mut();
+            // Browsers follow a tap with a pretend click.
+            if a.touch.on {
+                return;
+            }
             let e = e.unchecked_into::<MouseEvent>();
             a.mouse = V(e.client_x() as f32, e.client_y() as f32);
             if a.id == 0 || a.manual || e.button() != 0 {
@@ -1319,7 +1579,7 @@ pub fn start() -> Result<(), JsValue> {
     *frame.borrow_mut() = Some(Closure::new(move || {
         let mut a = a.borrow_mut();
         a.frame(&mut render, &canvas);
-        if now() - a.last >= 0.029 || a.click {
+        if now() - a.last >= 0.029 || a.click || a.touch.waiting() {
             a.send(&socket);
             a.last = now();
         }
