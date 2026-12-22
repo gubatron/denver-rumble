@@ -197,7 +197,7 @@ impl Game {
         };
         self.walls = self.s.walls();
         let scale = self.s.scale();
-        if self.s.level != Level::Denver {
+        if self.s.level != Level::Denver || self.s.hill {
             // Keep paired pickups accessible when a landmark occupies a supply lane.
             for (x, z, kind) in [
                 (26., 0., 0),

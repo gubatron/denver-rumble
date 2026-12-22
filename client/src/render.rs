@@ -259,9 +259,12 @@ mod airlift;
 mod arenas;
 pub use arenas::{arena, scene};
 mod colorado;
+mod coors;
 mod denver;
 mod mall;
 mod models;
+mod red_rocks;
+mod wash_park;
 use models::{Look, Model, Pose};
 mod wolf;
 /// Seconds a character stays tinted after taking damage.
@@ -476,13 +479,11 @@ impl Render {
             self.env = Env::of(s.level);
             let (layout, unit) = s.plan();
             let built = scene(s.level, s.hill);
-            let mut scene = match s.level {
-                Level::Mall => mall::build(&layout),
-                Level::Denver => denver::plaza(&layout),
-                _ => match built {
-                    Some(b) => arenas::build(arena(s.level).unwrap().ground, b, &layout, s.hill),
-                    None => colorado::build(s.level, &layout),
-                },
+            let mut scene = match (built, s.level) {
+                (Some(b), level) => arenas::build(level, b, &layout, s.hill),
+                (_, Level::Mall) => mall::build(&layout),
+                (_, Level::Denver) => denver::plaza(&layout),
+                (_, level) => colorado::build(level, &layout),
             };
             let lamps = street::dress(&mut scene, &layout, s.level);
             scene.scale_layout((0, 0), unit);
@@ -593,7 +594,7 @@ impl Render {
             }
             effects::shot(m, puffs, b, sub_tick, t);
         }
-        if s.level == Level::MeowWolf {
+        if s.level == Level::MeowWolf && !s.hill {
             let start = m.mark();
             wolf::traffic(
                 m,

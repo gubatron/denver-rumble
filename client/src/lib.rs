@@ -546,7 +546,7 @@ impl Client {
                 Level::RedRocks => "Morrison, Colorado",
                 Level::Mall => "16th & California, Denver",
                 Level::MeowWolf => "Convergence Station, Denver",
-                Level::WashPark => "The Big Field, Denver",
+                Level::WashPark => "Washington Park, Denver",
                 Level::Denver => "Downtown Denver",
                 level => render::arena(level).map_or("", |a| a.area),
             };

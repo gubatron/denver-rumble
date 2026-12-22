@@ -542,7 +542,7 @@ impl State {
     pub fn plan(&self) -> (Vec<Cover>, f32) {
         match arenas::layout(self.level, self.hill) {
             Some(built) => (built, SCALE),
-            None => (self.level.layout(), self.scale()),
+            None => (self.level.layout(), SCALE),
         }
     }
     pub fn walls(&self) -> Vec<Cover> {

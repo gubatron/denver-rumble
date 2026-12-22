@@ -11,10 +11,16 @@ mod colfax;
 mod colfax_huge;
 mod confluence;
 mod confluence_huge;
+mod coors_huge;
 mod larimer;
 mod larimer_huge;
+mod mall_huge;
+mod meow_wolf_huge;
+mod red_rocks_huge;
 mod tennyson;
 mod tennyson_huge;
+mod union_station_huge;
+mod wash_park_huge;
 mod zoo;
 mod zoo_huge;
 
@@ -45,8 +51,13 @@ pub struct Scene {
     pub(super) live: fn(&mut Mesh, &mut Vec<Light>, f32),
 }
 pub fn scene(level: Level, huge: bool) -> Option<Scene> {
-    let a = arena(level)?;
     Some(match (level, huge) {
+        (Level::Denver, true) => union_station_huge::SCENE,
+        (Level::Coors, true) => coors_huge::SCENE,
+        (Level::RedRocks, true) => red_rocks_huge::SCENE,
+        (Level::WashPark, true) => wash_park_huge::SCENE,
+        (Level::MeowWolf, true) => meow_wolf_huge::SCENE,
+        (Level::Mall, true) => mall_huge::SCENE,
         (Level::Cheesman, true) => cheesman_huge::SCENE,
         (Level::CityPark, true) => city_park_huge::SCENE,
         (Level::Zoo, true) => zoo_huge::SCENE,
@@ -56,13 +67,16 @@ pub fn scene(level: Level, huge: bool) -> Option<Scene> {
         (Level::ArtMuseum, true) => art_museum_huge::SCENE,
         (Level::CasaBonita, true) => casa_bonita_huge::SCENE,
         (Level::Colfax, true) => colfax_huge::SCENE,
-        _ => Scene {
-            focus: a.focus,
-            reach: a.reach,
-            signs: a.signs,
-            build: a.build,
-            live: a.live,
-        },
+        _ => {
+            let a = arena(level)?;
+            Scene {
+                focus: a.focus,
+                reach: a.reach,
+                signs: a.signs,
+                build: a.build,
+                live: a.live,
+            }
+        }
     })
 }
 pub fn arena(level: Level) -> Option<&'static Arena> {
@@ -79,10 +93,25 @@ pub fn arena(level: Level) -> Option<&'static Arena> {
         _ => return None,
     })
 }
-pub(super) fn build(ground: u32, scene: Scene, layout: &[Cover], huge: bool) -> Mesh {
+/// Color under everything. It also picks the material.
+fn ground_color(level: Level) -> u32 {
+    match level {
+        Level::Denver => 0x494f54,
+        Level::Mall => 0x454853,
+        Level::MeowWolf => 0x726b80,
+        Level::Coors => 0xc79e80,
+        Level::RedRocks => 0xac6948,
+        level => arena(level).map_or(0x77aa52, |a| a.ground),
+    }
+}
+pub(super) fn build(level: Level, scene: Scene, layout: &[Cover], huge: bool) -> Mesh {
     let mut m = Mesh(vec![], vec![], Finish::Scenery, vec![]);
     let k = if huge { HILL_SCALE } else { 1. };
-    m.bx([0., -0.2, 0.], [145. * k, 0.39, 145. * k], ground);
+    m.bx(
+        [0., -0.2, 0.],
+        [145. * k, 0.39, 145. * k],
+        ground_color(level),
+    );
     (scene.build)(&mut m, layout);
     colorado::covers(&mut m, layout);
     if huge {

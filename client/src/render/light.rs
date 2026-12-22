@@ -132,7 +132,7 @@ pub(super) fn fixed(
         .iter()
         .map(|&p| light(p, 3.7, 9.5, 0xffb768, 11. * k))
         .collect();
-    let signs: &[(f32, f32, f32, f32, u32)] = match s.level {
+    let own: &'static [(f32, f32, f32, f32, u32)] = match s.level {
         Level::Denver => &[
             (0., -12., 4., 15., 0xffa850),
             (-6., -12., 3., 10., 0xffb768),
@@ -151,8 +151,9 @@ pub(super) fn fixed(
             (-13., -4., 5., 12., 0xff8030),
             (13., -4., 5., 12., 0x3090ff),
         ],
-        _ => built.unwrap_or(&[]),
+        _ => &[],
     };
+    let signs = built.unwrap_or(own);
     let unit = s.plan().1;
     for &(x, z, h, reach, color) in signs {
         out.push(light(V(x, z) * unit, h, reach * 1.3, color, 16. * k));

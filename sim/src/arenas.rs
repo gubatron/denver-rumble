@@ -11,26 +11,37 @@ mod colfax;
 mod colfax_huge;
 mod confluence;
 mod confluence_huge;
+mod coors_huge;
 mod larimer;
 mod larimer_huge;
+mod mall_huge;
+mod meow_wolf_huge;
+mod red_rocks_huge;
 mod tennyson;
 mod tennyson_huge;
+mod union_station_huge;
+mod wash_park_huge;
 mod zoo;
 mod zoo_huge;
 
 /// Center x and z, full width and depth, then the cover kind.
 type Piece = (f32, f32, f32, f32, u8);
 /// Pieces on the middle line stand once. The others repeat on both sides of it,
-/// so neither team gets the better half.
-fn mirrored(middle: &[Piece], pieces: &[Piece]) -> Vec<Cover> {
-    let cover = |side: f32, &(x, z, w, d, k): &Piece| Cover(V(side * x, z), V(w / 2., d / 2.), k);
+/// so neither team gets the better half. The mall runs along z, so there the
+/// other half is `turned` around the center instead.
+fn mirrored(middle: &[Piece], pieces: &[Piece], turned: bool) -> Vec<Cover> {
+    let cover = |side: f32, &(x, z, w, d, k): &Piece| {
+        let z = if turned { side * z } else { z };
+        Cover(V(side * x, z), V(w / 2., d / 2.), k)
+    };
     let mut out: Vec<_> = middle.iter().map(|p| cover(1., p)).collect();
     for side in [-1., 1.] {
         out.extend(pieces.iter().map(|p| cover(side, p)));
     }
     out
 }
-/// The arenas built twice: for Deathmatch, and `huge` for King of the Hill.
+/// King of the Hill always has a `huge` layout of its own. The first six arenas
+/// keep their Deathmatch layouts in `Level::layout`.
 pub(super) fn layout(level: Level, huge: bool) -> Option<Vec<Cover>> {
     let (middle, pieces) = match (level, huge) {
         (Level::Cheesman, false) => (cheesman::MIDDLE, cheesman::PIECES),
@@ -51,9 +62,15 @@ pub(super) fn layout(level: Level, huge: bool) -> Option<Vec<Cover>> {
         (Level::CasaBonita, true) => (casa_bonita_huge::MIDDLE, casa_bonita_huge::PIECES),
         (Level::Colfax, false) => (colfax::MIDDLE, colfax::PIECES),
         (Level::Colfax, true) => (colfax_huge::MIDDLE, colfax_huge::PIECES),
+        (Level::Denver, true) => (union_station_huge::MIDDLE, union_station_huge::PIECES),
+        (Level::Coors, true) => (coors_huge::MIDDLE, coors_huge::PIECES),
+        (Level::RedRocks, true) => (red_rocks_huge::MIDDLE, red_rocks_huge::PIECES),
+        (Level::WashPark, true) => (wash_park_huge::MIDDLE, wash_park_huge::PIECES),
+        (Level::MeowWolf, true) => (meow_wolf_huge::MIDDLE, meow_wolf_huge::PIECES),
+        (Level::Mall, true) => (mall_huge::MIDDLE, mall_huge::PIECES),
         _ => return None,
     };
-    Some(mirrored(middle, pieces))
+    Some(mirrored(middle, pieces, level == Level::Mall))
 }
 #[test]
 fn layouts_leave_room_to_play() {
@@ -72,7 +89,9 @@ fn layouts_leave_room_to_play() {
             assert!(q.1.abs() + r.1 <= 23. * k + 1., "{level:?} {huge} {q:?}");
         }
         // Walk the ground in half-unit steps. All of it must connect.
-        let (nx, nz) = ((33. * k * 2.) as usize, (22. * k * 2.) as usize);
+        // The mall is narrower. Buildings fill the sides beyond its zone.
+        let wide = if level == Level::Mall { 19. } else { 33. };
+        let (nx, nz) = ((wide * k * 2.) as usize, (22. * k * 2.) as usize);
         let (w, h) = (nx * 2 + 1, nz * 2 + 1);
         let open: Vec<bool> = (0..w * h)
             .map(|i| {
