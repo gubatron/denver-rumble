@@ -53,6 +53,8 @@ pub const WEAPONS: [&str; 5] = [
     "Air raid",
 ];
 pub const STAMINA: u32 = 5 * HZ * 2;
+/// Health below this uses up a medkit.
+pub const HURT: i32 = 50;
 pub const RESPAWN: u32 = 2 * HZ;
 /// Kills in a row, without dying, that earn an invincibility star.
 pub const STREAK: u32 = 5;
@@ -453,6 +455,9 @@ pub struct Player {
     pub kills: u32,
     #[serde(default)]
     pub deaths: u32,
+    /// Spares. One is used whenever health drops below `HURT`.
+    #[serde(default)]
+    pub medkits: u16,
     /// Kills since the last death.
     #[serde(default)]
     pub streak: u32,
@@ -543,6 +548,7 @@ pub struct Bag {
     /// Spare packs by weapon slot.
     pub packs: [u16; 7],
     pub raids: u8,
+    pub medkits: u16,
 }
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 pub struct DropSite {

@@ -1070,6 +1070,15 @@ impl Client {
                 "</div><div class='bar hp'><i style='width:{}%'></i></div>",
                 p.hp
             );
+            if p.medkits > 0 {
+                let _ = write!(
+                    hud,
+                    "<div class=kits>{} {} medkit{}</div>",
+                    icon(1),
+                    p.medkits,
+                    if p.medkits == 1 { "" } else { "s" }
+                );
+            }
             let stamina = (p.stamina * 100) / STAMINA;
             if stamina < 100 {
                 let _ = write!(

@@ -49,6 +49,7 @@ aside{position:absolute;right:5vw;bottom:6vh;text-align:right;font:normal 44px/1
 .bar{background:#0b151cb8;height:12px;border-radius:6px;overflow:hidden}
 .bar i{display:block;height:100%;background:#dfe9ee}
 .bar.hp{margin-top:8px}.bar.hp i{background:#ff4d59}
+.kits{margin-top:7px;color:#7cff96;white-space:nowrap}
 .gauge{margin-top:8px;font-size:16px}.gauge .bar{height:7px;margin-top:3px}
 .gauge .bar i{background:var(--acid)}.gauge.jet .bar i{background:#4ddaff}
 .ammo{position:absolute;right:24px;bottom:20px;text-align:right}
@@ -132,6 +133,7 @@ table{width:100%;text-align:left;font-size:17px}td,th{padding:4px 12px}
 .touch .life{width:128px;left:calc(var(--l) + 124px);top:calc(var(--t) + 2px);bottom:auto}
 .touch .vitals{font-size:28px;gap:10px}.touch .vitals .glyph{width:22px;height:20px}.touch .armor{font-size:22px}.touch .armor .glyph{width:18px}
 .touch .bar.hp{margin-top:4px;height:8px}.touch .gauge{font-size:14px;margin-top:4px}
+.touch .kits{font-size:14px;margin-top:4px}.touch .kits .glyph{height:14px;width:18px}
 .touch .gear{gap:5px}.touch .gear div{width:50px;height:46px}.touch .gear .glyph{width:28px}
 .touch .gear span{font-size:14px;right:5px;bottom:2px}
 .touch .ammo{left:50%;right:auto;bottom:calc(var(--b) + 50px);transform:translateX(-50%);display:flex;align-items:baseline;gap:9px;white-space:nowrap}

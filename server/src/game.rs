@@ -88,6 +88,10 @@ fn plunder(a: &mut Player, bag: &Bag) -> String {
     if bag.armor > 0 {
         list.push(format!("{} armor", bag.armor));
     }
+    a.medkits = a.medkits.saturating_add(bag.medkits);
+    if bag.medkits > 0 {
+        list.push(format!("{} {}", bag.medkits, LOOT[1]));
+    }
     for k in 2..=5 {
         a.reserve[k] = a.reserve[k].saturating_add(bag.packs[k]);
         if bag.packs[k] > 0 {
@@ -604,6 +608,7 @@ impl Game {
             armor: v.armor,
             packs,
             raids: v.ammo[6],
+            medkits: v.medkits,
         };
         if let Some(p) = self.clearing(v.p, false) {
             self.s.drops.push(DropSite {
@@ -966,6 +971,7 @@ impl Game {
                     fuel: a.fuel,
                     ammo: a.ammo,
                     reserve: a.reserve,
+                    medkits: a.medkits,
                     slot: a.slot,
                     input: Input {
                         slot: a.slot,
@@ -975,6 +981,13 @@ impl Game {
                 };
             }
             return;
+        }
+        if a.hp < HURT && a.medkits > 0 {
+            a.medkits -= 1;
+            if a.down > 0 {
+                get_up(a);
+            }
+            a.hp = 100;
         }
         if a.down > 0 {
             a.down -= 1;
@@ -1126,9 +1139,7 @@ impl Game {
                 match d.kind {
                     // Armor has no limit.
                     0 => a.armor = a.armor.saturating_add(100),
-                    // The healthy leave medkits for someone who needs them.
-                    1 if a.hp >= 100 => continue,
-                    1 => {}
+                    1 => a.medkits = a.medkits.saturating_add(1),
                     2 => a.speed += 10 * HZ,
                     3 => a.rapid += 10 * HZ,
                     4 if !a.bot => a.ammo[6] += 1,
@@ -1150,7 +1161,8 @@ impl Game {
                 if was_down {
                     get_up(a);
                 }
-                if d.kind == 1 {
+                if d.kind == 1 && (was_down || a.hp < HURT) {
+                    a.medkits -= 1;
                     a.hp = 100;
                 }
                 if was_down {
@@ -1476,19 +1488,51 @@ mod tests {
         }
     }
     #[test]
-    fn medkits_heal_on_touch_and_wait_for_the_wounded() {
+    fn medkits_stack_and_work_below_half_health() {
         let mut g = trio();
         g.s.players.truncate(1);
         g.s.drops.truncate(1);
         g.s.drops[0].kind = 1;
         g.s.drops[0].p = g.s.players[0].p;
-        for (hp, left) in [(40, false), (100, true)] {
+        // Health before, then health and medkits after walking over one.
+        for (hp, after) in [
+            (100, (100, 1)),
+            (50, (50, 2)),
+            (49, (100, 1)),
+            (20, (100, 0)),
+        ] {
             g.s.players[0].hp = hp;
-            g.s.drops[0].timer = 0;
+            g.s.drops[0].timer = if hp < 50 { 9 } else { 0 };
             g.tick();
             let a = &g.s.players[0];
-            assert_eq!((a.hp, g.s.drops[0].timer == 0), (100, left));
+            assert_eq!((a.hp, a.medkits), after, "from {hp}");
+            assert!(g.s.drops[0].timer > 0, "never left behind");
         }
+        // With none to spare, touching one while hurt heals at once.
+        g.s.players[0].hp = 30;
+        g.s.drops[0].timer = 0;
+        g.tick();
+        assert_eq!((g.s.players[0].hp, g.s.players[0].medkits), (100, 0));
+    }
+    #[test]
+    fn spare_medkits_get_you_up_and_pass_to_the_looter() {
+        let mut g = trio();
+        g.s.drops.clear();
+        g.s.players[0].medkits = 2;
+        g.damage(0, 2, 1, 85, true, V(1., 0.), 2);
+        assert!(g.s.players[0].down > 0);
+        g.tick();
+        let a = &g.s.players[0];
+        assert_eq!((a.down, a.hp, a.medkits), (0, 100, 1));
+        // A blow that kills outright leaves no time to use one.
+        g.s.hill = true;
+        g.s.players[0].safe = 0;
+        g.damage(0, 2, 1, 500, false, V(1., 0.), 4);
+        assert!(g.s.players[0].dead > 0);
+        g.s.players[1].p = g.s.drops[0].p;
+        g.tick();
+        assert_eq!(g.s.players[1].medkits, 1);
+        assert!(g.s.players[1].haul.contains("1 Medkit"));
     }
     #[test]
     fn a_kill_gets_a_downed_player_up() {
