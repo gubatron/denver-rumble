@@ -82,7 +82,7 @@ pub(super) fn build(layout: &[Cover]) -> Mesh {
     }
     m
 }
-fn shuttle(m: &mut Mesh, p: V) {
+pub(super) fn shuttle(m: &mut Mesh, p: V) {
     let mut b = |y, w, h, l, c| m.bx(pt(p, y), [w, h, l], c);
     b(0.7, 2.56, 0.94, 8.57, IVORY);
     b(1.13, 2.58, 0.27, 8.59, RED);
