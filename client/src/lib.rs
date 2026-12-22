@@ -1407,6 +1407,9 @@ pub fn start() -> Result<(), JsValue> {
             c.preview = Some(c.preview.unwrap_or(c.s.level).next());
         }
     });
+    for (id, shown) in [("thanks", true), ("enough", false)] {
+        bind(&el(id), "click", move |_| el("credits").set_hidden(!shown));
+    }
     for (id, v) in [("guide", true), ("close", false)] {
         let b = a.clone();
         bind(&el(id), "click", move |_| b.borrow_mut().manual(v));
@@ -1431,6 +1434,10 @@ pub fn start() -> Result<(), JsValue> {
             let mut a = b.borrow_mut();
             let code = e.code();
             if code == "Escape" && pressed && !e.repeat() {
+                if !el("credits").hidden() {
+                    el("credits").set_hidden(true);
+                    return;
+                }
                 let v = !a.manual;
                 a.manual(v);
                 return;
@@ -1499,7 +1506,7 @@ pub fn start() -> Result<(), JsValue> {
     }
     // Runs before the page reacts to the same press.
     for id in [
-        "pad", "hud", "jet", "menu", "closer", "wider", "home", "manual",
+        "pad", "hud", "jet", "menu", "closer", "wider", "home", "manual", "credits",
     ] {
         let b = a.clone();
         bind(&el(id), "pointerdown", move |e| {

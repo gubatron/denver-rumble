@@ -21,8 +21,7 @@
 <h1>DENVER<br><em>RUMBLE</em></h1>
 <div class="mode" id="rules">Two teams. Most kills in 5 minutes wins.</div>
 <form id="form"><label for="name">Callsign</label><input id="name" maxlength="14" autocomplete="off" placeholder="Enter callsign" aria-label="Callsign"><button id="deploy" disabled>DEPLOY <strong>❯❯</strong></button></form>
-<button id="guide"> Controls</button>
-<button id="choose" hidden>Next arena</button>
+<div class="links"><button type="button" id="guide">Controls</button><button type="button" id="thanks">Credits</button><button type="button" id="choose" hidden>Next arena</button></div>
 </section>
 <aside><div id="district"></div><div id="population"></div></aside>
 </main>
@@ -36,4 +35,9 @@
 <div class="settings"><button type="button" id="setMusic"></button><button type="button" id="setSound"></button><button type="button" id="setShake"></button></div>
 <button type="button" id="leave" hidden>LEAVE MATCH</button>
 <button id="close">BACK <strong class="keys">ESC</strong></button></article></div>
+<div id="credits" hidden><article><h2>DENVER <em>RUMBLE</em></h2>
+<h3>Created and produced by</h3><p>@gubatron (Angel Leon)</p>
+<h3>Programming by</h3><p>GPT 6.3 Astra</p><p>Claude 5.6 Opus</p>
+<h3>Game testers</h3><p>Desi Leon</p><p>Oli Leon</p>
+<button type="button" id="enough">BACK <strong class="keys">ESC</strong></button></article></div>
 <script type="module">import start from './pkg/rumble.js';start();</script></body></html>
