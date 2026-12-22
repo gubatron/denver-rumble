@@ -1,6 +1,7 @@
 mod music;
 mod render;
 mod sound;
+mod voice;
 use relay_sim::*;
 use render::*;
 use std::{cell::RefCell, collections::HashSet, fmt::Write, rc::Rc};
@@ -10,6 +11,42 @@ fn icon(kind: usize) -> String {
     format!(
         "<svg class='glyph' aria-hidden='true' viewBox='0 0 32 24'><use href='#loot{kind}'/></svg>"
     )
+}
+/// Slam a few words onto the screen. Bigger streaks hit harder.
+fn shout(text: &str, streak: u32) {
+    let e = el("shout");
+    html("shout", text);
+    let _ = e.set_attribute(
+        "style",
+        &format!("--size:{}", 1. + streak.min(10) as f32 * 0.05),
+    );
+    // Swapping between two identical animations restarts it.
+    e.set_class_name(if e.class_name() == "a" { "b" } else { "a" });
+}
+/// The arena on the radar, drawn once per map. Taller cover is lighter.
+fn chart(s: &State) -> String {
+    let mut out = String::from(
+        "<rect x='-34' y='-23' width='68' height='46' fill='#1b2c39' stroke='#e8f4fa' stroke-width='.6'/>",
+    );
+    let (plan, unit) = s.plan();
+    let k = unit / s.scale();
+    for Cover(q, r, kind) in plan {
+        let (q, r) = (q * k, r * k);
+        let fill = match roof_height(kind) {
+            h if h > ALTITUDE => "#8ba3b2",
+            h if h > 2. => "#627b8b",
+            _ => "#465c6b",
+        };
+        let _ = write!(
+            out,
+            "<rect x='{}' y='{}' width='{}' height='{}' fill='{fill}'/>",
+            q.0 - r.0,
+            q.1 - r.1,
+            r.0 * 2.,
+            r.1 * 2.
+        );
+    }
+    out
 }
 // Test the on-screen silhouette, including elevation. The server still
 // checks range, spread and cover for every shot.
@@ -96,9 +133,9 @@ fn show_mode(hill: bool) {
         html(
             "rules",
             if hill {
-                "SOLO <u></u> 10 MIN <u></u> LAST PLAYER STANDING"
+                "Solo. Last player standing wins."
             } else {
-                "25 VS 25 <u></u> 5 MIN <u></u> MOST KILLS WINS"
+                "Two teams. Most kills in 5 minutes wins."
             },
         );
     }
@@ -147,9 +184,12 @@ impl Labels {
             *col = color
         }
         let text = if let Some((armor, hp)) = vitals {
-            format!(
-                "{name}<span class='shield'><i style='width:{armor}%'></i></span><span class='health'><i style='width:{hp}%'></i></span>"
-            )
+            let shield = if armor > 0 {
+                format!("<span class='shield'><i style='width:{armor}%'></i></span>")
+            } else {
+                String::new()
+            };
+            format!("{name}{shield}<span class='health'><i style='width:{hp}%'></i></span>")
         } else {
             name.to_string()
         };
@@ -229,6 +269,9 @@ struct Client {
     shells: Vec<Shell>,
     stains: Vec<Stain>,
     trails: Vec<Trail>,
+    mists: Vec<Mist>,
+    charted: Option<(Level, bool)>,
+    master: Option<DynamicsCompressorNode>,
     received: f32,
     keys: HashSet<String>,
     mouse: V,
@@ -259,6 +302,10 @@ struct Client {
     kick_duration: f32,
     no_shake: bool,
     prev_hp: i32,
+    /// Streak and star time in the last snapshot, to announce changes once.
+    prev_streak: u32,
+    prev_power: u32,
+    announcer: Option<voice::Announcer>,
     last_hud: String,
 }
 impl Client {
@@ -266,7 +313,7 @@ impl Client {
         if self.muted {
             return;
         }
-        if let Some(ctx) = &self.audio {
+        if let (Some(ctx), Some(master)) = (&self.audio, &self.master) {
             let o = ctx.create_oscillator().unwrap();
             let gain = ctx.create_gain().unwrap();
             let t = ctx.current_time();
@@ -278,7 +325,7 @@ impl Client {
             gain.gain().set_value(0.14);
             let _ = gain.gain().exponential_ramp_to_value_at_time(0.001, t + d);
             let _ = o.connect_with_audio_node(&gain);
-            let _ = gain.connect_with_audio_node(&ctx.destination());
+            let _ = gain.connect_with_audio_node(master);
             let _ = o.start();
             let _ = o.stop_with_when(t + d);
         }
@@ -326,17 +373,19 @@ impl Client {
             return;
         }
         if data == "full" {
-            html("net", "MATCH FULL");
+            html("net", "Match full");
             el("deploy").remove_attribute("disabled").unwrap();
             return;
         }
-        let Ok(next) = serde_json::from_str::<State>(&data) else {
+        let Ok(mut next) = serde_json::from_str::<State>(&data) else {
             if data != "{}" {
                 html("net", "SERVER UPDATE REQUIRED");
                 let _ = el("deploy").set_attribute("disabled", "");
             }
             return;
         };
+        // Another player's star is none of our business.
+        next.drops.retain(|d| d.owner == 0 || d.owner == self.id);
         self.watch(follow(&next, self.id, self.watching, 0));
         let focus = self.watching.unwrap_or(self.id);
         self.from = self
@@ -350,6 +399,33 @@ impl Client {
             self.shells.clear();
             self.stains.clear();
             self.trails.clear();
+            self.mists.clear();
+        }
+        track_mist(&mut self.mists, &self.s, &next, time);
+        if let Some(p) = next.players.iter().find(|p| p.id == self.id) {
+            if p.dead == 0 {
+                self.slot = p.usable_slot(self.slot);
+            }
+            let news = if p.power > self.prev_power {
+                Some((voice::INVINCIBLE, "Invincible!".to_owned()))
+            } else if p.streak > self.prev_streak {
+                voice::line(p.streak).map(|n| {
+                    let text = match p.streak {
+                        5 => "¡Vergatario!".to_owned(),
+                        n => format!("{n} kills!"),
+                    };
+                    (n, text)
+                })
+            } else {
+                None
+            };
+            (self.prev_streak, self.prev_power) = (p.streak, p.power);
+            if let Some((line, text)) = news {
+                shout(&text, p.streak);
+                if let (false, Some(a)) = (self.muted, &mut self.announcer) {
+                    a.say(line);
+                }
+            }
         }
         track_smoke(&mut self.trails, &next, time);
         self.shells.retain(|x| x.expires > time);
@@ -407,11 +483,19 @@ impl Client {
                     }
                 }
                 if let (Some(ctx), Some(deck)) = (&self.audio, &mut self.music) {
-                    deck.schedule(ctx, next.track, self.muted || self.quiet, next.pause > 0);
+                    deck.schedule(
+                        ctx,
+                        next.track,
+                        self.muted || self.quiet,
+                        next.pause > 0,
+                        now,
+                    );
                 }
                 if !self.muted {
-                    if let (Some(ctx), Some(bank)) = (&self.audio, &self.bank) {
-                        bank.mix(ctx, &next, self.s.tick, a)
+                    if let (Some(ctx), Some(bank), Some(master)) =
+                        (&self.audio, &self.bank, &self.master)
+                    {
+                        bank.mix(ctx, master, &next, self.s.tick, a)
                     }
                 }
             }
@@ -419,7 +503,7 @@ impl Client {
             html(
                 "population",
                 &format!(
-                    "{} / 50 PLAYERS &nbsp; · &nbsp; {} BOTS",
+                    "{} playing · {} bots",
                     next.humans(),
                     next.players.len() - next.humans()
                 ),
@@ -441,12 +525,13 @@ impl Client {
         if el("district").get_attribute("data-name").as_deref() != Some(shown.name()) {
             let _ = el("district").set_attribute("data-name", shown.name());
             let area = match shown {
-                Level::Coors => "02 / 20TH & BLAKE · DENVER",
-                Level::RedRocks => "03 / MORRISON · COLORADO",
-                Level::Mall => "06 / 16TH & CALIFORNIA · DENVER",
-                Level::MeowWolf => "05 / CONVERGENCE STATION · DENVER",
-                Level::WashPark => "04 / THE BIG FIELD · DENVER",
-                Level::Denver => "01 / DOWNTOWN DENVER",
+                Level::Coors => "20th & Blake, Denver",
+                Level::RedRocks => "Morrison, Colorado",
+                Level::Mall => "16th & California, Denver",
+                Level::MeowWolf => "Convergence Station, Denver",
+                Level::WashPark => "The Big Field, Denver",
+                Level::Denver => "Downtown Denver",
+                level => render::arena(level).map_or("", |a| a.area),
             };
             html(
                 "district",
@@ -473,17 +558,23 @@ impl Client {
         if dt > 0. && dt < 0.25 {
             self.frame_avg += 0.12 * (dt - self.frame_avg);
         }
-        let max_scale = (1_800_000. / (w * h))
+        let max_scale = (3_000_000. / (w * h))
             .sqrt()
             .min(win().device_pixel_ratio() as f32)
-            .min(1.4);
+            .min(2.);
         let old = self.scale;
         if self.wh.0 != w || self.wh.1 != h {
             self.scale = max_scale;
             self.adjust = t + 0.85;
         } else if t > self.adjust {
             if self.frame_avg > 0.023 {
-                self.scale = (self.scale * 0.8).max(max_scale * 0.58);
+                // Lower the resolution first, then drop effects.
+                let floor = max_scale * 0.58;
+                if self.scale > floor {
+                    self.scale = (self.scale * 0.8).max(floor);
+                } else {
+                    r.simplify();
+                }
             } else if self.frame_avg < 0.0175 {
                 self.scale = (self.scale + 0.05).min(max_scale);
             }
@@ -530,10 +621,13 @@ impl Client {
             (h / 34.).min(w / 46.)
         } else if s.level == Level::RedRocks {
             (h / 27.).min(w / 34.)
+        } else if let Some(b) = render::scene(s.level, s.hill) {
+            (h / b.reach).min(w / (b.reach * 1.3))
         } else {
             (h / 17.).min(w / 22.)
         };
-        let span = if me.is_none() { span / scale } else { span };
+        let unit = s.plan().1;
+        let span = if me.is_none() { span / unit } else { span };
         self.span = self.wh * (1. / span);
         self.cam = if let Some(p) = me {
             if s.hill && p.dead > 0 {
@@ -553,8 +647,9 @@ impl Client {
                 Level::MeowWolf => V(-5., -4.),
                 Level::WashPark => V(-4., -27.),
                 Level::Denver => V(-1.35, -22.7),
+                level => render::scene(level, s.hill).map_or(V(0., 0.), |b| b.focus),
             };
-            focus * scale + V((t * 0.11).cos() * 0.48, (t * 0.11).sin() * 0.4)
+            focus * unit + V((t * 0.11).cos() * 0.48, (t * 0.11).sin() * 0.4)
         };
         let mut view = self.cam;
         if self.kick > 0. {
@@ -583,80 +678,90 @@ impl Client {
             if preview { &[] } else { &self.shells },
             if preview { &[] } else { &self.stains },
             if preview { &[] } else { &self.trails },
+            if preview { &[] } else { &self.mists },
         );
         let Some(p) = me else { return };
         if t >= self.radar_at {
             self.radar_at = t + 0.16;
-            let mut radar = String::from(
-                "<div class=radar><svg width='100%' height='100%' viewBox='-44 -34 88 68'><g transform='matrix(.8 -.453 .6 .604 0 0)'><rect x='-34' y='-23' width='68' height='46' stroke='#abc4d5' stroke-width='.55' fill='#1c303f'/>",
-            );
-            for Cover(q, r, _) in s.level.layout() {
-                let _ = write!(
-                    radar,
-                    "<rect x='{}' y='{}' width='{}' height='{}' fill='#536773'/>",
-                    q.0 - r.0,
-                    q.1 - r.1,
-                    r.0 * 2.,
-                    r.1 * 2.
+            if self.charted != Some((s.level, s.hill)) {
+                self.charted = Some((s.level, s.hill));
+                html(
+                    "map",
+                    &format!(
+                        "<svg class=radar viewBox='-43 -33 86 66'><g transform='matrix(.8 -.453 .6 .604 0 0)'>{}</g><g id=blips></g></svg>",
+                        chart(&s)
+                    ),
                 );
             }
-            for d in &s.drops {
-                if d.timer == 0
-                    && (d.kind == 4 || d.kind == p.slot as usize + 4 || (p.down > 0 && d.kind == 1))
-                {
-                    let _ = write!(
-                        radar,
-                        "<rect x='{}' y='{}' width='2' height='2' fill='{}'/>",
-                        d.p.0 / scale - 1.,
-                        d.p.1 / scale - 1.,
-                        match d.kind {
-                            1 => "#7cff96",
-                            4 => "#ff8040",
-                            _ => "#ffe993",
-                        }
-                    );
-                }
-            }
+            let mut radar = String::new();
             if s.hill {
                 let r = s.zone() * (1. / scale);
                 let _ = write!(
                     radar,
-                    "<rect x='{}' y='{}' width='{}' height='{}' fill='none' stroke='#5dffdf' stroke-width='.8'/>",
+                    "<rect transform='matrix(.8 -.453 .6 .604 0 0)' x='{}' y='{}' width='{}' height='{}' fill='#5dffdf22' stroke='#5dffdf' stroke-width='1.1'/>",
                     -r.0,
                     -r.1,
                     2. * r.0,
                     2. * r.1
                 );
             }
-            radar.push_str("</g>");
+            // Frame the part of the arena that is on screen.
+            let eye = screen(self.cam * (1. / scale), 0.);
+            let size = self.span * (1. / scale);
+            let _ = write!(
+                radar,
+                "<rect x='{}' y='{}' width='{}' height='{}' rx='1' fill='#ffffff12' stroke='#ffffff70' stroke-width='.4'/>",
+                eye.0 - size.0 * 0.5,
+                eye.1 - size.1 * 0.5,
+                size.0,
+                size.1
+            );
+            for d in &s.drops {
+                let wanted = matches!(d.kind, 4 | STAR_KIND)
+                    || d.kind == p.slot as usize + 4
+                    || (p.down > 0 && d.kind == 1);
+                if d.timer > 0 || !wanted {
+                    continue;
+                }
+                let q = screen(d.p * (1. / scale), 0.);
+                let _ = write!(
+                    radar,
+                    "<path d='M{} {}l1.5 1.5-1.5 1.5-1.5-1.5z' fill='{}'/>",
+                    q.0,
+                    q.1 - 1.5,
+                    match d.kind {
+                        1 => "#7cff96",
+                        4 => "#ff8040",
+                        STAR_KIND => "#ffd000",
+                        _ => "#fff3c4",
+                    }
+                );
+            }
             for z in &s.players {
-                if z.dead > 0 || z.team != p.team && (z.p - p.p).len() > 12. {
+                if z.dead > 0 || z.id == focus || z.team != p.team && (z.p - p.p).len() > 12. {
                     continue;
                 }
                 let q = screen(z.p * (1. / scale), 0.);
-                let col = if z.id == focus {
-                    0xd2ff34
-                } else {
-                    TEAM[z.team]
-                };
                 let _ = write!(
                     radar,
-                    "<circle cx='{}' cy='{}' r='{}' fill='{}'/>",
+                    "<circle cx='{}' cy='{}' r='1.6' fill='{}' stroke='{}' stroke-width='.5'/>",
                     q.0,
                     q.1,
-                    if z.id == focus { 2.1 } else { 1.15 },
-                    rgb(col)
+                    rgb(TEAM[z.team]),
+                    if z.down > 0 { "white" } else { "#0b151c" }
                 );
-                if z.down > 0 {
-                    let _ = write!(
-                        radar,
-                        "<circle cx='{}' cy='{}' r='2.3' fill='none' stroke='white' stroke-width='.5'/>",
-                        q.0, q.1
-                    );
-                }
             }
-            radar.push_str("</svg></div>");
-            html("map", &radar);
+            // Your arrow goes last so that nothing covers it.
+            let q = screen(p.p * (1. / scale), 0.);
+            let f = screen(p.dir, 0.).unit();
+            let _ = write!(
+                radar,
+                "<path d='M0-3.6L2.5 2.8 0 1.5-2.5 2.8z' fill='#d2ff34' stroke='#0b151c' stroke-width='.6' transform='translate({} {}) rotate({})'/>",
+                q.0,
+                q.1,
+                f.0.atan2(-f.1).to_degrees()
+            );
+            html("blips", &radar);
         }
         el("reticle").set_class_name(if self.watching.is_some() {
             "watching"
@@ -684,12 +789,15 @@ impl Client {
             if q.0 < -80. || q.0 > w + 80. || q.1 < 0. || q.1 > h + 40. {
                 continue;
             }
-            let name = if a.down > 0 {
-                format!("✚ {}s", a.down.div_ceil(HZ))
+            // Names appear under the cursor. Bars and rescue timers are enough elsewhere.
+            let name = if a.down > 0 && a.team == p.team {
+                format!("✚ {}", a.down.div_ceil(HZ))
             } else if a.id == self.id {
                 "YOU".to_owned()
-            } else {
+            } else if (q + V(0., 40.) - self.mouse).len() < 60. {
                 a.name.clone()
+            } else {
+                String::new()
             };
             let color = if a.id == focus {
                 0xd2ff34
@@ -702,7 +810,8 @@ impl Client {
             if d.timer > 0 {
                 continue;
             }
-            let q = screen(d.p - view, 1.58) * span + self.wh * 0.5;
+            let q = screen(d.p - view, if d.kind == STAR_KIND { 2.9 } else { 1.58 }) * span
+                + self.wh * 0.5;
             if q.0 < 0. || q.0 > w || q.1 < 0. || q.1 > h + 35. {
                 continue;
             }
@@ -721,46 +830,42 @@ impl Client {
         );
         let mut hud = String::new();
         if s.hill && s.pause == 0 {
+            let shrink = MINUTE - s.tick % MINUTE;
             if self.watching.is_none() && s.outside(p.p) && p.dead == 0 {
-                hud.push_str(
-                    "<div class='zone danger'>OUTSIDE ZONE · MOVE INWARD · −10 HP/S</div>",
+                hud.push_str("<div class='zone danger'>GET BACK IN THE ZONE</div>");
+            } else if s.left > MINUTE && shrink <= 15 * HZ {
+                let _ = write!(
+                    hud,
+                    "<div class=zone>Zone shrinks in {}</div>",
+                    shrink.div_ceil(HZ)
                 );
-            } else {
-                let status = if s.left <= MINUTE {
-                    "FINAL ZONE".into()
-                } else {
-                    format!("ZONE SHRINKS IN {}", clock(MINUTE - s.tick % MINUTE))
-                };
-                let _ = write!(hud, "<div class=zone>KING OF THE HILL · {status}</div>");
             }
         }
-        let _ = write!(hud, "<div class=score>");
         if s.hill {
             let _ = write!(
                 hud,
-                "<div><b>{}</b>ALIVE</div><div><b>{}</b>TIME LEFT</div><div><b>{}</b>KILLS</div>",
+                "<div class=score><div>{}<small>left</small></div><div class=time>{}</div><div>{}<small>kills</small></div></div>",
                 s.alive(),
                 clock(s.left),
                 p.kills
             );
         } else {
-            for j in 0..2 {
-                if j == 1 {
-                    let _ = write!(hud, "<div><b>{}</b>TIME LEFT</div>", clock(s.left));
-                }
-                let _ = write!(
-                    hud,
-                    "<div style='color:{}'><b>{}</b>{} · {} PTS</div>",
-                    rgb(TEAM[j]),
-                    s.scores[j].kills,
-                    TEAMS[j],
-                    s.scores[j].points()
-                );
-            }
+            let _ = write!(
+                hud,
+                "<div class=score><div style='color:{}'>{}</div><div class=time>{}</div><div style='color:{}'>{}</div></div>",
+                rgb(TEAM[0]),
+                s.scores[0].kills,
+                clock(s.left),
+                rgb(TEAM[1]),
+                s.scores[1].kills
+            );
         }
-        hud.push_str("</div><div class=feed>");
-        for (tick, line) in &s.feed {
-            if s.tick.saturating_sub(*tick) < 150 {
+        if self.watching.is_none() && p.dead == 0 && p.streak >= 2 {
+            let _ = write!(hud, "<div class=streak>{} in a row</div>", p.streak);
+        }
+        hud.push_str("<div class=feed>");
+        for (tick, line) in s.feed.iter().take(3) {
+            if s.tick.saturating_sub(*tick) < 120 {
                 let _ = write!(hud, "<span>{line}</span><br>");
             }
         }
@@ -769,61 +874,68 @@ impl Client {
             if !self.keys.contains("Tab") {
                 let _ = write!(
                     hud,
-                    "<div class='spectator'><div><kbd>←</kbd> Previous player</div><div class='followed'><small>SPECTATING{} · {} HP</small><b>{}</b></div><div>Next player <kbd>→</kbd></div></div>",
-                    if p.bot { " BOT" } else { "" },
+                    "<div class='spectator'><div><kbd>←</kbd> </div><div class='followed'><small>Watching{} · {} HP</small><b>{}</b></div><div><kbd>→</kbd></div></div>",
+                    if p.bot { " bot" } else { "" },
                     p.hp,
                     p.name
                 );
             }
         } else {
+            // Show each gauge only while it matters.
+            let _ = write!(
+                hud,
+                "</div><div class=life><div class=vitals><span class=hp>{}{}</span>",
+                icon(1),
+                p.hp
+            );
+            if p.armor > 0 {
+                let _ = write!(hud, "<span class=armor>{}{}</span>", icon(0), p.armor);
+            }
+            let _ = write!(
+                hud,
+                "</div><div class='bar hp'><i style='width:{}%'></i></div>",
+                p.hp
+            );
             let stamina = (p.stamina * 100) / STAMINA;
-            let hue = stamina * 12 / 10;
-            let fuel = p.fuel * 100 / FUEL;
-            let jet = if p.flying {
-                "FLYING"
-            } else if p.height > 0. && (0..=17).any(|k| p.height == roof_height(k)) {
-                "HIGH GROUND"
-            } else if p.fuel == 0 {
-                "EMPTY"
-            } else {
-                "HOLD SPACE"
-            };
-            let remaining = clock(p.fuel);
-            let _ = write!(
-                hud,
-                "</div><div class='panel life'><small style='color:{}'>{} / {}</small><b>{} HP</b><div class=bar><i style='width:{}%'></i></div><div class='bar endurance'><i style='width:{stamina}%;background:hsl({hue},87%,54%)'></i></div><div class=energy>ENDURANCE {stamina}%</div><div class='bar jet'><i style='width:{fuel}%'></i></div><div class=energy>JET {remaining} · {jet}</div>ARMOR {} · {} K / {} R</div>",
-                rgb(TEAM[p.team]),
-                if s.hill { "SOLO" } else { TEAMS[p.team] },
-                p.name,
-                p.hp,
-                p.hp,
-                p.armor,
-                p.kills,
-                p.saves
-            );
+            if stamina < 100 {
+                let _ = write!(
+                    hud,
+                    "<div class=gauge>Sprint<div class=bar><i style='width:{stamina}%'></i></div></div>"
+                );
+            }
+            if p.flying || p.fuel < 10 * HZ {
+                let _ = write!(
+                    hud,
+                    "<div class='gauge jet'>Jet {}<div class=bar><i style='width:{}%'></i></div></div>",
+                    clock(p.fuel),
+                    p.fuel * 100 / FUEL
+                );
+            }
+            hud.push_str("</div>");
             let k = self.slot as usize;
-            let ammo = if p.load > 0 && p.slot == self.slot {
-                format!("RELOADING {:.1}", p.load as f32 / 30.)
-            } else if k == 6 && p.ammo[k] == 0 {
-                "FIND AIR RAID".into()
+            let _ = write!(hud, "<div class=ammo><small>{}</small>", WEAPONS[k - 2]);
+            if p.load > 0 && p.slot == self.slot {
+                hud.push_str("<b class=wait>Reloading</b>");
+            } else if p.ammo[k] == 0 && p.reserve[k] == 0 {
+                hud.push_str("<b class=wait>No ammo</b>");
             } else {
-                if k == 6 {
-                    format!("{} READY", p.ammo[6])
-                } else if p.reserve[k] == 0 && p.ammo[k] == 0 {
-                    "EMPTY · FIND AMMO".to_owned()
-                } else {
-                    format!("{} / {} · {} SPARE", p.ammo[k], MAGS[k], p.reserve[k])
+                let _ = write!(hud, "<b>{}</b>", p.ammo[k]);
+            }
+            hud.push_str("</div><div class=dock><div class=stash>");
+            for (i, key) in ["Q", "H", "F", "T"].iter().enumerate() {
+                if p.stash[i] > 0 {
+                    let _ = write!(
+                        hud,
+                        "<span title='{}' style='color:{}'><b>{key}</b>{}{}</span>",
+                        LOOT[i],
+                        rgb(PICK[i]),
+                        icon(i),
+                        p.stash[i]
+                    );
                 }
-            };
-            let _ = write!(
-                hud,
-                "<div class='panel ammo'><small>{}</small><b>{}</b>ESC HELP</div><div class=gear>",
-                ammo,
-                WEAPONS[k - 2]
-            );
-            for (index, x) in ["MG", "SG", "RKT", "GRN", "AIR"].iter().enumerate() {
-                let i = index + 2;
-                let _ = write!(hud, "<div class='{}'>", if i == k { "active" } else { "" });
+            }
+            hud.push_str("</div><div class=gear>");
+            for i in 2..=6usize {
                 let (packs, kind) = if i == 6 {
                     (p.ammo[6] as u16, 4)
                 } else {
@@ -831,57 +943,56 @@ impl Client {
                 };
                 let _ = write!(
                     hud,
-                    "<span class='packs' aria-label='{packs} {}'>{}{packs}</span>",
-                    LOOT[kind],
+                    "<div class='{}{}' title='{}'><b>{}</b>{}<span>{packs}</span></div>",
+                    if i == k { "active" } else { "" },
+                    if packs == 0 && p.ammo[i] == 0 {
+                        " empty"
+                    } else {
+                        ""
+                    },
+                    WEAPONS[i - 2],
+                    i - 1,
                     icon(kind)
                 );
-                let _ = write!(hud, "<b>{}</b>{x}</div>", index + 1);
             }
-            hud.push_str("</div>");
-            hud.push_str("<div class=stash>");
-            for (i, key) in ["Q", "H", "F", "T"].iter().enumerate() {
-                let _ = write!(
-                    hud,
-                    "<span title='{}' style='color:{}'><b>{key}</b>{}{}</span>",
-                    LOOT[i],
-                    rgb(PICK[i]),
-                    icon(i),
-                    p.stash[i]
-                );
-            }
-            hud.push_str("</div>");
+            hud.push_str("</div></div>");
             let msg = if !self.online {
-                "DISCONNECTED · RELOAD TO REJOIN".into()
+                "Disconnected. Reload to rejoin.".into()
             } else if p.aboard {
                 format!(
-                    "SPACE · JUMP   /   AUTO DROP IN {}s",
+                    "Space to jump · {}",
                     FLIGHT.saturating_sub(s.tick).div_ceil(HZ)
                 )
             } else if p.chute {
-                "WASD · STEER PARACHUTE".into()
+                "WASD to steer".into()
             } else if s.hill && p.dead > 0 {
-                "SPECTATING · NEXT ROUND TO REJOIN".into()
+                "You are in next round".into()
             } else if p.dead > 0 {
-                format!("RESPAWN IN {}", p.dead.div_ceil(HZ))
+                format!("Respawn in {}", p.dead.div_ceil(HZ))
             } else if p.down > 0 && p.stash[1] > 0 {
-                format!("H · USE MEDKIT · {}", clock(p.down))
+                format!("Press H for medkit · {}", clock(p.down))
             } else if p.down > 0 {
-                format!("DOWNED · FIRE OR CRAWL TO A MEDKIT · {}", clock(p.down))
+                format!("Crawl to a medkit · {}", clock(p.down))
             } else if p.rescue > 0 {
-                format!("REVIVING {}%", p.rescue * 100 / 60)
+                format!("Reviving {}%", p.rescue * 100 / 60)
             } else if s
                 .players
                 .iter()
                 .any(|b| b.team == p.team && b.down > 0 && (p.p - b.p).len() < 2.7)
             {
-                "HOLD E TO REVIVE".into()
-            } else if p.safe > 0 {
-                "SPAWN SHIELD".into()
+                "Hold E to revive".into()
+            } else if p.power > 0 {
+                format!("Invincible · {}", p.power.div_ceil(HZ))
+            } else if let Some(d) = s.drops.iter().find(|d| d.kind == STAR_KIND) {
+                format!(
+                    "Grab your star to become invincible · {}",
+                    d.until.saturating_sub(s.tick).div_ceil(HZ)
+                )
             } else if p.rapid + p.speed > 0 {
                 format!(
-                    "{} {}  {}s",
-                    if p.rapid > 0 { "RAPID FIRE" } else { "" },
-                    if p.speed > 0 { "OVERDRIVE" } else { "" },
+                    "{}{} {}",
+                    if p.rapid > 0 { "Rapid fire " } else { "" },
+                    if p.speed > 0 { "Overdrive" } else { "" },
                     p.rapid.max(p.speed).div_ceil(HZ)
                 )
             } else {
@@ -906,12 +1017,12 @@ impl Client {
                     s.pause.div_ceil(HZ)
                 )
             } else {
-                format!("{}  /  STANDINGS", s.level.name())
+                s.level.name().to_owned()
             };
             let _ = write!(
                 hud,
-                "<div class=leader><b>{title}</b><small>♫ {} · {} BPM</small><div style='display:flex'>",
-                TRACKS[s.track].0, TRACKS[s.track].1
+                "<div class=leader><b>{title}</b><small>♫ {}</small><div style='display:flex'>",
+                TRACKS[s.track % TRACKS.len()].0
             );
             if s.hill {
                 for (column, chunk) in s.standings().chunks(25).enumerate() {
@@ -955,7 +1066,7 @@ impl Client {
                         let _ = write!(
                             hud,
                             "<tr><td>{}{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-                            if a.bot { "BOT " } else { "" },
+                            if a.bot { "" } else { "● " },
                             a.name,
                             a.kills,
                             a.deaths,
@@ -1025,13 +1136,13 @@ pub fn start() -> Result<(), JsValue> {
     let b = a.clone();
     bind(&socket, "open", move |_| {
         b.borrow_mut().online = true;
-        html("net", "SERVER ONLINE");
+        html("net", "");
         let _ = el("deploy").remove_attribute("disabled");
     });
     let b = a.clone();
     bind(&socket, "close", move |_| {
         b.borrow_mut().online = false;
-        html("net", "OFFLINE · RELOAD TO RECONNECT");
+        html("net", "Offline. Reload to reconnect.");
         let _ = el("deploy").set_attribute("disabled", "");
     });
     let b = a.clone();
@@ -1060,11 +1171,23 @@ pub fn start() -> Result<(), JsValue> {
             let _ = s.set_item(CALLSIGN, name.trim());
         }
         let _ = el("name").blur();
-        if let Ok(ctx) = AudioContext::new() {
-            let mut c = b.borrow_mut();
-            c.bank = sound::Bank::new(&ctx);
-            c.music = music::Deck::new(&ctx);
-            c.audio = Some(ctx);
+        // Keep one audio context when retrying after a full match.
+        let silent = b.borrow().audio.is_none();
+        if let (true, Ok(ctx)) = (silent, AudioContext::new()) {
+            // Many shots at once would clip, so everything passes one limiter.
+            if let Ok(master) = ctx.create_dynamics_compressor() {
+                master.threshold().set_value(-9.);
+                master.ratio().set_value(12.);
+                master.attack().set_value(0.002);
+                master.release().set_value(0.12);
+                let _ = master.connect_with_audio_node(&ctx.destination());
+                let mut c = b.borrow_mut();
+                c.bank = sound::Bank::new(&ctx);
+                c.music = music::Deck::new(&ctx, &master).ok();
+                c.announcer = voice::Announcer::new(&ctx, &master);
+                c.master = Some(master);
+                c.audio = Some(ctx);
+            }
         }
         let choice = b
             .borrow()
