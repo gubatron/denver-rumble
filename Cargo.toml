@@ -6,8 +6,8 @@ resolver="2"
 debug=0
 
 [profile.release]
-opt-level="s"
+opt-level=3
 strip=true
 
 [workspace.package]
-version = "0.1.19"
+version = "0.1.23"

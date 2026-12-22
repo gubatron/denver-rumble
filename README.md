@@ -6,7 +6,9 @@ A 25v25 isometric shooter for desktop browsers. Rust runs the authoritative matc
 
 ## Arenas
 
-When the lobby is empty, use **Next Arena** on the title screen to preview a map. The first player to deploy sets the arena. Players joining later enter the same match. After each played round the server advances through the six arenas in this order.
+When the lobby is empty, use **Next Arena** on the title screen to preview a map. The first player to deploy sets the arena. Players joining later enter the same match. After each played round the server advances through the fifteen arenas in the order below.
+
+The nine arenas from Cheesman Park on are built twice: a small one for Team Deathmatch and a huge one, five times the ground, for King of the Hill. In the first six, King of the Hill stretches the small arena.
 
 **16th St Mall** opens the rotation. Teams approach from the upper left and lower right along the shuttle lanes. Use the kiosks, parked buses and cross street to flank.
 
@@ -19,6 +21,24 @@ When the lobby is empty, use **Next Arena** on the title screen to preview a map
 **Wash Park** has long sight lines across the Big Field. Volleyball nets mark the courts and do not block movement or shots. Picnic tables, shade tents and trees provide cover around the edges.
 
 **Meow Wolf** takes place at Convergence Station in Denver. Flank around the stepped exterior or fight between the highway supports. The elevated roads and moving cars, buses and trucks fade near your player. Traffic is scenery.
+
+**Cheesman Park** is fought around the white marble pavilion at dusk. Fly onto its terrace to fire over the balustrade, push along the hedges beside the long pool, or flank on the curving park drive. King of the Hill opens up the neighborhood, from the Botanic Gardens conservatory and Capitol Hill mansions to a playground and a Pride stage. The park was once a cemetery, so watch for sunken patches in the grass and a few graves that nobody closed.
+
+**City Park** is a summer Sunday at City Park Jazz, on the shore of Ferril Lake below the pavilion. The lake is shallow enough to cross on foot, so fight around the fountain and the swan boats, or hold the low walls along the boardwalk. King of the Hill adds the nature museum, a golf hole, a market and the rose garden. The geese do not take sides.
+
+**Denver Zoo** is a bright late morning among toy-sized exhibits, with a turning carousel in the middle and a little train circling the grounds. Fight around the entrance gate, snack stalls, rocks, penguin pools and hollow logs. King of the Hill opens up the whole zoo, from Elephant Passage and Bear Mountain to the flamingos and sea lions.
+
+**Confluence Park** is a clear summer afternoon where Cherry Creek meets the South Platte, below the brick REI powerhouse. Fight through shallow water, kayak chutes, footbridges and sandy banks, using boulders, parapets and kayak racks as cover. King of the Hill adds the aquarium, Elitch Gardens, the trolley yard, Highland houses and a skate park.
+
+**Tennyson Street** is First Friday in Denver's Berkeley neighborhood, with the Oriental Theater's marquee lit and bulbs strung over the road. Fight between food trucks, art tents, parked wagons and an old yellow streetcar. King of the Hill opens up the blocks around it, with a park, a community garden, bungalow yards and a brewery.
+
+**Larimer Street** is Denver's first historic district on a warm, slightly wet night, with festoon lights and Colorado flags strung over the brick. Fight around the street clock, the horse-drawn carriage, glass dining rooms and flower stands. King of the Hill adds a market, a fountain court, Skyline Park's clock tower and the plaza below the Cash Register building.
+
+**Art Museum** is set on the plaza below the Denver Art Museum's titanium prow on a bright winter morning. Fight through the giant picture frame in the middle, or flank past the broom and dustpan, the Angus cattle and the art crates. King of the Hill adds the library, the Ponti towers with their bridge, and the Clyfford Still and Kirkland museums.
+
+**Casa Bonita** puts the fight outside the pink restaurant on West Colfax in Lakewood at sunset, under its bell tower and gold dome. The cliff divers' waterfall, Black Bart's cave, the mariachi band and the sopapillas have all moved outdoors around the fountain and parking lot. King of the Hill adds a market, a mural yard, a motel, a diner and light-rail tracks.
+
+**Colfax Avenue** is East Colfax late at night, with the Bluebird's neon marquee over wet asphalt, a motel sign missing a letter, and a taped-off chalk outline of someone and their scooter. Fight around the 15 bus, police cruisers, dumpsters and kerbside sofas. King of the Hill adds the Ogden and Fillmore, a motel court with a drained pool, back alleys, flats and bungalows.
 
 ## Launch
 
@@ -61,27 +81,30 @@ Kills decide the winner. If tied, more revives wins. Equal kills and revives mea
 ### Controls and equipment
 
 - WASD moves relative to the screen. Scroll the mouse wheel to zoom in up to 2.3× or back out to the standard view. Hold Shift while moving for 1.55× speed for up to five seconds. Endurance recovers over ten seconds after a one-second delay. At exhaustion you need a third of the bar to sprint again. Aim with the mouse and hold left click to attack. Aim bullets at the torso and explosives at the ground.
-- 1 machine gun, 2 shotgun, 3 rocket launcher, 4 grenade, 5 air raid. Shotgun pellets deal up to 80 damage each with exponential falloff. Lethal shotgun hits within three units trigger directional breakup. Each round starts with one loaded magazine and one spare per gun, including one grenade refill. Empty weapons reload automatically when a spare is available. Switching guns cancels the reload without consuming a spare. Weapon-specific ammo boxes add one matching spare even with a full magazine and respawn after 18 seconds. Gold radar squares show supplies for the selected weapon even when fully loaded. Weapon icons above slots 1–4 show available packs including the starting spare. Each completed reload spends one pack. Air raids require a supply pickup.
-- Walk over supplies to stash them. Loaded rounds, spare packs, air raids and unused supplies survive respawns and reset each round. Q restores armor, H uses a medkit (even while downed), F activates overdrive and T activates rapid fire. Each boost adds ten seconds. Rapid fire bypasses cooldowns and reload delays for every weapon. Hold fire to spend one round per server tick, including grenades and stored air raids. Air raids stack and use slot 5. The radar shows allies, nearby opponents and available air-raid pickups.
-- The outer part of the circular bullet hitbox approximates limbs. Such a hit leaving 23 HP or less grants 35 downed HP and up to 60 seconds to crawl. You can shoot, switch weapons and reload while crawling. Further damage can finish a downed player. Crawl onto a green medkit to self-revive with 100 HP and no rescue points. Blue bars above players show armor and red bars show health. Any teammate may hold E within 2.7 units, with a clear path for two seconds, to restore 60 HP. Bleed-out credits the attacker. In Deathmatch, death triggers a directional fall, directional spatter that darkens over the round and a two-second respawn.
+- 1 machine gun, 2 shotgun, 3 rocket launcher, 4 grenade, 5 air raid. Shotgun pellets deal up to 80 damage each with exponential falloff. Lethal shotgun hits within three units trigger directional breakup. Each round starts with one loaded magazine and one spare per gun, including one grenade refill. Empty weapons reload automatically when a spare is available. When a weapon has no rounds or spares left, you switch to the leftmost weapon that does. Switching guns cancels the reload without consuming a spare. Weapon-specific ammo boxes add one matching spare even with a full magazine and respawn after 18 seconds. Pale diamonds on the map show supplies for the selected weapon even when fully loaded. The number on each weapon slot counts its spare packs. Each completed reload spends one pack. Air raids require a supply pickup.
+- Kills without dying build a streak, counted under the score. An announcer calls out every kill from the second on. Five is "¡Vergatario!". Every fifth kill drops a gold star near the victim that only you can see and collect, marked in gold on the radar. Grab it within 30 seconds to turn to gold and take no damage, from players or the zone, for 30 seconds. You can still attack. The gold blinks for the last three seconds. Bots build streaks but never earn stars.
+- Walk over supplies to stash them. Loaded rounds, spare packs, air raids and unused supplies survive respawns and reset each round. Q restores armor, H uses a medkit (even while downed), F activates overdrive and T activates rapid fire. Each boost adds ten seconds. Rapid fire bypasses cooldowns and reload delays for every weapon. Hold fire to spend one round per server tick, including grenades and stored air raids. Air raids stack and use slot 5. The map shows your position and heading, the area on screen, allies, nearby opponents and available air-raid pickups.
+- The outer part of the circular bullet hitbox approximates limbs. Such a hit leaving 23 HP or less grants 35 downed HP and up to 60 seconds to crawl. You can shoot, switch weapons and reload while crawling. Further damage can finish a downed player. Crawl onto a green medkit to self-revive with 100 HP and no rescue points. Bars above players show health in the team color, with armor as a thin white line. Point at a player to see their name. Any teammate may hold E within 2.7 units, with a clear path for two seconds, to restore 60 HP. Bleed-out credits the attacker. In Deathmatch, death triggers a directional fall, directional spatter and a two-second respawn.
 - Hold Space to fly, release to descend. Each player gets 120 seconds of flight per round, shared across lives. Hovering burns fuel. Release Space over a container or crate to land on its roof without spending fuel. Walk off an edge to drop back down. Point at an enemy to aim at their elevation. Cover still blocks shots. Land for supplies, sprinting and rescues.
 - Air raids strike after 0.8 seconds. Five bombs enter at 32 m/s and accelerate under Earth gravity, sharing one blast. They hit a 12-unit radius for up to 260 damage. Rockets, grenades and raids shake the screen. Firing a shotgun adds light recoil. Launching a rocket pushes you back two map units over a third of a second. Walls stop the push, but roof edges do not. Machine guns, shotguns and launchers emit muzzle smoke. Air raids leave a broad cloud for seven seconds. Rocket and grenade smoke trails fade over five seconds after impact. V toggles shake. Machine-gun brass and shotgun hulls bounce and remain for 30 seconds after settling.
-- Hold Tab for kills, deaths, standings and track details. A new beat is randomly selected each round. B toggles music and M toggles all audio. Escape opens the field manual without stopping multiplayer.
+- Hold Tab for kills, deaths, standings and track details. One of eight songs is randomly selected each round. B toggles music and M toggles all audio. Escape opens the field manual without stopping multiplayer.
 
 ## Effects
 
-Gunshots leave directional marks, while explosive eliminations scatter stylized limbs with individual drip trails. Walking through fresh blood leaves alternating boot prints. Marks darken as they dry and lose 32% of their opacity between minutes two and three, remaining visible until the round ends. Late arrivals receive the round’s existing marks. The next round starts with clean surfaces.
+A character flashes red when hit. The blood mist depends on the weapon: a narrow jet for bullets, a fan for shotgun pellets, a burst for rockets, a rising column for grenades and a wide cloud for air raids.
+
+Gunshots leave directional marks, while explosive eliminations scatter stylized limbs with individual drip trails. Walking through fresh blood leaves alternating boot prints. Marks darken as they dry, start to fade after 68 seconds and disappear after 90. Late arrivals receive the marks still visible. The next round starts with clean surfaces.
 
 ## Code
 
-- sim — shared arena collision geometry, constants, wire types, scoring and win rules.
+- sim — shared arena collision geometry (`arenas/` holds one small and one huge layout per newer arena, with scenery to match in `client/src/render/arenas/`), constants, wire types, scoring and win rules.
 - server — Axum WebSockets at /ws. One authoritative 30 Hz simulation. The server accepts input intent, resolves movement, hits, pickups, timers, bots and scores, and broadcasts JSON snapshots at 15 Hz during play. Slow clients skip obsolete snapshots.
-- client — Rust compiled to WebAssembly. WebGL 2 static and dynamic vertex batches, isometric camera, interpolation, DOM HUD and Web Audio. HTML/CSS supply the page shell and styling. The only JS is WebAssembly loading and generated bindings.
+- client — Rust compiled to WebAssembly. WebGL 2 renderer styled as a tabletop miniature, isometric camera, interpolation, DOM HUD and Web Audio. `render/gpu.rs` runs the frame: sun shadow map, physically based lighting with up to 24 point lights into a multisampled HDR target, ambient occlusion, soft particles, tilt-shift lens blur, bloom and a filmic grade. Shaders live in `render/shaders`, time of day and lights per arena in `render/light.rs`. Fighters are jointed models posed twelve times a second, like stop-motion. A slow machine first loses resolution, then anti-aliasing, occlusion and lens blur. `music.rs` synthesizes each note, then Web Audio adds reverb, echo, sidechain and compression. HTML/CSS supply the page shell and styling. The only JS is WebAssembly loading and generated bindings.
 - web/pkg — generated by run.sh, ignored by Git.
 
 Run `cargo test --workspace` to test mechanics and generated audio. Run `cargo fmt --check` for formatting. After changing client or shared Rust code, rebuild the client with run.sh and reload the browser.
 
-This is an initial playable build. It uses geometric characters, approximated limb hits and lightweight bots, with no client-side movement prediction or latency compensation. Local socket load tests do not measure rendering on 50 separate devices or internet performance.
+This is an initial playable build. It uses approximated limb hits and lightweight bots, with no client-side movement prediction or latency compensation. Local socket load tests do not measure rendering on 50 separate devices or internet performance.
 
 ## Editing 3D assets
 
