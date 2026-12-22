@@ -80,9 +80,15 @@ async fn session(mut h: Hub, s: WebSocket) {
         h.game.lock().unwrap().leave(id)
     }
 }
+/// This computer's address on its network. Choosing a route sends nothing.
+fn lan_address() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    Some(socket.local_addr().ok()?.ip())
+}
 #[tokio::main]
 async fn main() {
-    let addr = std::env::var("RELAY_ADDR").unwrap_or_else(|_| "127.0.0.1:8090".into());
+    let addr = std::env::var("RELAY_ADDR").unwrap_or_else(|_| "0.0.0.0:8090".into());
     let bots = std::env::var("RELAY_BOTS")
         .ok()
         .and_then(|x| x.parse().ok())
@@ -131,7 +137,14 @@ async fn main() {
         ))
         .with_state(hub);
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
-    println!("Iron Relay http://{addr}");
+    let at = listener.local_addr().unwrap();
+    println!("Iron Relay http://127.0.0.1:{}/", at.port());
+    if let (true, Some(ip)) = (at.ip().is_unspecified(), lan_address()) {
+        println!(
+            "Phones and computers on this Wi-Fi: http://{ip}:{}/",
+            at.port()
+        );
+    }
     // A dead simulation would leave a frozen page online. Exit instead.
     tokio::select! {
         served = axum::serve(listener, app) => served.unwrap(),
