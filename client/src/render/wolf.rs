@@ -146,6 +146,10 @@ pub(super) fn traffic(m: &mut Mesh, t: f32, cam: V, span: V) {
                     _ => 3.95,
                 };
                 let color = COLORS[(i + j) % 6];
+                if kind > 1 {
+                    street::car(m, q, f, color, h, true);
+                    continue;
+                }
                 let mut part = |x, y, z, w, height, depth, c| {
                     m.oriented(pt(q + f * x + side * z, h + y), [w, height, depth], c, f)
                 };
@@ -168,22 +172,10 @@ pub(super) fn traffic(m: &mut Mesh, t: f32, cam: V, span: V) {
                         part(2.39, 1.27, 0., 1.95, 1.78, 2.15, color);
                         part(2.69, 1.61, 0., 1.4, 0.72, 2.2, GLASS);
                     }
-                    _ => {
-                        part(0., 0.77, 0., len, 0.68, 1.93, color);
-                        part(-0.16, 1.29, 0., 2.38, 0.55, 1.79, GLASS);
-                        part(-0.21, 1.58, 0., 1.64, 0.1, 1.76, color);
-                    }
+                    _ => unreachable!(),
                 }
                 for k in [-1., 1.] {
-                    part(
-                        k * (len / 2. - 0.82),
-                        0.37,
-                        0.,
-                        0.68,
-                        0.69,
-                        if kind < 2 { 2.29 } else { 2.01 },
-                        0x161925,
-                    );
+                    part(k * (len / 2. - 0.82), 0.37, 0., 0.68, 0.69, 2.29, 0x161925);
                     part(len / 2., 0.74, k * 0.72, 0.08, 0.22, 0.34, 0xffffb9);
                     part(-len / 2., 0.74, k * 0.72, 0.08, 0.22, 0.34, 0xff2727);
                 }

@@ -6,10 +6,31 @@ const IRON: u32 = 0x243239;
 
 // Raised block lettering on the two rooftop marquees.
 pub(super) fn sign(m: &mut Mesh, z: f32, y: f32, text: &str, size: f32, color: u32) {
+    lettering(m, [0., y, z], V(1., 0.), text, size, color);
+}
+/// Glowing capitals centered on `at`. `along` is the unit direction they read in.
+pub(super) fn lettering(m: &mut Mesh, at: Pt, along: V, text: &str, size: f32, color: u32) {
     for (i, c) in text.chars().enumerate() {
         let rows = match c {
             '1' => [4, 12, 4, 4, 4, 4, 14],
             '6' => [14, 16, 16, 30, 17, 17, 14],
+            '0' => [14, 17, 19, 21, 25, 17, 14],
+            '2' => [14, 17, 1, 2, 4, 8, 31],
+            '3' => [30, 1, 1, 14, 1, 1, 30],
+            '4' => [2, 6, 10, 18, 31, 2, 2],
+            '5' => [31, 16, 30, 1, 1, 17, 14],
+            '7' => [31, 1, 2, 4, 8, 8, 8],
+            '8' => [14, 17, 17, 14, 17, 17, 14],
+            '9' => [14, 17, 17, 15, 1, 1, 14],
+            'J' => [7, 2, 2, 2, 2, 18, 12],
+            'Q' => [14, 17, 17, 17, 21, 18, 13],
+            'X' => [17, 17, 10, 4, 10, 17, 17],
+            'Z' => [31, 1, 2, 4, 8, 16, 31],
+            '&' => [12, 18, 20, 8, 21, 18, 13],
+            '!' => [4, 4, 4, 4, 4, 0, 4],
+            '-' => [0, 0, 0, 31, 0, 0, 0],
+            '.' => [0, 0, 0, 0, 0, 12, 12],
+            '\'' => [4, 4, 8, 0, 0, 0, 0],
             'W' => [17, 17, 17, 17, 21, 21, 10],
             'G' => [15, 16, 16, 23, 17, 17, 15],
             'C' => [15, 16, 16, 16, 16, 16, 15],
@@ -40,19 +61,22 @@ pub(super) fn sign(m: &mut Mesh, z: f32, y: f32, text: &str, size: f32, color: u
                     continue;
                 }
                 let x = (6. * i as f32 + k as f32 - 3. * text.len() as f32 + 1.) * size;
-                let h = y + (3. - j as f32) * size * 1.52;
+                let h = at[1] + (3. - j as f32) * size * 1.52;
                 let w = size * 0.51;
                 let d = size * 0.78;
-                m.quad(
-                    [
-                        [x - w, h - d, z],
-                        [x + w, h - d, z],
-                        [x + w, h + d, z],
-                        [x - w, h + d, z],
-                    ],
-                    color,
-                    1.15,
-                );
+                let corner = |x: f32, h: f32| [at[0] + along.0 * x, h, at[2] + along.1 * x];
+                m.glow(|m| {
+                    m.quad(
+                        [
+                            corner(x - w, h - d),
+                            corner(x + w, h - d),
+                            corner(x + w, h + d),
+                            corner(x - w, h + d),
+                        ],
+                        color,
+                        1.,
+                    )
+                });
             }
         }
     }
@@ -184,8 +208,6 @@ fn station(m: &mut Mesh) {
     }
 }
 pub(super) fn street_cover(m: &mut Mesh, Cover(p, r, k): Cover) {
-    let h = roof_height(k);
-    m.shadow(p, r.0 * 2., r.1 * 2., h);
     let mut b = |x, y, z, w, d, l, c| m.bx(pt(p + V(x, z), y), [w, d, l], c);
     match k {
         5 => {
@@ -201,17 +223,7 @@ pub(super) fn street_cover(m: &mut Mesh, Cover(p, r, k): Cover) {
                 r.1 * 2. - 0.32,
                 0x558b44,
             );
-            for j in -3..=3 {
-                b(
-                    j as f32 * r.0 * 0.23,
-                    1.35,
-                    0.17 * (j % 2) as f32,
-                    0.28,
-                    0.12,
-                    0.26,
-                    if j % 2 == 0 { 0xfcb333 } else { 0xf16458 },
-                );
-            }
+            street::bed(m, p, r);
         }
         6 => {
             // espresso kiosks
@@ -240,28 +252,17 @@ pub(super) fn street_cover(m: &mut Mesh, Cover(p, r, k): Cover) {
             );
         }
         7 => {
-            let paint = if p.1 > 14. { 0xfab336 } else { 0x6babbf };
-            b(0., 0.69, 0., 4.6, 0.82, 2., paint);
-            b(0., 1.33, 0., 2.76, 0.52, 1.84, GLASS);
-            b(0., 1.59, 0., 2.44, 0.12, 1.79, paint);
-            for side in [-1., 1.] {
-                b(0., 1.26, side * 0.94, 0.13, 0.56, 0.1, paint);
-                for x in [-1.53, 1.53] {
-                    b(x, 0.39, side, 0.73, 0.72, 0.18, IRON);
-                    b(x, 0.39, side * 1.11, 0.34, 0.34, 0.08, 0xa0a7aa);
-                }
-                b(2.3, 0.77, side * 0.67, 0.06, 0.27, 0.4, 0xfff6ba);
-            }
+            street::parked(m, p);
         }
         8 => {
             b(0., 0.37, 0., 2., 0.74, 2., 0x968373);
-            models::tree(m, p);
+            models::tree(m, p, 1.12);
         }
         _ => {}
     }
 }
 pub(super) fn plaza(walls: &[Cover]) -> Mesh {
-    let mut m = Mesh::default();
+    let mut m = Mesh(vec![], vec![], Finish::Scenery, vec![]);
     m.bx([0., -0.41, 0.], [170., 0.7, 170.], 0x494f54);
     m.bx([0., -0.15, 0.], [69., 0.29, 47.], 0xbcb5a7);
     for n in -17..=17 {
@@ -340,11 +341,13 @@ pub(super) fn plaza(walls: &[Cover]) -> Mesh {
     }
     for i in 0..8 {
         let d = V(1., 0.).rot(i as f32 * std::f32::consts::FRAC_PI_4);
+        // Long points sit over short ones.
+        let y = if i % 2 == 0 { 0.031 } else { 0.021 } + i as f32 * 0.001;
         for f in [-1., 1.] {
             m.tri(
-                pt(center, 0.021),
-                pt(d * if i % 2 == 0 { 3.45 } else { 2.25 }, 0.021),
-                pt(d.rot(f * 0.91) * 0.91, 0.021),
+                pt(center, y),
+                pt(d * if i % 2 == 0 { 3.45 } else { 2.25 }, y),
+                pt(d.rot(f * 0.91) * 0.91, y),
                 if f > 0. { 0xf6ce83 } else { 0x475562 },
                 1.,
             );

@@ -4,7 +4,7 @@ const GREEN: u32 = 0x164944;
 const CREAM: u32 = 0xffedc9;
 const BRICK: u32 = 0xad5438;
 pub(super) fn build(level: Level, walls: &[Cover]) -> Mesh {
-    let mut m = Mesh::default();
+    let mut m = Mesh(vec![], vec![], Finish::Scenery, vec![]);
     let ground = match level {
         Level::MeowWolf => 0x726b80,
         Level::Coors => 0xc79e80,
@@ -19,16 +19,20 @@ pub(super) fn build(level: Level, walls: &[Cover]) -> Mesh {
         Level::WashPark => meadow(&mut m),
         _ => unreachable!(),
     }
+    covers(&mut m, walls);
+    bounds(&mut m);
+    m
+}
+/// Cover that every arena shares, kinds 5 to 17.
+pub(super) fn covers(m: &mut Mesh, walls: &[Cover]) {
     for &c @ Cover(p, r, k) in walls {
         if (5..=8).contains(&k) {
-            street_cover(&mut m, c);
+            street_cover(m, c);
             continue;
         }
         if k < 9 || k >= 18 {
             continue;
         }
-        let h = roof_height(k);
-        m.shadow(p, r.0 * 2., r.1 * 2., h);
         match k {
             9 => {
                 // concrete bollards set in a ticket counter
@@ -37,23 +41,30 @@ pub(super) fn build(level: Level, walls: &[Cover]) -> Mesh {
                 m.bx(pt(p, 1.11), [r.0 * 2. + 0.04, 0.18, r.1 * 2. + 0.04], GREEN);
             }
             10 => {}
-            11..=14 => rock_cover(&mut m, p, r, k),
-            _ => park_cover(&mut m, p, r, k),
+            11..=14 => rock_cover(m, p, r, k),
+            _ => park_cover(m, p, r, k),
         }
     }
+}
+/// Team rings at both ends and the line around the arena.
+pub(super) fn bounds(m: &mut Mesh) {
     for side in [-1., 1.] {
-        let team = TEAM[usize::from(side > 0.)];
         for z in [-13., 0., 13.] {
+            let team = TEAM[usize::from(side > 0.)];
             m.ring(V(31. * side, z), 0.055, 1.6, 0.12, team, 28);
         }
+    }
+    border(m, V(34., 23.));
+}
+pub(super) fn border(m: &mut Mesh, r: V) {
+    for side in [-1., 1.] {
         for (a, b) in [
-            (V(-34., 23. * side), V(34., 23. * side)),
-            (V(34. * side, -23.), V(34. * side, 23.)),
+            (V(-r.0, r.1 * side), V(r.0, r.1 * side)),
+            (V(r.0 * side, -r.1), V(r.0 * side, r.1)),
         ] {
             m.line(a, b, 0.06, 0.12, CREAM);
         }
     }
-    m
 }
 fn ballpark(m: &mut Mesh) {
     for i in -17..18 {
@@ -469,19 +480,7 @@ fn meadow(m: &mut Mesh) {
         for i in -6..=6 {
             let q = V(i as f32 * 6., side * (28. + (i as f32).sin() * 1.3));
             for p in [q, V(q.1 * 1.41, q.0)] {
-                m.shadow(p, 3.8, 3., 6.);
-                m.drum(p, 0., 3.3, 0.34, 0x684329, 8);
-                for j in 0..5 {
-                    let a = V(1.35, 0.).rot(j as f32 * 2.4);
-                    m.drum(
-                        p + a,
-                        2.12 + j as f32 * 0.46,
-                        2.24,
-                        1.92,
-                        [0x1f633d, 0x387f46, 0x508938, 0x549941, 0x75ac42][j],
-                        8,
-                    );
-                }
+                models::tree(m, p, 1.75 + 0.3 * (p.0 * 1.3 + p.1).sin());
             }
         }
         // Thin nets, like court lines, are non-solid.

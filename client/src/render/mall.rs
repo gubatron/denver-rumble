@@ -1,9 +1,11 @@
 use super::*;
 const GLASS: u32 = 0x214255;
+/// Tinted bus glass. Nobody has the lights on.
+const TINT: u32 = 0x14202b;
 const IVORY: u32 = 0xffebcc;
 const RED: u32 = 0xe2383a;
 pub(super) fn build(layout: &[Cover]) -> Mesh {
-    let mut m = Mesh::default();
+    let mut m = Mesh(vec![], vec![], Finish::Scenery, vec![]);
     m.bx([0., -0.21, 0.], [118., 0.4, 118.], 0xc2a899);
     // Granite diamonds follow the transit axis. A crosswalk joins the two plazas.
     for i in -7..=7 {
@@ -81,11 +83,10 @@ pub(super) fn build(layout: &[Cover]) -> Mesh {
     m
 }
 fn shuttle(m: &mut Mesh, p: V) {
-    m.shadow(p, 2.6, 8.6, 3.1);
     let mut b = |y, w, h, l, c| m.bx(pt(p, y), [w, h, l], c);
     b(0.7, 2.56, 0.94, 8.57, IVORY);
     b(1.13, 2.58, 0.27, 8.59, RED);
-    b(1.95, 2.57, 1.38, 8.59, GLASS);
+    b(1.95, 2.57, 1.38, 8.59, TINT);
     b(2.74, 2.6, 0.24, 8.6, RED);
     b(2.92, 2.53, 0.12, 8.54, IVORY);
     b(3.04, 1.74, 0.12, 3.72, 0x99aebb);
