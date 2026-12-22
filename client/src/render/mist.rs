@@ -37,7 +37,7 @@ pub fn track_mist(list: &mut Vec<Mist>, old: &State, new: &State, now: f32) {
         }
         list.push(Mist {
             p: p.p,
-            h: p.height + if p.down > 0 { 0.45 } else { 1.15 },
+            h: p.height + if p.down > 0 { 0.35 } else { 1.1 },
             dir: if p.fall.len() > 0.01 {
                 p.fall
             } else {

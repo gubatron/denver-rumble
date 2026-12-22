@@ -9,7 +9,7 @@ pub(super) fn shot(m: &mut Mesh, puffs: &mut Mesh, b: &Shot, sub_tick: f32, t: f
             let left = (b.time as f32 / ((b.end - b.p).len() * 1.4 + 2.)).min(1.);
             let f = (b.end - b.p).unit();
             let q = b.end + (b.p - b.end) * left;
-            let h = 1.25 + left * b.start_h + (1. - left) * b.end_h;
+            let h = 1.2 + left * b.start_h + (1. - left) * b.end_h;
             m.model(
                 Model::ROCKET,
                 Pose::stand(q, h, f).grow(0.72),
@@ -41,7 +41,7 @@ pub(super) fn shot(m: &mut Mesh, puffs: &mut Mesh, b: &Shot, sub_tick: f32, t: f
                 Model::GRN,
                 Pose::stand(q, h, V(1., 0.).rot(spin))
                     .pitch(spin * 0.7)
-                    .grow(1.9),
+                    .grow(1.4),
                 Look::of(k),
             );
             particle(puffs, q, h + 0.3, 0.3, 0.6, SPARK);
@@ -63,9 +63,9 @@ pub(super) fn sparkle(puffs: &mut Mesh, p: V, floor: f32, wide: f32, tall: f32, 
 fn gunfire(m: &mut Mesh, puffs: &mut Mesh, b: &Shot) {
     let full = b.end - b.p;
     let f = full.unit();
-    let muzzle = b.p + f * full.len().min(2.3);
+    let muzzle = b.p + f * full.len().min(1.55);
     let fade = b.time as f32 / 3.;
-    let (h0, h1) = (1.66 + b.start_h, 1.2 + b.end_h);
+    let (h0, h1) = (1.15 + b.start_h, 1. + b.end_h);
     let side = V(-f.1, f.0) * (0.024 * (0.4 + fade));
     // The streak runs ahead and leaves the muzzle behind as it dies.
     let tail = (1. - fade) * 0.75;
@@ -84,7 +84,7 @@ fn gunfire(m: &mut Mesh, puffs: &mut Mesh, b: &Shot) {
         )
     });
     if b.time >= 2 {
-        let size = if b.kind == 3 { 0.62 } else { 0.4 };
+        let size = if b.kind == 3 { 0.5 } else { 0.32 };
         for i in 0..3 {
             let d = i as f32 * size * 0.55;
             particle(

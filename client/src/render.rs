@@ -9,9 +9,9 @@ const DARK: u32 = 0x202d38;
 const GOLD: u32 = 0xffbc27;
 const PAINT: u32 = 0xe1e2cf;
 pub const TEAM: [u32; 2] = [0x35caff, 0xffc91f];
-pub const PICK: [u32; 10] = [
+pub const PICK: [u32; 11] = [
     0x4ebaff, 0x7cff96, 0xffdc35, 0xeb83ff, 0xff8640, 0xffec9d, 0xffd468, 0xff6154, 0xa8edff,
-    0xbffa64,
+    0xbffa64, 0xffffff,
 ];
 pub const S: f32 = 0.755;
 pub const C: f32 = 0.656;
@@ -274,14 +274,14 @@ fn fighter(m: &mut Mesh, p: &Player, gait: &models::Gait, act: models::Act, me: 
     let c = TEAM[p.team];
     let q = p.p;
     if p.height == 0. && p.dead == 0 && (me || p.safe > 0) {
-        m.ring(q, 0.055, 0.91, 0.074, if me { 0xc6ff44 } else { PAINT }, 36)
+        m.ring(q, 0.055, 0.66, 0.06, if me { 0xc6ff44 } else { PAINT }, 36)
     }
     if p.height > 0. && p.dead == 0 {
         m.ring(
             q,
             if p.flying { 0.08 } else { p.height + 0.035 },
-            0.87,
-            0.06,
+            0.64,
+            0.05,
             c,
             24,
         );
@@ -290,17 +290,17 @@ fn fighter(m: &mut Mesh, p: &Player, gait: &models::Gait, act: models::Act, me: 
     let up = p.height;
     if p.down > 0 && p.dead == 0 {
         // A medical cross floats over anyone who can still be saved.
-        let y = up + 1.15 + 0.06 * (m.1.len() as f32).sin();
+        let y = up + 0.95 + 0.05 * (m.1.len() as f32).sin();
         m.glow(|m| {
-            for size in [[0.42, 0.14, 0.14], [0.14, 0.42, 0.14]] {
+            for size in [[0.32, 0.1, 0.1], [0.1, 0.32, 0.1]] {
                 m.oriented(pt(q, y), size, 0xff5a4a, V(0.8, 0.6));
             }
         });
     } else if p.armor > 0 && p.dead == 0 {
         // An armor plate shows on the back.
         m.oriented(
-            pt(q - p.dir * 0.56, up + 1.32),
-            [0.09, 0.3, 0.34],
+            pt(q - p.dir * 0.37, up + 0.88),
+            [0.06, 0.2, 0.23],
             0xa0a7aa,
             p.dir,
         );
@@ -676,8 +676,8 @@ fn jet(m: &mut Mesh, at: Pt, t: f32) {
         particle(
             m,
             q + sway,
-            at[1] - u * 1.25,
-            0.15 + 0.13 * u,
+            at[1] - u * 0.95,
+            0.11 + 0.1 * u,
             0.95 * (1. - u),
             FIERY,
         );
@@ -724,9 +724,9 @@ impl Shell {
         }
         let (q, h, spin) = self.pose(t);
         let (len, w, color) = if self.shotgun {
-            (0.32, 0.145, 0xff3423)
+            (0.22, 0.1, 0xff3423)
         } else {
-            (0.23, 0.09, 0xffc446)
+            (0.16, 0.06, 0xffc446)
         };
         let axis = V(len, 0.).rot(spin);
         let y = 0.062 + h;
@@ -765,9 +765,9 @@ pub fn eject(shells: &mut Vec<Shell>, s: &State, prev: u32, time: f32, me: u32) 
         let jitter = (tick as f32 * 13.7 + b.owner as f32 * 2.39).sin();
         let born = time + if shotgun { 0.22 } else { 0. };
         let mut shell = Shell {
-            p: b.p + f * 0.83 + side * 0.26,
+            p: b.p + f * 0.55 + side * 0.18,
             velocity: side * (2.7 + jitter * 0.6) - f * (1.6 - jitter),
-            h: b.start_h + 1.34,
+            h: b.start_h + 1.1,
             up: 3.2 + jitter,
             born,
             shotgun,
@@ -909,9 +909,9 @@ impl Trail {
         }
         if b.kind == 2 || b.kind == 3 || b.kind == 4 {
             let (barrel, width, seconds) = match b.kind {
-                2 => (1.9, 0.23, 0.42),
-                3 => (1.65, 0.42, 0.76),
-                _ => (2.02, 0.55, 0.91),
+                2 => (1.4, 0.23, 0.42),
+                3 => (1.25, 0.42, 0.76),
+                _ => (1.4, 0.55, 0.91),
             };
             let life = if b.kind == 4 {
                 age + ((b.end - b.p).len() * 1.4).floor() / HZ as f32 + 2. / HZ as f32

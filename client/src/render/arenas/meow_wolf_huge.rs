@@ -3217,7 +3217,7 @@ fn live(m: &mut Mesh, lights: &mut Vec<Light>, t: f32) {
 }
 #[test]
 fn stays_within_the_triangle_budget() {
-    let layout = relay_sim::State {
+    let layout = rumble_sim::State {
         level: Level::MeowWolf,
         hill: true,
         ..Default::default()

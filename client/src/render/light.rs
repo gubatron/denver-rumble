@@ -205,7 +205,7 @@ pub(super) fn fight(s: &State, sub_tick: f32, time: f32) -> Vec<Light> {
         last = Some(b.owner);
         let dir = (b.end - b.p).unit();
         let power = if b.kind == 3 { 60. } else { 30. } * b.time as f32 / 3.;
-        out.push(light(b.p + dir * 2., 1.5 + b.start_h, 8., 0xffb050, power));
+        out.push(light(b.p + dir * 1.4, 1.2 + b.start_h, 8., 0xffb050, power));
     }
     for p in s.players.iter().filter(|p| p.flying && p.dead == 0) {
         let flicker = 0.85 + 0.15 * (time * 40. + p.id as f32).sin();
@@ -215,7 +215,11 @@ pub(super) fn fight(s: &State, sub_tick: f32, time: f32) -> Vec<Light> {
         let pulse = 0.85 + 0.15 * (time * 9.).sin();
         out.push(light(p.p, p.height + 1.3, 8., 0xffb52e, 26. * pulse));
     }
-    for d in s.drops.iter().filter(|d| d.timer == 0) {
+    for d in s
+        .drops
+        .iter()
+        .filter(|d| d.timer == 0 && d.kind != BAG_KIND)
+    {
         out.push(light(d.p, 0.9, 3.4, PICK[d.kind], 3.2));
     }
     out

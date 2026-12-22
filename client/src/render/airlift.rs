@@ -1,8 +1,11 @@
 use super::*;
 pub(super) fn plane(m: &mut Mesh, p: V, f: V, t: f32) {
     let side = V(-f.1, f.0);
-    let q = |x, z, y| pt(p + f * x + side * z, DROP_HEIGHT + y);
-    let mut part = |x, z, y, l, w, h, c| m.oriented(q(x, z, y), [l, h, w], c, f);
+    // Big enough for everyone who jumps out of it.
+    let k = 1.6;
+    let q = |x: f32, z: f32, y: f32| pt(p + (f * x + side * z) * k, DROP_HEIGHT + y * k);
+    let mut part =
+        |x, z, y, l: f32, w: f32, h: f32, c| m.oriented(q(x, z, y), [l * k, h * k, w * k], c, f);
     part(0., 0., 0., 10.5, 2.1, 1.9, 0x415771);
     part(0., 0., 0.91, 9.8, 1.79, 0.36, 0x96afc1);
     part(5.5, 0., -0.04, 1., 1.75, 1.38, 0x33435c);

@@ -180,9 +180,6 @@ impl Mesh {
         self.1.push(Instance { model, data });
     }
 }
-fn draw(m: &mut Mesh, model: Model, q: V, h: f32, f: V, accent: u32) {
-    m.model(model, Pose::stand(q, h, f), Look::of(accent));
-}
 pub(super) fn tree(m: &mut Mesh, q: V, size: f32) {
     let f = V(1., 0.).rot(q.0 * 1.7 + q.1);
     m.model(
@@ -217,7 +214,7 @@ impl Gait {
         } else if dt > 0.001 {
             let step = p.p - self.at;
             self.speed = self.speed + (step * (1. / dt) - self.speed) * (dt * 12.).min(1.);
-            self.phase += step.len() * 2.35;
+            self.phase += step.len() * 2.9;
             self.at = p.p;
             self.seen = t;
         }
@@ -230,8 +227,11 @@ impl Gait {
 }
 /// Height of the hips over the ground, before scaling.
 const HIPS: f32 = 0.87;
-/// Overall size of a fighter.
-const SIZE: f32 = 1.38;
+/// Overall size of a fighter. It makes them two units tall, the same as the
+/// people in every arena and a little taller than a car.
+const SIZE: f32 = 0.92;
+/// Supplies are small enough to have been carried here.
+const SUPPLY: f32 = 0.7;
 pub(super) struct Act {
     pub t: f32,
     pub kick: f32,
@@ -305,7 +305,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         } else if crawl {
             (0., 0.05 * (phase + i * 3.).sin())
         } else {
-            (swing.sin() * 0.36 * pace, swing.cos().max(0.) * 0.24 * pace)
+            (swing.sin() * 0.4 * pace, swing.cos().max(0.) * 0.24 * pace)
         };
         let hip = [0., s * 0.125, hips[2]];
         let stance = if pace < 0.1 { 0.07 * s } else { 0. };
@@ -405,7 +405,7 @@ fn topple(root: Pose, p: &Player, a: f32) -> Pose {
         y: turn(root.y),
         z: turn(root.z),
         // A body is thicker than a point. Rest it on its back, not inside the ground.
-        o: plus(root.o, [0., 0.48 * sin, 0.]),
+        o: plus(root.o, [0., 0.32 * sin, 0.]),
     }
 }
 /// Tips of the jet nozzles, for flame particles.
@@ -418,58 +418,74 @@ pub(super) fn pickup(m: &mut Mesh, d: &DropSite, t: f32) {
     let c = PICK[d.kind];
     let angle = t * 1.24 + q.0;
     let f = V(1., 0.).rot(angle);
-    let h = 0.95 + 0.12 * (t * 3. + q.0).sin();
-    m.drum(q, 0.047, 0.048, 0.74, DARK, 24);
-    m.ring(q, 0.105, 0.65, 0.06, c, 24);
+    let h = 0.7 + 0.08 * (t * 3. + q.0).sin();
+    m.drum(q, 0.047, 0.048, 0.52, DARK, 24);
+    m.ring(q, 0.105, 0.46, 0.045, c, 24);
     for i in 0..3 {
-        let v = V(0.79, 0.).rot(angle + i as f32 * std::f32::consts::TAU / 3.);
-        m.glow(|m| m.line(q + v, q + v.rot(0.49), 0.108, 0.096, c));
+        let v = V(0.56, 0.).rot(angle + i as f32 * std::f32::consts::TAU / 3.);
+        m.glow(|m| m.line(q + v, q + v.rot(0.49), 0.108, 0.07, c));
     }
     if d.kind == STAR_KIND {
         return star(m, q, h + 0.75, f);
     }
+    if d.kind == BAG_KIND {
+        return bag(m, q, c);
+    }
     use Model::*;
+    let mut draw = |model, q: V, h: f32, grow: f32| {
+        m.model(model, Pose::stand(q, h, f).grow(grow * SUPPLY), Look::of(c));
+    };
     if d.kind <= 4 {
-        draw(m, [ARMOR, FIRST, BOOST, RAPID, JETICON][d.kind], q, h, f, c);
+        draw([ARMOR, FIRST, BOOST, RAPID, JETICON][d.kind], q, h, 1.);
     } else {
         let r = V(-f.1, f.0);
-        draw(m, CASE, q, 0.47, f, c);
+        draw(CASE, q, 0.35, 1.);
         match d.kind {
             6 | 7 => {
                 for j in -1..=1 {
                     draw(
-                        m,
                         if d.kind == 6 { BULLET } else { SHELL },
-                        q + f * (j as f32 * 0.35),
-                        0.99,
-                        f,
-                        c,
+                        q + f * (j as f32 * 0.245),
+                        0.71,
+                        1.,
                     )
                 }
             }
-            8 => draw(m, ROCKET, q, 0.94, f, c),
+            8 => draw(ROCKET, q, 0.68, 1.),
             _ => {
                 for s in [-1., 1.] {
-                    m.model(
-                        GRN,
-                        Pose::stand(q + f * (0.325 * s) + r * 0.04, 1., f).grow(1.7),
-                        Look::of(c),
-                    );
+                    draw(GRN, q + f * (0.23 * s) + r * 0.03, 0.72, 1.7);
                 }
             }
         }
     }
+}
+/// A dropped duffel with a gun across it. It lies still, unlike the supplies.
+fn bag(m: &mut Mesh, q: V, c: u32) {
+    let f = V(1., 0.).rot(q.0 * 2.3 + q.1);
+    let side = V(-f.1, f.0);
+    m.oriented(pt(q, 0.25), [0.86, 0.4, 0.44], 0x5b6443, f);
+    m.oriented(pt(q, 0.48), [0.74, 0.08, 0.3], 0x474e35, f);
+    for s in [-1., 1.] {
+        m.oriented(pt(q + f * (0.24 * s), 0.27), [0.07, 0.46, 0.48], DARK, f);
+        m.oriented(pt(q + f * (0.44 * s), 0.25), [0.05, 0.3, 0.32], 0x474e35, f);
+    }
+    m.model(
+        Model::MG,
+        Pose::stand(q - f * 0.4 + side * 0.06, 0.6, f.rot(0.3)).grow(0.8),
+        Look::of(c),
+    );
 }
 /// A faceted five-pointed star, upright and facing `f`.
 fn star(m: &mut Mesh, p: V, h: f32, f: V) {
     let side = V(-f.1, f.0);
     let rim: [Pt; 10] = std::array::from_fn(|i| {
         let a = i as f32 * std::f32::consts::PI / 5.;
-        let r = if i % 2 == 0 { 0.92 } else { 0.4 };
+        let r = if i % 2 == 0 { 0.7 } else { 0.3 };
         pt(p + side * (a.sin() * r), h + a.cos() * r)
     });
     for s in [-1., 1.] {
-        let apex = pt(p + f * (0.27 * s), h);
+        let apex = pt(p + f * (0.2 * s), h);
         for i in 0..10 {
             m.tri(apex, rim[i], rim[(i + 1) % 10], GOLD, 1.);
         }
@@ -548,10 +564,10 @@ fn fighters_stand_on_the_ground_in_every_state() {
         assert!(lo > low && lo < 0.2, "lowest point {lo}");
         assert!(hi < high, "highest point {hi}");
     };
-    check(&p, -0.06, 3.1);
+    check(&p, -0.06, 2.1);
     p.down = 5;
-    check(&p, -0.15, 1.6);
+    check(&p, -0.15, 1.1);
     p.down = 0;
     p.dead = 1;
-    check(&p, -0.25, 1.9);
+    check(&p, -0.25, 1.3);
 }

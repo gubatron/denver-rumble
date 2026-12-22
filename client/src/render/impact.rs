@@ -32,9 +32,9 @@ pub(super) fn paint(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
         let side = V(-b.dir.1, b.dir.0);
         let strength = 0.42 + b.print as f32 * 0.068;
         for (offset, len, width) in [
-            (-0.15, 0.13, 0.17),
-            (0.055, 0.17, 0.21),
-            (0.19, 0.065, 0.17),
+            (-0.1, 0.09, 0.115),
+            (0.037, 0.115, 0.14),
+            (0.127, 0.045, 0.115),
         ] {
             for (x, z) in [
                 (-1., -1.),
@@ -110,9 +110,9 @@ pub(super) fn scatter(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
     let resting = age >= 2.;
     let axis = if b.dir.len() > 0.01 { b.dir } else { V(1., 0.) };
     if !resting {
-        let h = b.height + 0.39 + (2.9 * age - 7. * age * age).max(0.);
-        m.oriented(pt(b.p, h), [1.13, 0.64, 0.78], TEAM[b.team], axis);
-        m.oriented(pt(b.p + axis * 0.68, h), [0.53, 0.56, 0.59], DARK, axis);
+        let h = b.height + 0.28 + (2.9 * age - 7. * age * age).max(0.);
+        m.oriented(pt(b.p, h), [0.75, 0.43, 0.52], TEAM[b.team], axis);
+        m.oriented(pt(b.p + axis * 0.45, h), [0.35, 0.37, 0.39], DARK, axis);
     }
     for i in 0..4 {
         let seed = 200 + i * 10;
@@ -141,11 +141,11 @@ pub(super) fn scatter(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
             let arm = i % 2 == 0;
             m.oriented(
                 pt(q, 0.),
-                [if arm { 0.82 } else { 1.02 }, 0.32, 0.34],
+                [if arm { 0.55 } else { 0.68 }, 0.21, 0.23],
                 if arm { TEAM[b.team] } else { 0x28394b },
                 dir,
             );
-            m.oriented(pt(q + dir * 0.4, 0.), [0.28, 0.39, 0.36], DARK, dir);
+            m.oriented(pt(q + dir * 0.27, 0.), [0.19, 0.26, 0.24], DARK, dir);
             let (sin, cos) = (t * std::f32::consts::PI * 4. / travel).sin_cos();
             for v in m.0[start..].chunks_exact_mut(6) {
                 let along = (V(v[0], v[2]) - q).dot(dir);
