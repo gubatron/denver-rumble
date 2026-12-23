@@ -2687,6 +2687,32 @@ mod tests {
         }
     }
     #[test]
+    fn a_tank_of_fuel_runs_out_and_a_can_refills_it() {
+        let mut g = facing(FLAMER, 5.);
+        let k = FLAMER as usize;
+        g.s.players[1].p = V(0., 20.);
+        let mut burned = 0;
+        while g.s.players[0].ammo[k] > 0 {
+            g.s.players[0].last = g.s.tick;
+            g.tick();
+            burned += 1;
+            assert!(burned < 9 * HZ, "never ran out");
+        }
+        assert!(burned > 7 * HZ);
+        for _ in 0..HZ {
+            g.s.players[0].last = g.s.tick;
+            g.tick();
+        }
+        let a = &g.s.players[0];
+        assert_eq!((a.ammo[k], a.load), (0, 0));
+        assert!(g.s.shots.iter().all(|s| s.kind != FLAME));
+        g.s.players[0].reserve[k] = 1;
+        g.s.players[0].load = 1;
+        g.tick();
+        let a = &g.s.players[0];
+        assert!(a.ammo[k] >= MAGS[k] - 1 && a.reserve[k] == 0);
+    }
+    #[test]
     fn flames_keep_burning_after_the_trigger_is_released() {
         let mut g = facing(FLAMER, 5.);
         g.tick();

@@ -19,7 +19,11 @@ fn shout(text: &str, streak: u32) {
     html("shout", text);
     let _ = e.set_attribute(
         "style",
-        &format!("--size:{}", 1. + streak.min(10) as f32 * 0.05),
+        // Whole sentences need smaller letters.
+        &format!(
+            "--size:{}",
+            (1. + streak.min(10) as f32 * 0.05) * (18. / text.len() as f32).clamp(0.5, 1.)
+        ),
     );
     // Swapping between two identical animations restarts it.
     e.set_class_name(if e.class_name() == "a" { "b" } else { "a" });
@@ -30,6 +34,35 @@ fn obituary(joke: &str) {
     let e = el("died");
     html("died", &format!("<b>You died</b><span>{joke}</span>"));
     e.set_class_name(if e.class_name() == "a" { "b" } else { "a" });
+}
+/// Whether anyone close enough for `me` to see just burned to death.
+fn burned_near(was: &State, now: &State, me: &Player) -> bool {
+    now.players.iter().any(|p| {
+        p.dead > 0
+            && p.hit_weapon == FLAME
+            && !p.role.is_target()
+            && (p.p - me.p).len() < 14.
+            && was.players.iter().any(|q| q.id == p.id && q.dead == 0)
+    })
+}
+#[test]
+fn only_new_deaths_by_fire_nearby_count() {
+    let me = Player::default();
+    let one = |dead, hit_weapon, x| State {
+        players: vec![Player {
+            id: 2,
+            dead,
+            hit_weapon,
+            p: V(x, 0.),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let alive = one(0, FLAME, 5.);
+    assert!(burned_near(&alive, &one(60, FLAME, 5.), &me));
+    assert!(!burned_near(&alive, &one(60, 2, 5.), &me));
+    assert!(!burned_near(&alive, &one(60, FLAME, 30.), &me));
+    assert!(!burned_near(&one(60, FLAME, 5.), &one(59, FLAME, 5.), &me));
 }
 /// The arena on the radar, drawn once per map. Taller cover is lighter.
 fn chart(s: &State) -> String {
@@ -456,6 +489,11 @@ struct Client {
     prev_power: u32,
     prev_deaths: u32,
     jokes: voice::Jokes,
+    quips: voice::Jokes,
+    /// When the last kill was, and when these jokes were last told.
+    last_kill: Option<u32>,
+    quipped: voice::Rest,
+    burned: voice::Rest,
     announcer: Option<voice::Announcer>,
     last_hud: String,
     last_camp: String,
@@ -775,13 +813,32 @@ impl Client {
                 self.slot = p.usable_slot(self.slot);
             }
             let died = p.deaths > self.prev_deaths;
+            let scored = p.streak > self.prev_streak;
+            // Campaign crowds would wear the jokes out.
+            let calm = if next.coop.is_some() { 3 } else { 1 };
+            let burned =
+                burned_near(&self.s, &next, p) && self.burned.over(next.tick, 4 * HZ * calm);
+            let quick = scored
+                && (p.streak > self.prev_streak + 1 || voice::quick(self.last_kill, next.tick));
+            if scored {
+                self.last_kill = Some(next.tick);
+            }
             let news = if died {
-                let (line, joke) = self.jokes.next(js_sys::Math::random);
+                let (line, joke) = if p.hit_weapon == FLAME {
+                    (voice::BURNED, "BUUUUURN!")
+                } else {
+                    self.jokes.next(js_sys::Math::random)
+                };
                 obituary(joke);
                 Some((line, String::new()))
             } else if p.power > self.prev_power {
                 Some((voice::INVINCIBLE, "Invincible!".to_owned()))
-            } else if p.streak > self.prev_streak {
+            } else if burned && !(scored && p.streak % 5 == 0) {
+                Some((voice::BURNED, "BUUUUURN!".to_owned()))
+            } else if quick && p.streak % 5 != 0 && self.quipped.over(next.tick, 10 * HZ * calm) {
+                let (line, joke) = self.quips.next(js_sys::Math::random);
+                Some((line, joke.to_owned()))
+            } else if scored {
                 // Campaign crowds would keep the announcer shouting without a break.
                 let loud = next.coop.is_none() || p.streak % 5 == 0;
                 voice::line(p.streak).filter(|_| loud).map(|n| {
@@ -1388,11 +1445,26 @@ impl Client {
             let k = self.slot as usize;
             let _ = write!(hud, "<div class=ammo><small>{}</small>", WEAPONS[k - 2]);
             if p.load > 0 && p.slot == self.slot {
-                hud.push_str("<b class=wait>Reloading</b>");
+                hud.push_str(if self.slot == FLAMER {
+                    "<b class=wait>Refueling</b>"
+                } else {
+                    "<b class=wait>Reloading</b>"
+                });
             } else if p.ammo[k] == 0 && p.reserve[k] == 0 {
-                hud.push_str("<b class=wait>No ammo</b>");
+                hud.push_str(if self.slot == FLAMER {
+                    "<b class=wait>No fuel</b>"
+                } else {
+                    "<b class=wait>No ammo</b>"
+                });
             } else if self.slot == CHAINSAW {
                 hud.push_str("<b>∞</b>");
+            } else if self.slot == FLAMER {
+                let _ = write!(
+                    hud,
+                    "<b class='tank{}'><i style='width:{}%'></i></b>",
+                    if p.ammo[k] * 4 <= MAGS[k] { " low" } else { "" },
+                    p.ammo[k] as u32 * 100 / MAGS[k] as u32
+                );
             } else {
                 let _ = write!(hud, "<b>{}</b>", p.ammo[k]);
             }
@@ -1401,6 +1473,14 @@ impl Client {
                 let (packs, kind) = match i {
                     6 => (p.ammo[6].to_string(), 4),
                     8 => ("∞".to_owned(), 12),
+                    // Fuel is counted by the tank, with the open one as a share.
+                    7 => (
+                        format!(
+                            "{}%",
+                            p.ammo[7] as u32 * 100 / MAGS[7] as u32 + p.reserve[7] as u32 * 100
+                        ),
+                        i + 4,
+                    ),
                     _ => (p.reserve[i].to_string(), i + 4),
                 };
                 let _ = write!(
@@ -1693,6 +1773,8 @@ pub fn start() -> Result<(), JsValue> {
     ))?;
     socket.set_binary_type(BinaryType::Arraybuffer);
     let a = Rc::new(RefCell::new(Client {
+        jokes: voice::Jokes::deaths(),
+        quips: voice::Jokes::quips(),
         zoom: 1.,
         wheeled: (0., 0.),
         swapped: 0.,

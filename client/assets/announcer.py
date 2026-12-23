@@ -1,6 +1,6 @@
-"""Record the announcer into web/voice: kill streaks, and the jokes in deaths.txt.
+"""Record the announcer into web/voice: kill streaks, and the jokes in quips.txt and deaths.txt.
 
-The voice is synthetic and described in words, not cloned from anyone. The model is
+The voices are synthetic and described in words, not cloned from anyone. The model is
 Qwen3-TTS VoiceDesign (Apache 2.0). Needs mlx-audio and ffmpeg:
 
     python client/assets/announcer.py [model path] [line ...]
@@ -20,6 +20,15 @@ VOICE = (
     "He screams at the top of his lungs with ridiculous, cheesy excitement, stretching his vowels, "
     "growling and laughing with delight. Extremely loud, theatrical and hyped."
 )
+COMEDIAN = (
+    "A big, deep-voiced Black American comedian from Atlanta hosting a wild arcade game show. "
+    "Natural Southern African American accent and rhythm, hilarious timing, warm and loud. "
+    "He hollers with total disbelief and delight, stretching his vowels, almost laughing."
+)
+HECKLER = (
+    "A goofy, cocky young man heckling a friend, gleefully mocking him. He shouts one single word, "
+    "stretching the vowel for a very long time, rising in pitch, loud and gloating, delighted with himself."
+)
 # The number is the random seed of the chosen take: clear words, short, one matching voice.
 LINES = {
     "2": (6, "Twoooo kills! Ohhh yeah!"),
@@ -33,11 +42,18 @@ LINES = {
     "10": (1, "TEN KILLS! LEGENDARY!"),
     "unstoppable": (1, "UNSTOPPABLE! Ha ha haaa!"),
     "invincible": (6, "INVINCIBLLLE!"),
+    "burn": (5, "BURRRRRRRRN!"),
 }
 # One joke per line, also shown on the death banner. SEEDS picks the take of each, in order.
-SEEDS = [1, 3, 3, 4, 1, 5, 2, 4, 6, 4, 1, 2, 4, 3, 3, 1, 3, 3, 2, 3, 2, 1, 3, 3]
+SEEDS = [1, 3, 3, 4, 1, 5, 2, 4, 6, 4, 1, 2, 4, 3, 3, 1, 3, 3, 2, 3, 2, 1, 3, 3, 9, 6, 10, 6]
 DEATHS = (pathlib.Path(__file__).parent / "deaths.txt").read_text().splitlines()
 LINES |= {f"death{n}": take for n, take in enumerate(zip(SEEDS, DEATHS, strict=True), 1)}
+# The first quick kill is spelled for the ear here and for the eye in quips.txt.
+QUIPS = (pathlib.Path(__file__).parent / "quips.txt").read_text().splitlines()
+QUIP_SEEDS = [7, 1, 3, 1, 4, 11]
+QUIPS[0] = "Shiiiiiiiiiiiiii!"
+LINES |= {f"quick{n}": take for n, take in enumerate(zip(QUIP_SEEDS, QUIPS, strict=True), 1)}
+OTHERS = {"burn": HECKLER} | {f"quick{n}": COMEDIAN for n in range(1, 7)} | {f"death{n}": COMEDIAN for n in range(25, 29)}
 # Trim silence, pitch the voice down to a giant's, add weight, grit and a stadium echo, then level every line the same.
 FINISH = (
     "silenceremove=start_periods=1:start_threshold=-42dB,areverse,"
@@ -56,7 +72,7 @@ def main():
     for name in sys.argv[2:] or LINES:
         seed, text = LINES[name]
         mx.random.seed(seed)
-        parts = model.generate_voice_design(text, instruct=VOICE, language="Spanish" if "¡" in text else "English", max_tokens=90)
+        parts = model.generate_voice_design(text, instruct=OTHERS.get(name, VOICE), language="Spanish" if "¡" in text else "English", max_tokens=90)
         audio = np.concatenate([np.array(p.audio) for p in parts])
         with tempfile.NamedTemporaryFile(suffix=".wav") as raw:
             with wave.open(raw.name, "wb") as w:

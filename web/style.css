@@ -55,12 +55,17 @@ aside{position:absolute;right:5vw;bottom:6vh;text-align:right;font:normal 44px/1
 .ammo{position:absolute;right:24px;bottom:20px;text-align:right}
 .ammo small{display:block;font-size:20px!important}
 .ammo b{font:normal 64px/1 var(--display)}
+/* Fuel left in the open tank. */
+.ammo .tank{display:block;width:210px;height:26px;margin:10px 0 6px auto;padding:3px;border:3px solid #fff;border-radius:6px;background:#0b151cb8;box-sizing:border-box}
+.ammo .tank i{display:block;height:100%;border-radius:2px;background:linear-gradient(90deg,#ff4a1c,#ffb02e)}
+.ammo .tank.low{border-color:#ff5d3b;animation:low .5s infinite alternate}@keyframes low{to{opacity:.45}}
 .ammo .wait{font-size:36px;color:#ffd1a1}
 .dock{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px}
 .gear{display:flex;gap:6px}
 .gear div{position:relative;width:74px;height:58px;border-radius:7px;background:#091119c4;display:flex;align-items:center;justify-content:center;color:#fff}
 .gear .glyph{width:40px;height:30px}
 .gear b,.gear span{position:absolute;font-size:16px;text-shadow:none}
+.gear [data-slot="7"] span{font-size:12px}
 .gear b{left:7px;top:4px;opacity:.65}
 .gear span{right:7px;bottom:4px}
 .gear .active{background:var(--acid);color:#0a1218}
@@ -157,8 +162,9 @@ table{width:100%;text-align:left;font-size:17px}td,th{padding:4px 12px}
 .touch .bar.hp{margin-top:4px;height:8px}.touch .gauge{font-size:14px;margin-top:4px}
 .touch .kits{font-size:14px;margin-top:4px}.touch .kits .glyph{height:14px;width:18px}
 .touch .gear{gap:5px}.touch .gear div{width:50px;height:46px}.touch .gear .glyph{width:28px}
-.touch .gear span{font-size:14px;right:5px;bottom:2px}
+.touch .gear span{font-size:14px;right:5px;bottom:2px}.touch .gear [data-slot="7"] span{font-size:11px}
 .touch .ammo{left:50%;right:auto;bottom:calc(var(--b) + 50px);transform:translateX(-50%);display:flex;align-items:baseline;gap:9px;white-space:nowrap}
+.touch .ammo .tank{width:120px;height:18px;margin:0;padding:2px;border-width:2px;align-self:center}
 .touch .ammo b{font-size:32px}.touch .ammo .wait{font-size:22px}.touch .ammo small{font-size:16px!important}
 .touch .message{bottom:calc(var(--b) + 92px);font-size:18px;white-space:normal;text-align:center;width:min(380px,86vw)}
 .touch .leader{transform:translate(-50%,-50%);padding:12px 14px;max-width:98vw}.touch .leader b{font-size:24px}
