@@ -36,14 +36,16 @@ pub async fn session(h: Hub, s: WebSocket, mut pass: Pass) {
     loop {
         tokio::select! {
             incoming = rx.next() => {
+                // Too many messages: skip this one, or hang up when it does not stop.
+                if let Some(Ok(_)) = incoming {
+                    match pass.message(std::time::Instant::now()) {
+                        Verdict::Keep => {}
+                        Verdict::Skip if !matches!(incoming, Some(Ok(Message::Close(_)))) => continue,
+                        _ => break,
+                    }
+                }
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
-                        // Too many messages: skip this one, or hang up when it does not stop.
-                        match pass.message(std::time::Instant::now()) {
-                            Verdict::Keep => {}
-                            Verdict::Skip => continue,
-                            Verdict::Close => break,
-                        }
                         if let Some(id) = me {
                             if text.as_str() == "start" {
                                 room.game.lock().unwrap().begin(id);

@@ -1791,8 +1791,16 @@ pub fn start() -> Result<(), JsValue> {
     });
     let b = a.clone();
     bind(&socket, "close", move |_| {
-        b.borrow_mut().online = false;
-        html("net", "Offline. Reload to reconnect.");
+        // Browsers do not say why a connection was refused.
+        let was_in = std::mem::take(&mut b.borrow_mut().online);
+        html(
+            "net",
+            if was_in {
+                "Offline. Reload to reconnect."
+            } else {
+                "Could not connect. The server may be full. Reload to try again."
+            },
+        );
         let _ = el("deploy").set_attribute("disabled", "");
     });
     let b = a.clone();

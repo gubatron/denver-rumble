@@ -60,7 +60,29 @@ Phones and computers on the same Wi-Fi can join. The server prints the address t
 RUMBLE_ADDR=127.0.0.1:8090 ./run.sh
 ```
 
-The prototype uses guest names and plain HTTP locally. It does not provide accounts, TLS termination, matchmaking, persistence or public-server abuse protections. The browser chooses wss on an HTTPS host.
+The prototype uses guest names and plain HTTP locally. It does not provide accounts, TLS termination, matchmaking or persistence. The browser chooses wss on an HTTPS host.
+
+### Hosting
+
+The server limits what one visitor can use. Each open page is one connection, including title screens.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RUMBLE_ADDR` | `0.0.0.0:8090` | Address and port to listen on |
+| `RUMBLE_MAX_CONNECTIONS` | 400 | Open connections in total |
+| `RUMBLE_PER_IP` | 64 | Open connections from one address. A home or office usually shares one. An IPv6 /64 counts as one |
+| `RUMBLE_ORIGINS` | none | Other sites whose pages may connect, separated by commas, such as `https://play.example.com`. The server's own address always works |
+
+A connection that sends more than 120 messages a second loses the extra ones, and is closed if it keeps going for five seconds. The game sends about 34.
+
+To let people outside your network play without opening a port, run the game for this computer only and put a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) in front:
+
+```sh
+RUMBLE_ADDR=127.0.0.1:8090 ./run.sh
+cloudflared tunnel --url http://127.0.0.1:8090   # in a second terminal, prints a temporary https address
+```
+
+Visitors are then counted by the address Cloudflare reports. The server believes that report only from a tunnel on the same computer. Behind any other proxy on the same computer all visitors count as one address, so raise `RUMBLE_PER_IP`, and list the public site in `RUMBLE_ORIGINS` if the proxy changes the Host header.
 
 ## Match rules
 

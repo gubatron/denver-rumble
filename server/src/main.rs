@@ -1,29 +1,49 @@
+mod files;
 mod game;
 mod limits;
 mod rooms;
 mod session;
 use axum::{
     Router,
-    extract::{State, ws::WebSocketUpgrade},
-    http::{HeaderValue, header},
-    response::IntoResponse,
+    extract::{ConnectInfo, State, ws::WebSocketUpgrade},
+    http::{HeaderMap, HeaderValue, header},
+    middleware::from_fn_with_state,
+    response::{IntoResponse, Response},
     routing::get,
 };
-use limits::Pass;
+use limits::Door;
 use rooms::Rooms;
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc};
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 #[derive(Clone)]
 struct Hub {
     rooms: Arc<Rooms>,
     /// Where other devices on this network find the server.
     lan: Arc<str>,
+    door: Arc<Door>,
 }
-async fn ws(State(h): State<Hub>, socket: WebSocketUpgrade) -> impl IntoResponse {
+async fn ws(
+    State(h): State<Hub>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    socket: WebSocketUpgrade,
+) -> Response {
+    let pass = match h.door.enter(peer.ip(), &headers) {
+        Ok(pass) => pass,
+        Err(refusal) => return refusal.into_response(),
+    };
     socket
         .max_message_size(512)
         .max_frame_size(512)
-        .on_upgrade(move |s| session::session(h, s, Pass))
+        .on_upgrade(move |s| session::session(h, s, pass))
+}
+/// A whole number from the environment. A typing mistake must not quietly lift a limit.
+fn number(name: &str, usual: usize) -> usize {
+    std::env::var(name).map_or(usual, |x| {
+        x.trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("{name} must be a whole number, not {x:?}"))
+    })
 }
 /// This computer's address on its network. Choosing a route sends nothing.
 fn lan_address() -> Option<std::net::IpAddr> {
@@ -63,10 +83,16 @@ async fn main() {
     let hub = Hub {
         rooms,
         lan: lan.as_str().into(),
+        door: Door::new(
+            number("RUMBLE_MAX_CONNECTIONS", 400),
+            number("RUMBLE_PER_IP", 64),
+            &std::env::var("RUMBLE_ORIGINS").unwrap_or_default(),
+        ),
     };
     let app = Router::new()
         .route("/ws", get(ws))
         .fallback_service(ServeDir::new(web))
+        .layer(from_fn_with_state(files::Copies::default(), files::pack))
         // Browsers must ask before reusing a file, or a refresh keeps the old client.
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
@@ -79,7 +105,10 @@ async fn main() {
     }
     // A dead simulation would leave a frozen page online. Exit instead.
     tokio::select! {
-        served = axum::serve(listener, app) => served.unwrap(),
+        served = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        ) => served.unwrap(),
         stopped = simulation => stopped.unwrap(),
     }
 }
