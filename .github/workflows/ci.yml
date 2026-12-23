@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Pinned, so a new compiler with new lints cannot turn an unchanged commit red.
+  RUSTUP_TOOLCHAIN: 1.100.0
+
+jobs:
+  check:
+    name: Format, lint and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: check-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: check-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-
+      - name: Format
+        run: cargo fmt --all --check
+      # These groups are clean today. Style and complexity lints still have open findings, and
+      # the client has clippy::approx_constant errors, so neither can be a gate yet.
+      - name: Clippy
+        run: cargo clippy --locked -p rumble-sim -p rumble-server --all-targets -- -D clippy::correctness -D clippy::suspicious -D clippy::perf -D unused
+      - name: Test
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo test --locked --workspace
+
+  client:
+    name: Build the browser client
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      WASM_BINDGEN: 0.2.114 # must match Cargo.lock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: client-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: client-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: bindgen
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-${{ runner.os }}-${{ env.WASM_BINDGEN }}
+      - name: Install wasm-bindgen
+        if: steps.bindgen.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version "$WASM_BINDGEN" --locked
+      - name: Build
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo build --locked --release -p rumble-client --target wasm32-unknown-unknown
+      - name: Make the browser package
+        run: wasm-bindgen --target web --out-dir web/pkg --out-name rumble target/wasm32-unknown-unknown/release/rumble_client.wasm
