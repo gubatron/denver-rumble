@@ -628,6 +628,8 @@ struct Client {
     full_power: u32,
     prev_deaths: u32,
     jokes: voice::Jokes,
+    /// The last death got the long shout.
+    faaah: bool,
     quips: voice::Jokes,
     /// When the last kill was, and when these jokes were last told.
     last_kill: Option<u32>,
@@ -970,6 +972,8 @@ impl Client {
             let news = if died {
                 let (line, joke) = if p.hit_weapon == FLAME {
                     (voice::BURNED, "BUUUUURN!")
+                } else if voice::faaah(&mut self.faaah, js_sys::Math::random()) {
+                    (voice::FAAAH, "FAAAAAAAAH!")
                 } else {
                     self.jokes.next(js_sys::Math::random)
                 };

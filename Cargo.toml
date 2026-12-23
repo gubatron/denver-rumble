@@ -12,4 +12,4 @@ lto="fat"
 codegen-units=1
 
 [workspace.package]
-version = "0.1.38"
+version = "0.1.39"

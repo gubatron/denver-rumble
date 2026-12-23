@@ -5,11 +5,13 @@ use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioNode, Respo
 /// Lines for 2 to 10 kills in a row, then the extras, the quick kills and the deaths.
 const LINES: usize = DEATHS + 28;
 const DEATHS: usize = QUIPS + 6;
-const QUIPS: usize = 12;
+const QUIPS: usize = 13;
 const UNSTOPPABLE: usize = 9;
 pub const INVINCIBLE: usize = 10;
 /// Somebody burned to death.
 pub const BURNED: usize = 11;
+/// The long shout that sometimes takes the place of a joke about your death.
+pub const FAAAH: usize = 12;
 /// Kills this many ticks apart are quick.
 const QUICK: u32 = 4 * rumble_sim::HZ;
 type Clips = Rc<RefCell<Vec<Option<AudioBuffer>>>>;
@@ -33,6 +35,7 @@ fn file(line: usize) -> String {
         UNSTOPPABLE => "voice/unstoppable.mp3".into(),
         INVINCIBLE => "voice/invincible.mp3".into(),
         BURNED => "voice/burn.mp3".into(),
+        FAAAH => "voice/faaah.mp3".into(),
         n if n >= DEATHS => format!("voice/death{}.mp3", n - DEATHS + 1),
         n if n >= QUIPS => format!("voice/quick{}.mp3", n - QUIPS + 1),
         n => format!("voice/{}.mp3", n + 2),
@@ -50,6 +53,13 @@ impl Rest {
         }
         ready
     }
+}
+/// Whether this death gets the shout: one in four on average, never two in a row.
+/// `roll` is a random number from 0 to 1.
+pub fn faaah(last: &mut bool, roll: f64) -> bool {
+    // A third of the deaths that may have it come to a quarter of all.
+    *last = !*last && roll < 1. / 3.;
+    *last
 }
 /// Whether a kill at `tick` came right after the one at `last`.
 pub fn quick(last: Option<u32>, tick: u32) -> bool {
@@ -195,6 +205,18 @@ fn jokes_do_not_repeat_until_all_were_told() {
     }
     let first: std::collections::HashSet<_> = told[..LINES - DEATHS].iter().collect();
     assert_eq!(first.len(), LINES - DEATHS);
+}
+#[test]
+fn a_quarter_of_the_deaths_get_the_shout() {
+    let (mut last, mut before, mut count, mut seed) = (false, false, 0, 7u32);
+    for _ in 0..4000 {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let now = faaah(&mut last, f64::from(seed) / 4_294_967_296.);
+        assert!(!(now && before));
+        count += u32::from(now);
+        before = now;
+    }
+    assert!((900..=1100).contains(&count), "{count}");
 }
 #[test]
 fn quick_kills_and_rests_are_timed() {
