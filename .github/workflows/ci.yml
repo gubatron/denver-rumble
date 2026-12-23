@@ -39,10 +39,10 @@ jobs:
           restore-keys: check-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-
       - name: Format
         run: cargo fmt --all --check
-      # These groups are clean today. Style and complexity lints still have open findings, and
-      # the client has clippy::approx_constant errors, so neither can be a gate yet.
+      # These groups are clean today. Style and complexity lints still have open findings, so
+      # they cannot be a gate yet. Coordinates such as 3.14 in the scenery are not meant as pi.
       - name: Clippy
-        run: cargo clippy --locked -p rumble-sim -p rumble-server --all-targets -- -D clippy::correctness -D clippy::suspicious -D clippy::perf -D unused
+        run: cargo clippy --locked --workspace --all-targets -- -D clippy::correctness -D clippy::suspicious -D clippy::perf -D unused -A clippy::approx_constant
       - name: Test
         env:
           RUSTFLAGS: -D warnings
