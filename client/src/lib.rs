@@ -89,6 +89,44 @@ fn chart(s: &State) -> String {
     }
     out
 }
+/// A line of the kill feed with each name in the color of its side.
+fn tinted(line: &str, s: &State, focus: u32) -> String {
+    let Some((by, whom)) = line.split_once("  ×  ") else {
+        return line.to_owned();
+    };
+    let paint = |name: &str| match s.players.iter().find(|p| p.name == name) {
+        Some(p) => {
+            let k = if p.id == focus { SELF } else { tone(p.team) };
+            format!("<b style='color:{}'>{name}</b>", rgb(k))
+        }
+        None => name.to_owned(),
+    };
+    format!("{} × {}", paint(by), paint(whom))
+}
+#[test]
+fn the_feed_colors_names_by_side() {
+    let who = |id, name: &str, team| Player {
+        id,
+        name: name.into(),
+        team,
+        ..Default::default()
+    };
+    let s = State {
+        players: vec![who(1, "Me", 0), who(2, "Pal", 0), who(3, "Foe", 1)],
+        ..Default::default()
+    };
+    let line = tinted("Pal  ×  Foe", &s, 1);
+    assert_eq!(
+        line,
+        format!(
+            "<b style='color:{}'>Pal</b> × <b style='color:{}'>Foe</b>",
+            rgb(TEAM[0]),
+            rgb(TEAM[1])
+        )
+    );
+    assert!(tinted("Me  ×  Gone", &s, 1).starts_with(&format!("<b style='color:{}'", rgb(SELF))));
+    assert_eq!(tinted("ZONE × Me", &s, 1), "ZONE × Me");
+}
 // Test the on-screen silhouette, including elevation. The server still
 // checks range, spread and cover for every shot.
 fn pointed_enemy<'a>(s: &'a State, me: &Player, cam: V, delta: V) -> Option<&'a Player> {
@@ -1043,6 +1081,9 @@ impl Client {
         }
         let focus = self.watching.unwrap_or(self.id);
         let scale = s.scale();
+        // Friends are always blue. Solo play and the campaign keep you on team 0.
+        let mine = s.players.iter().find(|p| p.id == focus).map(|p| p.team);
+        play_for(mine.filter(|_| !s.hill).unwrap_or(0));
         for p in &mut s.players {
             // In solo play, only the local player uses the blue material.
             if s.hill {
@@ -1222,10 +1263,16 @@ impl Client {
                 let q = screen(z.p * (1. / scale), 0.);
                 let _ = write!(
                     radar,
-                    "<circle cx='{}' cy='{}' r='1.6' fill='{}' stroke='{}' stroke-width='.5'/>",
+                    "<path d='{}' transform='translate({} {})' fill='{}' stroke='{}' stroke-width='.5'/>",
+                    // Friends are round and enemies pointed, for anyone who mixes up the colors.
+                    if z.team == p.team {
+                        "M-1.6 0a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0"
+                    } else {
+                        "M-2.1-1.7H2.1L0 2z"
+                    },
                     q.0,
                     q.1,
-                    rgb(TEAM[z.team]),
+                    rgb(tone(z.team)),
                     if z.down > 0 { "white" } else { "#0b151c" }
                 );
             }
@@ -1241,11 +1288,14 @@ impl Client {
             );
             html("blips", &radar);
         }
+        let delta = (self.mouse - self.wh * 0.5) * (1. / span);
         el("reticle").set_class_name(
             if self.watching.is_some() || self.touch.on && !self.touch.aiming() {
                 "watching"
             } else if p.confirm > s.tick {
                 "hit"
+            } else if p.dead == 0 && pointed_enemy(&s, p, self.cam, delta).is_some() {
+                "foe"
             } else {
                 ""
             },
@@ -1270,11 +1320,13 @@ impl Client {
                 continue;
             }
             // Names appear under the cursor. Bars and rescue timers are enough elsewhere.
+            let ally = a.team == p.team && a.id != focus;
             let name = if a.down > 0 && a.team == p.team {
                 format!("✚ {}", a.down.div_ceil(HZ))
             } else if a.id == self.id {
                 "YOU".to_owned()
-            } else if !matches!(a.role, Role::Soldier | Role::Comrade | Role::Minion(_))
+            } else if ally && !a.bot
+                || !matches!(a.role, Role::Soldier | Role::Comrade | Role::Minion(_))
                 || (q + V(0., 40.) - self.mouse).len() < 60.
             {
                 a.name.clone()
@@ -1284,7 +1336,13 @@ impl Client {
             let color = if a.id == focus {
                 0xd2ff34
             } else {
-                TEAM[a.team]
+                tone(a.team)
+            };
+            // An arrowhead over every friend. Enemies have only their bar.
+            let name = if ally {
+                format!("{name}<b class=pal></b>")
+            } else {
+                name
             };
             self.labels
                 .show(q, color, &name, Some((a.armor, a.health())));
@@ -1376,11 +1434,11 @@ impl Client {
             let _ = write!(
                 hud,
                 "<div class=score data-standings><div style='color:{}'>{}</div><div class=time>{}</div><div style='color:{}'>{}</div></div>",
-                rgb(TEAM[0]),
-                s.scores[0].kills,
+                rgb(tone(p.team)),
+                s.scores[p.team].kills,
                 clock(s.left),
-                rgb(TEAM[1]),
-                s.scores[1].kills
+                rgb(tone(1 - p.team)),
+                s.scores[1 - p.team].kills
             );
         }
         if self.watching.is_none() && p.dead == 0 && p.streak >= 2 && s.coop.is_none() {
@@ -1389,7 +1447,7 @@ impl Client {
         hud.push_str("<div class=feed>");
         for (tick, line) in s.feed.iter().take(3) {
             if s.tick.saturating_sub(*tick) < 120 {
-                let _ = write!(hud, "<span>{line}</span><br>");
+                let _ = write!(hud, "<span>{}</span><br>", tinted(line, &s, focus));
             }
         }
         if self.watching.is_some() {
@@ -1587,7 +1645,8 @@ impl Client {
                             .map_or("DRAW".to_owned(), |a| format!("{} WINS", a.name))
                     } else {
                         s.winner()
-                            .map_or("DRAW".to_owned(), |j| format!("{} WINS", TEAMS[j]))
+                            .map_or("DRAW", |j| if j == p.team { "VICTORY" } else { "DEFEAT" })
+                            .to_owned()
                     },
                     s.level.next().name(),
                     s.pause.div_ceil(HZ)
@@ -1629,17 +1688,20 @@ impl Client {
                     hud.push_str("</table>");
                 }
             } else {
-                for j in 0..if s.coop.is_some() { 1 } else { 2 } {
+                for j in [p.team, 1 - p.team]
+                    .into_iter()
+                    .take(if s.coop.is_some() { 1 } else { 2 })
+                {
                     let mut list: Vec<_> = s.players.iter().filter(|a| a.team == j).collect();
                     list.sort_by_key(|a| std::cmp::Reverse((a.kills, a.saves)));
                     let _ = write!(
                         hud,
                         "<table style='color:{}'><tr><th>{} ({})</th><th>K</th><th title=Deaths>D</th><th>REV</th></tr>",
-                        rgb(TEAM[j]),
+                        rgb(tone(j)),
                         if s.coop.is_some() {
                             "Independent Patriots"
                         } else {
-                            TEAMS[j]
+                            ["Your team", "Enemy team"][usize::from(j != p.team)]
                         },
                         list.len()
                     );

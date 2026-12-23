@@ -111,6 +111,8 @@ struct Screen {
     resolve: WebGlFramebuffer,
     depth: WebGlTexture,
     occlusion: Target,
+    /// Fighters in flat color, to draw outlines from.
+    mask: Target,
     soft: Target,
     bloom: Vec<Target>,
 }
@@ -144,6 +146,8 @@ impl Screen {
         g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&resolve));
         attach(g, Gl::COLOR_ATTACHMENT0, &scene.image);
         attach(g, Gl::DEPTH_ATTACHMENT, &depth);
+        let mask = Target::new(g, Gl::RGBA8, w, h);
+        attach(g, Gl::DEPTH_ATTACHMENT, &depth);
         Self {
             size: (w, h),
             full,
@@ -153,6 +157,7 @@ impl Screen {
             resolve,
             depth,
             occlusion: Target::new(g, Gl::RGBA8, w / 2, h / 2),
+            mask,
             soft: Target::new(g, hdr, w / 2, h / 2),
             bloom: (1..=BLOOM)
                 .map(|i| Target::new(g, hdr, w >> i, h >> i))
@@ -160,7 +165,7 @@ impl Screen {
         }
     }
     fn free(&self, g: &Gl) {
-        for t in [&self.scene, &self.occlusion, &self.soft]
+        for t in [&self.scene, &self.occlusion, &self.mask, &self.soft]
             .into_iter()
             .chain(&self.bloom)
         {
@@ -259,6 +264,8 @@ pub(super) struct Gpu {
     hdr: u32,
     scene: [Program; 2],
     casters: [Program; 2],
+    masks: [Program; 2],
+    outline: Program,
     puff: Program,
     occlusion: Program,
     shade: Program,
@@ -274,6 +281,7 @@ pub(super) struct Gpu {
     dyns: Batch,
     crowd: Crowd,
     puffs: Batch,
+    traced: (Batch, Crowd),
     pub blood: Batch,
     screen: Option<Screen>,
     /// False drops anti-aliasing, occlusion and the lens on slow machines.
@@ -310,6 +318,14 @@ impl Gpu {
                 &[shader!("shadow.frag")],
             )
         };
+        let masks = |vertex| {
+            Program::new(
+                &g,
+                "#define MASK\n",
+                &[common, vertex],
+                &[shader!("mask.frag")],
+            )
+        };
         let screen = |fragment| Program::new(&g, "", &[shader!("screen.vert")], &[fragment]);
         let models = g.create_buffer().unwrap();
         g.bind_buffer(Gl::ARRAY_BUFFER, Some(&models));
@@ -331,6 +347,8 @@ impl Gpu {
                 casters(shader!("world.vert")),
                 casters(shader!("model.vert")),
             ],
+            masks: [masks(shader!("world.vert")), masks(shader!("model.vert"))],
+            outline: screen(shader!("outline.frag")),
             puff: Program::new(
                 &g,
                 "",
@@ -351,6 +369,7 @@ impl Gpu {
             dyns: Batch::new(&g),
             crowd: Crowd::new(&g, &models),
             puffs: Batch::new(&g),
+            traced: (Batch::new(&g), Crowd::new(&g, &models)),
             blood: Batch::new(&g),
             screen: None,
             full: true,
@@ -409,7 +428,7 @@ impl Gpu {
         self.g.draw_arrays(Gl::TRIANGLES, 0, 3);
     }
     /// Draws the dynamic mesh and its models. Particles come separately.
-    pub fn frame(&mut self, v: &View, m: &mut Mesh, puffs: &Mesh, pools: &Pools) {
+    pub fn frame(&mut self, v: &View, m: &mut Mesh, puffs: &Mesh, marks: &mut Mesh, pools: &Pools) {
         let g = self.g.clone();
         let (w, h) = (g.drawing_buffer_width(), g.drawing_buffer_height());
         if self
@@ -425,6 +444,8 @@ impl Gpu {
         self.dyns.send(&g, m);
         self.crowd.send(&g, &mut m.1, &mut self.scratch);
         self.puffs.send(&g, puffs);
+        self.traced.0.send(&g, marks);
+        self.traced.1.send(&g, &mut marks.1, &mut self.scratch);
         let sun = sun_view(v);
         let s = self.screen.as_ref().unwrap();
         g.enable(Gl::DEPTH_TEST);
@@ -494,7 +515,30 @@ impl Gpu {
             self.image(p, 1, "occlusion", &s.occlusion.image);
             self.fill();
         }
+        // Outline the fighters. The mask only keeps what the scenery leaves in sight,
+        // and smoke still covers the result.
+        s.mask.bind(&g);
+        g.disable(Gl::BLEND);
+        g.clear_color(0., 0., 0., 0.);
+        g.clear(Gl::COLOR_BUFFER_BIT);
+        g.enable(Gl::DEPTH_TEST);
+        g.depth_mask(false);
+        g.active_texture(Gl::TEXTURE0);
+        g.bind_texture(Gl::TEXTURE_2D, None);
+        self.lit(&self.masks[0], v, &sun);
+        self.traced.0.draw(&g);
+        self.lit(&self.masks[1], v, &sun);
+        self.traced.1.draw(&g);
+        g.depth_mask(true);
+        g.disable(Gl::DEPTH_TEST);
         s.scene.bind(&g);
+        g.enable(Gl::BLEND);
+        g.blend_func(Gl::SRC_ALPHA, Gl::ONE_MINUS_SRC_ALPHA);
+        let p = &self.outline;
+        g.use_program(Some(&p.0));
+        self.image(p, 0, "mask", &s.mask.image);
+        g.uniform1f(p.at("width"), (s.size.1 as f32 / 420.).clamp(1.5, 5.));
+        self.fill();
         if self.puffs.2 > 0 {
             g.enable(Gl::BLEND);
             g.blend_func(Gl::ONE, Gl::ONE_MINUS_SRC_ALPHA);

@@ -65,7 +65,7 @@ pub(super) fn canopy(m: &mut Mesh, a: &Player) {
         )
     };
     for i in 0..12 {
-        let c = if i % 3 == 0 { 0xffeece } else { TEAM[a.team] };
+        let c = if i % 3 == 0 { 0xffeece } else { tone(a.team) };
         m.tri(
             pt(q, a.height + 5.82),
             point(i, 1.85, 5.37),

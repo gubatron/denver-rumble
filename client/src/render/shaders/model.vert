@@ -1,6 +1,9 @@
 #ifdef SUN
 uniform mat4 sunView;
 #define PLACE(q) (sunView*vec4(q,1.))
+#elif defined(MASK)
+// A little closer than the same fighter in the scene, so they never fight for depth.
+#define PLACE(q) (project(q)-vec4(0.,0.,.0008,0.))
 #else
 #define PLACE(q) project(q)
 #endif
@@ -35,6 +38,9 @@ void main(){
   }
   vKind=kind;vPos=w;vLocal=p.xzy;vFx=vec4(accent.a,fx.y,fx.x,0.);
   vTint=pow(color.rgb*(team?accent.rgb:vec3(1.)),vec3(2.2))*(kind==2?fx.z:1.);
+#ifdef MASK
+  vTint=accent.rgb;
+#endif
   vCut=vec3(0.,0.,-1.);
   if(fx.w>0.){
     vec2 e=w.xz-cam.xy;

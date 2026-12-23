@@ -2,7 +2,7 @@ use super::*;
 
 /// Draws one shot: solid parts into `m`, fire and sparks into `puffs`.
 pub(super) fn shot(m: &mut Mesh, puffs: &mut Mesh, b: &Shot, sub_tick: f32, t: f32) {
-    let k = TEAM[b.team];
+    let k = tone(b.team);
     match b.kind {
         2 | 3 => gunfire(m, puffs, b),
         4 => {

@@ -307,7 +307,7 @@ pub(super) fn plaza(walls: &[Cover]) -> Mesh {
                 0.026,
                 1.8,
                 0.16,
-                TEAM[usize::from(side > 0.)],
+                tone(usize::from(side > 0.)),
                 32,
             );
         }

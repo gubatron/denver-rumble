@@ -50,7 +50,7 @@ pub(super) fn covers(m: &mut Mesh, walls: &[Cover]) {
 pub(super) fn bounds(m: &mut Mesh) {
     for side in [-1., 1.] {
         for z in [-13., 0., 13.] {
-            let team = TEAM[usize::from(side > 0.)];
+            let team = tone(usize::from(side > 0.));
             m.ring(V(31. * side, z), 0.055, 1.6, 0.12, team, 28);
         }
     }

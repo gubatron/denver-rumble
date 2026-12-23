@@ -61,7 +61,7 @@ pub(super) fn build(layout: &[Cover]) -> Mesh {
                 0.055,
                 1.46,
                 0.12,
-                TEAM[usize::from(side > 0.)],
+                tone(usize::from(side > 0.)),
                 24,
             );
         }
@@ -70,7 +70,7 @@ pub(super) fn build(layout: &[Cover]) -> Mesh {
             V(15., 23. * side),
             0.043,
             0.16,
-            TEAM[usize::from(side > 0.)],
+            tone(usize::from(side > 0.)),
         );
     }
     for &c @ Cover(p, r, k) in layout {

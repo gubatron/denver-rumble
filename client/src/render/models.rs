@@ -246,7 +246,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         glow: if p.dead > 0 { 0.05 } else { 1. },
         ..Look::of(match p.role.level() {
             Some(level) => (stages::show(level).tint)(p.role),
-            None => TEAM[p.team],
+            None => tone(p.team),
         })
     };
     let size = SIZE * p.role.figure().tall / SOLDIER.tall;
@@ -443,7 +443,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         }
     }
     if armed {
-        let color = TEAM[p.team];
+        let color = tone(p.team);
         match p.slot {
             CHAINSAW => heroes::chainsaw(m, &held, act.t, act.kick > 0., p.hero == LION, color),
             FLAMER => {

@@ -1,4 +1,5 @@
 use rumble_sim::*;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use wasm_bindgen::JsCast;
 use web_sys::{
     HtmlCanvasElement, WebGl2RenderingContext as Gl, WebGlBuffer, WebGlUniformLocation,
@@ -8,7 +9,19 @@ type Pt = [f32; 3];
 const DARK: u32 = 0x202d38;
 const GOLD: u32 = 0xffbc27;
 const PAINT: u32 = 0xe1e2cf;
-pub const TEAM: [u32; 2] = [0x35caff, 0xffc91f];
+/// Friends, then enemies.
+pub const TEAM: [u32; 2] = [0x35caff, 0xff9d1c];
+/// The color around your own fighter.
+pub const SELF: u32 = 0x9dff3c;
+static MINE: AtomicUsize = AtomicUsize::new(0);
+/// Paint `team` as friends from now on, whichever team the server put you in.
+pub fn play_for(team: usize) {
+    MINE.store(team & 1, Relaxed);
+}
+/// The color of a team as you see it.
+pub fn tone(team: usize) -> u32 {
+    TEAM[(team ^ MINE.load(Relaxed)) & 1]
+}
 pub const PICK: [u32; 12] = [
     0x4ebaff, 0x7cff96, 0xffdc35, 0xeb83ff, 0xff8640, 0xffec9d, 0xffd468, 0xff6154, 0xa8edff,
     0xbffa64, 0xffffff, 0xff7a2a,
@@ -273,11 +286,18 @@ mod wolf;
 /// Seconds a character stays tinted after taking damage.
 const FLASH: f32 = 0.4;
 /// Draws a player with the marker on the ground that belongs to them.
-fn fighter(m: &mut Mesh, p: &Player, gait: &models::Gait, act: models::Act, me: bool) {
-    let c = TEAM[p.team];
+fn fighter(
+    m: &mut Mesh,
+    marks: &mut Mesh,
+    p: &Player,
+    gait: &models::Gait,
+    act: models::Act,
+    me: bool,
+) {
+    let c = tone(p.team);
     let q = p.p;
     if p.height == 0. && p.dead == 0 && (me || p.safe > 0) {
-        m.ring(q, 0.055, 0.66, 0.06, if me { 0xc6ff44 } else { PAINT }, 36)
+        m.ring(q, 0.055, 0.66, 0.06, if me { SELF } else { PAINT }, 36)
     }
     if p.height > 0. && p.dead == 0 {
         m.ring(
@@ -289,7 +309,9 @@ fn fighter(m: &mut Mesh, p: &Player, gait: &models::Gait, act: models::Act, me: 
             24,
         );
     }
+    let start = m.mark();
     models::operator(m, p, gait, act);
+    marks.trace(m, start, p, me);
     let up = p.height;
     if p.down > 0 && p.dead == 0 {
         // A medical cross floats over anyone who can still be saved.
@@ -421,7 +443,8 @@ impl Batch {
 }
 pub struct Render {
     gpu: Gpu,
-    level: Option<(Level, bool)>,
+    /// What the scenery was built for: arena, size and your team.
+    level: Option<(Level, bool, usize)>,
     env: Env,
     fixed: Vec<Light>,
     pools: Pools,
@@ -430,6 +453,31 @@ pub struct Render {
     gaits: Vec<models::Gait>,
     m: Mesh,
     puffs: Mesh,
+    /// Every living fighter again, in the color of the outline.
+    marks: Mesh,
+}
+impl Mesh {
+    /// Copies what `from` gained since `start`, in the one color that the outline
+    /// around `p` will have. The dead get none.
+    fn trace(&mut self, from: &Mesh, start: (usize, usize), p: &Player, me: bool) {
+        if p.dead > 0 {
+            return;
+        }
+        // Your ring is green, but as an outline that comes too close to amber.
+        let k = if me { 0xffffff } else { tone(p.team) };
+        let k = [16, 8, 0].map(|shift| (k >> shift & 255) as f32 / 255.);
+        for v in from.0[start.0..].chunks_exact(6) {
+            self.0.extend([v[0], v[1], v[2], k[0], k[1], k[2]]);
+        }
+        for i in &from.1[start.1..] {
+            let mut data = i.data;
+            data[12..15].copy_from_slice(&k);
+            self.1.push(models::Instance {
+                model: i.model,
+                data,
+            });
+        }
+    }
 }
 impl Render {
     pub fn new(canvas: &HtmlCanvasElement) -> Self {
@@ -455,6 +503,7 @@ impl Render {
             gaits: vec![],
             m: Mesh::default(),
             puffs: Mesh::default(),
+            marks: Mesh::default(),
         }
     }
     /// Give up some detail on a machine that cannot keep pace.
@@ -474,8 +523,9 @@ impl Render {
         trails: &[Trail],
         mists: &[Mist],
     ) {
-        if self.level != Some((s.level, s.hill)) {
-            self.level = Some((s.level, s.hill));
+        let built_for = Some((s.level, s.hill, MINE.load(Relaxed)));
+        if self.level != built_for {
+            self.level = built_for;
             self.walls = s.walls();
             self.count = 0;
             self.pools = Pools::default();
@@ -498,6 +548,8 @@ impl Render {
         m.clear();
         let puffs = &mut self.puffs;
         puffs.clear();
+        let marks = &mut self.marks;
+        marks.clear();
         let visible = |p: V, pad: f32| {
             let q = screen(p - cam, 0.);
             q.0.abs() < span.0 * 0.5 + pad && q.1.abs() < span.1 * 0.5 + pad
@@ -592,11 +644,15 @@ impl Render {
                     effects::gore(puffs, p, cut, sub_tick);
                 }
                 if let Some(level) = p.role.level() {
+                    let start = m.mark();
                     if (stages::show(level).figure)(m, puffs, p, &act) {
+                        if !p.role.is_target() {
+                            marks.trace(m, start, p, false);
+                        }
                         continue;
                     }
                 }
-                fighter(m, p, gait, act, id == p.id);
+                fighter(m, marks, p, gait, act, id == p.id);
                 if p.power > 0 {
                     effects::sparkle(puffs, p.p, p.height, 0.8, 2.4, t);
                 }
@@ -682,7 +738,7 @@ impl Render {
             lights: &lights,
             focus,
         };
-        self.gpu.frame(&view, m, puffs, &self.pools);
+        self.gpu.frame(&view, m, puffs, marks, &self.pools);
     }
 }
 mod effects;

@@ -108,7 +108,7 @@ pub(super) fn wear(m: &mut Mesh, who: &Player, part: Model, p: &Pose, act: &Act)
         }
     };
     let [suit, plate, trim, skin] = SUITS[n].map(paint);
-    let team = paint(TEAM[who.team]);
+    let team = paint(tone(who.team));
     let steel = paint(0xb8c4cc);
     let dark = paint(0x15161a);
     let lit = who.dead == 0;

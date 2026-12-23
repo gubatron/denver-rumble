@@ -111,7 +111,7 @@ pub(super) fn scatter(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
     let axis = if b.dir.len() > 0.01 { b.dir } else { V(1., 0.) };
     if !resting {
         let h = b.height + 0.28 + (2.9 * age - 7. * age * age).max(0.);
-        m.oriented(pt(b.p, h), [0.75, 0.43, 0.52], TEAM[b.team], axis);
+        m.oriented(pt(b.p, h), [0.75, 0.43, 0.52], tone(b.team), axis);
         m.oriented(pt(b.p + axis * 0.45, h), [0.35, 0.37, 0.39], DARK, axis);
     }
     for i in 0..4 {
@@ -142,7 +142,7 @@ pub(super) fn scatter(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
             m.oriented(
                 pt(q, 0.),
                 [if arm { 0.55 } else { 0.68 }, 0.21, 0.23],
-                if arm { TEAM[b.team] } else { 0x28394b },
+                if arm { tone(b.team) } else { 0x28394b },
                 dir,
             );
             m.oriented(pt(q + dir * 0.27, 0.), [0.19, 0.26, 0.24], DARK, dir);
