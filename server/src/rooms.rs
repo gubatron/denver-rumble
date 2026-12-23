@@ -20,20 +20,37 @@ const WORDS: [&str; 48] = [
     "CAMP", "TRAIL", "RANCH", "WAGON", "CHILE", "TACO", "SALSA", "HONEY", "BACON", "MANGO",
     "COMET", "ROCKET", "ALIEN", "LIZARD", "TUNNEL", "BUNKER",
 ];
+/// Snapshots between two whole ones: two seconds.
+const KEY_EVERY: u32 = 30;
 #[derive(Clone, Default)]
 pub struct Frame {
+    /// The latest whole snapshot. A browser needs each new one once.
+    pub key: Bytes,
+    pub number: u64,
+    /// What changed since. Empty when the key is this very snapshot.
     pub state: Bytes,
     pub round: u64,
     pub stains: Arc<Vec<Stain>>,
     pub expired: usize,
 }
+/// The whole snapshot that the current differences refer to.
+#[derive(Default)]
+struct Key {
+    json: Vec<u8>,
+    sent: Bytes,
+    number: u64,
+    age: u32,
+    round: u64,
+}
 pub struct Room {
+    key: Mutex<Key>,
     pub game: Mutex<Game>,
     pub frames: watch::Sender<Frame>,
 }
 impl Room {
     pub fn new(game: Game) -> Arc<Self> {
         Arc::new(Self {
+            key: Mutex::default(),
             game: Mutex::new(game),
             frames: watch::Sender::new(Frame::default()),
         })
@@ -42,14 +59,35 @@ impl Room {
         let mut g = self.game.lock().unwrap();
         g.tick();
         // The tick stands still during intermission, so alternate on its countdown.
-        if (g.s.tick + g.s.pause).is_multiple_of(2) && self.frames.receiver_count() > 0 {
-            self.frames.send_replace(Frame {
-                state: wire::compress(&serde_json::to_vec(&g.s).unwrap()).into(),
-                round: g.round,
-                stains: g.stains.clone(),
-                expired: g.expired,
-            });
+        if !(g.s.tick + g.s.pause).is_multiple_of(2) {
+            return;
         }
+        let mut key = self.key.lock().unwrap();
+        key.age += 1;
+        if self.frames.receiver_count() == 0 {
+            return;
+        }
+        let json = serde_json::to_vec(&g.s).unwrap();
+        let (round, stains, expired) = (g.round, g.stains.clone(), g.expired);
+        // Squeezing takes the longest and needs no game, so players' input can go on.
+        drop(g);
+        let state = if key.json.is_empty() || key.age >= KEY_EVERY || key.round != round {
+            key.number += 1;
+            (key.age, key.round) = (0, round);
+            key.sent = wire::key(&json, key.number as u8).into();
+            key.json = json;
+            Bytes::new()
+        } else {
+            wire::diff(&json, &key.json, key.number as u8).into()
+        };
+        self.frames.send_replace(Frame {
+            key: key.sent.clone(),
+            number: key.number,
+            state,
+            round,
+            stains,
+            expired,
+        });
     }
 }
 struct Camp {
@@ -156,17 +194,19 @@ mod tests {
         let room = Room::new(game);
         room.tick();
         room.tick();
-        assert!(room.frames.borrow().state.is_empty());
+        assert!(room.frames.borrow().key.is_empty(), "nobody watches");
 
         let slow = room.frames.subscribe();
         let fast = room.frames.subscribe();
         for _ in 0..4 {
             room.tick();
         }
-        let frame = slow.borrow().state.clone();
-        assert_eq!(frame.as_ptr(), fast.borrow().state.as_ptr());
-        let json = wire::inflate(&frame).unwrap();
-        assert!(frame.len() < json.len() / 3);
+        let frame = slow.borrow().clone();
+        assert_eq!(frame.state.as_ptr(), fast.borrow().state.as_ptr());
+        let mut browser = wire::Reader::default();
+        browser.read(&frame.key).unwrap();
+        let json = browser.read(&frame.state).unwrap();
+        assert!(frame.state.len() < json.len() / 8);
         let state: State = serde_json::from_slice(&json).unwrap();
         assert_eq!(state.players.len(), 50);
         assert_eq!(state.tick, 6);
@@ -174,6 +214,33 @@ mod tests {
             serde_json::to_value(state).unwrap(),
             serde_json::to_value(&room.game.lock().unwrap().s).unwrap()
         );
+    }
+
+    #[test]
+    fn a_new_whole_snapshot_goes_out_every_two_seconds_and_every_round() {
+        let room = Room::new(Game::with_level(6, Level::Mall));
+        let watcher = room.frames.subscribe();
+        let mut browser = wire::Reader::default();
+        let (mut seen, mut keys) = (0, 0);
+        for i in 0..4 * HZ {
+            room.tick();
+            let f = watcher.borrow().clone();
+            if f.number != seen {
+                seen = f.number;
+                keys += 1;
+                assert!(browser.read(&f.key).is_some());
+            }
+            // Read only now and then, like a slow phone.
+            if i % 7 == 0 && !f.state.is_empty() {
+                let s: State = serde_json::from_slice(&browser.read(&f.state).unwrap()).unwrap();
+                assert!(room.game.lock().unwrap().s.tick - s.tick < 2);
+            }
+        }
+        assert_eq!(keys, 2);
+        room.game.lock().unwrap().round += 1;
+        room.tick();
+        room.tick();
+        assert_eq!(watcher.borrow().number, seen + 1);
     }
 
     #[test]

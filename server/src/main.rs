@@ -10,6 +10,7 @@ use axum::{
     middleware::from_fn_with_state,
     response::{IntoResponse, Response},
     routing::get,
+    serve::ListenerExt,
 };
 use limits::Door;
 use rooms::Rooms;
@@ -76,6 +77,10 @@ async fn main() {
         .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../web").into());
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
     let at = listener.local_addr().unwrap();
+    // Send small messages at once instead of waiting to fill a packet.
+    let listener = listener.tap_io(|tcp| {
+        let _ = tcp.set_nodelay(true);
+    });
     let lan = match lan_address() {
         Some(ip) if at.ip().is_unspecified() => format!("http://{ip}:{}", at.port()),
         _ => String::new(),

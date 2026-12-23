@@ -33,6 +33,8 @@ pub async fn session(h: Hub, s: WebSocket, mut pass: Pass) {
     let mut list = h.rooms.list.subscribe();
     list.mark_changed();
     let (mut round, mut sent) = (0, 0);
+    // The whole snapshot this browser has, and whether its page is out of sight.
+    let (mut key, mut hidden) = (0, false);
     loop {
         tokio::select! {
             incoming = rx.next() => {
@@ -62,6 +64,10 @@ pub async fn session(h: Hub, s: WebSocket, mut pass: Pass) {
                             hero = n.parse().unwrap_or(0);
                             continue;
                         }
+                        if text.as_str() == "hide" || text.as_str() == "show" {
+                            hidden = text.as_str() == "hide";
+                            continue;
+                        }
                         let reply = match admit(&h, &text) {
                             Ok(None) => continue,
                             Err(why) => why.to_owned(),
@@ -71,7 +77,7 @@ pub async fn session(h: Hub, s: WebSocket, mut pass: Pass) {
                                 if let Some(code) = code {
                                     room = joined;
                                     frames = room.frames.subscribe();
-                                    (round, sent) = (0, 0);
+                                    (round, sent, key) = (0, 0, 0);
                                     let hello = format!("room:{code} {}", h.lan);
                                     if tx.send(Message::Text(hello.into())).await.is_err() { break; }
                                 }
@@ -88,11 +94,18 @@ pub async fn session(h: Hub, s: WebSocket, mut pass: Pass) {
                 let text = format!("rooms:{}", *list.borrow_and_update());
                 if tx.send(Message::Text(text.into())).await.is_err() { break; }
             }
-            _ = frames.changed() => {
+            // Nobody looks at a title screen in a background tab.
+            _ = frames.changed(), if me.is_some() || !hidden => {
                 let frame = frames.borrow_and_update().clone();
                 // Backfill late arrivals, then send only new decals, even if a snapshot was skipped.
                 let send = async {
-                    tx.send(Message::Binary(frame.state)).await?;
+                    if key != frame.number {
+                        key = frame.number;
+                        tx.send(Message::Binary(frame.key)).await?;
+                    }
+                    if !frame.state.is_empty() {
+                        tx.send(Message::Binary(frame.state)).await?;
+                    }
                     if round!=frame.round {round=frame.round;sent=0;}
                     // Indices count every mark this round, including the expired ones.
                     let total=frame.expired+frame.stains.len();

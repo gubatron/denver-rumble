@@ -187,6 +187,9 @@ fn fill_screen() {
 fn html(id: &str, v: &str) {
     el(id).set_inner_html(v)
 }
+fn page() -> Document {
+    win().document().unwrap()
+}
 fn bind(t: &EventTarget, k: &str, mut cb: impl FnMut(Event) + 'static) {
     let f = Closure::<dyn FnMut(Event)>::new(move |e| cb(e));
     t.add_event_listener_with_callback(k, f.as_ref().unchecked_ref())
@@ -505,29 +508,28 @@ fn outdated() {
     html("net", "SERVER UPDATE REQUIRED");
     let _ = el("deploy").set_attribute("disabled", "");
 }
-fn snapshot(bytes: &[u8], compressed: bool) -> Option<State> {
-    if compressed {
-        serde_json::from_slice(&wire::inflate(bytes)?).ok()
-    } else {
-        serde_json::from_slice(bytes).ok()
-    }
-}
 
 #[test]
-fn snapshots_accept_text_and_binary() {
-    let s = State {
+fn snapshots_survive_the_wire() {
+    let mut s = State {
         tick: 42,
+        players: vec![Player {
+            p: V(-3.55429, 21.95938),
+            ..Default::default()
+        }],
         ..Default::default()
     };
-    let text = serde_json::to_string(&s).unwrap();
-    assert_eq!(snapshot(text.as_bytes(), false).unwrap().tick, 42);
-    assert_eq!(
-        snapshot(&wire::compress(text.as_bytes()), true)
-            .unwrap()
-            .tick,
-        42
-    );
-    assert!(snapshot(&wire::compress(b"bad json"), true).is_none());
+    let first = serde_json::to_vec(&s).unwrap();
+    s.tick = 44;
+    let second = serde_json::to_vec(&s).unwrap();
+    let mut wire = wire::Reader::default();
+    let mut read =
+        |frame: Vec<u8>| -> State { serde_json::from_slice(&wire.read(&frame).unwrap()).unwrap() };
+    assert_eq!(read(wire::key(&first, 1)).tick, 42);
+    let next = read(wire::diff(&second, &first, 1));
+    assert_eq!(next.tick, 44);
+    let p = next.players[0].p;
+    assert_eq!((p.0, p.1), (-3.55, 21.96));
 }
 
 impl Client {
@@ -770,7 +772,7 @@ impl Client {
             el("deploy").remove_attribute("disabled").unwrap();
             return;
         }
-        let Some(next) = snapshot(data.as_bytes(), false) else {
+        let Ok(next) = serde_json::from_str(&data) else {
             if data != "{}" {
                 outdated();
             }
@@ -1784,10 +1786,19 @@ pub fn start() -> Result<(), JsValue> {
         ..Default::default()
     }));
     let b = a.clone();
+    let ws = socket.clone();
     bind(&socket, "open", move |_| {
         b.borrow_mut().online = true;
         html("net", "");
         let _ = el("deploy").remove_attribute("disabled");
+        if page().hidden() {
+            let _ = ws.send_with_str("hide");
+        }
+    });
+    // The server sends nothing to a title screen that nobody can see.
+    let ws = socket.clone();
+    bind(&page(), "visibilitychange", move |_| {
+        let _ = ws.send_with_str(if page().hidden() { "hide" } else { "show" });
     });
     let b = a.clone();
     bind(&socket, "close", move |_| {
@@ -1804,17 +1815,21 @@ pub fn start() -> Result<(), JsValue> {
         let _ = el("deploy").set_attribute("disabled", "");
     });
     let b = a.clone();
+    let mut wire = wire::Reader::default();
     bind(&socket, "message", move |e| {
         let data = e.unchecked_into::<MessageEvent>().data();
         if let Some(text) = data.as_string() {
             b.borrow_mut().receive(text);
         } else if data.is_instance_of::<js_sys::ArrayBuffer>() {
             let frame = js_sys::Uint8Array::new(&data).to_vec();
-            match snapshot(&frame, true) {
-                Some(next) => b.borrow_mut().apply_snapshot(next),
+            // A damaged one is skipped. The next whole one repairs it.
+            let Some(json) = wire.read(&frame) else {
+                return;
+            };
+            match serde_json::from_slice(&json) {
+                Ok(next) => b.borrow_mut().apply_snapshot(next),
                 // Whole, but not a match this page can read.
-                None if wire::inflate(&frame).is_some() => outdated(),
-                None => {}
+                Err(_) => outdated(),
             }
         }
     });

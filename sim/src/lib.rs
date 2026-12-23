@@ -120,8 +120,21 @@ pub const LOOT: [&str; 12] = [
 /// The chainsaw never runs out, so its one round is never spent.
 pub const MAGS: [u8; 9] = [0, 0, 45, 6, 1, 2, 0, 60, 1];
 pub const TEAMS: [&str; 2] = ["Cobalt", "Amber"];
-#[derive(Default, Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Default, Clone, Copy, Debug, Deserialize)]
 pub struct V(pub f32, pub f32);
+/// Browsers get lengths to the centimetre. The digits beyond that cannot be seen, and they
+/// are random, so they would be a third of all data sent.
+impl Serialize for V {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        (cm(self.0), cm(self.1)).serialize(s)
+    }
+}
+fn cm(x: f32) -> f32 {
+    (x * 100.).round() / 100.
+}
+fn short<S: serde::Serializer>(x: &f32, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_f32(cm(*x))
+}
 impl V {
     pub fn len(self) -> f32 {
         self.0.hypot(self.1)
@@ -260,6 +273,7 @@ pub struct Stain {
     pub tick: u32,
     pub p: V,
     pub dir: V,
+    #[serde(serialize_with = "short")]
     pub height: f32,
 }
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -562,7 +576,7 @@ pub struct Player {
     pub fuel: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flying: bool,
-    #[serde(default, skip_serializing_if = "nothing")]
+    #[serde(default, skip_serializing_if = "nothing", serialize_with = "short")]
     pub height: f32,
     #[serde(skip)]
     pub bloody_steps: u8,
@@ -646,7 +660,9 @@ pub struct DropSite {
 pub struct Shot {
     pub p: V,
     pub end: V,
+    #[serde(serialize_with = "short")]
     pub start_h: f32,
+    #[serde(serialize_with = "short")]
     pub end_h: f32,
     pub kind: u8,
     pub time: u32,
