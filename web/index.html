@@ -1,5 +1,18 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>Denver Rumble</title>
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#101d28"><link rel="stylesheet" href="style.css"></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Denver Rumble</title>
+<meta name="description" content="A free 25v25 shooter that runs in your browser. Pick a champion and fight through sixteen Denver arenas, or take the city back with friends in the co-op campaign.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='-8%20-16%2064%2064'%3E%3Crect%20x='-8'%20y='-16'%20width='64'%20height='64'%20rx='12'%20fill='%23101d28'/%3E%3Cpath%20fill='%23d2ff34'%20fill-rule='evenodd'%20d='M0%2030%2017%203l7%2011%206-7%2018%2023H33l-7-10-5%207-5-9-8%2012zM17%209l-4%206%204-2%204%203z'/%3E%3C/svg%3E"><link rel="apple-touch-icon" href="icons/icon-180.png"><link rel="manifest" href="manifest.webmanifest">
+<!-- Sites that show link previews need full addresses. Once the public address is known, put it in front of share.jpg twice and add og:url. -->
+<meta property="og:type" content="website"><meta property="og:site_name" content="Denver Rumble"><meta property="og:title" content="Denver Rumble"><meta property="og:description" content="A free 25v25 shooter that runs in your browser. Pick a champion and fight through sixteen Denver arenas, or take the city back with friends in the co-op campaign."><meta property="og:image" content="share.jpg"><meta property="og:image:type" content="image/jpeg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Champions fighting in a Denver arena, seen from above">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Denver Rumble"><meta name="twitter:description" content="A free 25v25 shooter that runs in your browser. Pick a champion and fight through sixteen Denver arenas, or take the city back with friends in the co-op campaign."><meta name="twitter:image" content="share.jpg"><meta name="twitter:image:alt" content="Champions fighting in a Denver arena, seen from above">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#101d28"><meta name="apple-mobile-web-app-title" content="Denver Rumble"><link rel="stylesheet" href="style.css">
+<style>
+/* Before the game code is here: progress on the main button, or what went wrong. */
+#deploy.loading{opacity:1;color:#fff;background:linear-gradient(90deg,#5f7a10 var(--done,0%),#26343e 0)}
+#home.loading .links,#home.loading .heroes{visibility:hidden}
+#home.stuck .eyebrow,#home.stuck .mode,#home.stuck form,#home.stuck .links{display:none}
+#trouble{margin-top:4vh;padding:18px 22px;background:#101e28f2;border-left:4px solid var(--acid)}#trouble[hidden],#trouble [hidden]{display:none}
+#trouble b{font:normal 30px/1.1 var(--display);letter-spacing:.5px}#trouble p{margin:10px 0 0}#trouble button{margin-top:18px}
+</style></head>
 <body><svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
 <path id="loot0" d="M16 1 26 5V13Q25 19 16 23Q7 19 6 13V5Z"/>
 <path id="loot1" d="M12 2H20V8H26V16H20V22H12V16H6V8H12Z"/>
@@ -15,14 +28,16 @@
 <path id="loot10" d="M11 6V4Q11 1 16 1T21 4V6H25Q30 6 30 11V20Q30 23 27 23H5Q2 23 2 20V11Q2 6 7 6ZM13 6H19V4Q19 3 16 3T13 4ZM8 6V23H10V6ZM22 6V23H24V6Z" fill-rule="evenodd"/>
 <g id="loot9"><rect x="7" y="8" width="16" height="15" rx="6"/><path d="M11 2H21L27 12 24 13 19 6H11Z"/></g>
 </defs></svg><canvas id="field"></canvas><div id="shade"></div>
-<main id="home">
+<main id="home" class="loading">
 <small id="version"></small>
-<header><b><svg viewBox="0 0 48 32" width="46" height="32" fill="currentColor"><path d="M0 30 17 3l7 11 6-7 18 23H33l-7-10-5 7-5-9-8 12zM17 9l-4 6 4-2 4 3z" fill-rule="evenodd"/></svg> DENVER RUMBLE <span class="credit">by Gubatron</span></b><span id="net">Connecting</span></header>
+<header><b><svg viewBox="0 0 48 32" width="46" height="32" fill="currentColor"><path d="M0 30 17 3l7 11 6-7 18 23H33l-7-10-5 7-5-9-8 12zM17 9l-4 6 4-2 4 3z" fill-rule="evenodd"/></svg> DENVER RUMBLE <span class="credit">by Gubatron</span></b><span id="net"></span></header>
 <section>
 <div class="eyebrow"><span id="modeName">TEAM DEATHMATCH</span> <button type="button" id="switchMode" hidden>Switch mode</button></div>
 <h1>DENVER<br><em>RUMBLE</em></h1>
 <div class="mode" id="rules">Two teams. Most kills in 5 minutes wins.</div>
-<form id="form"><label for="name">Callsign</label><input id="name" maxlength="14" autocomplete="off" placeholder="Enter callsign" aria-label="Callsign"><div class="heroes" id="heroes" role="group" aria-label="Champion"></div><button id="deploy" disabled>DEPLOY <strong>❯❯</strong></button></form>
+<form id="form"><label for="name">Callsign</label><input id="name" maxlength="14" autocomplete="off" placeholder="Enter callsign" aria-label="Callsign"><div class="heroes" id="heroes" role="group" aria-label="Champion"></div><button id="deploy" disabled class="loading">DEPLOY <strong>❯❯</strong></button></form>
+<div id="trouble" role="alert" hidden><b></b><p></p><button type="button" hidden></button></div>
+<noscript><style>#home form,#home .links{display:none}</style><p>Denver Rumble needs JavaScript. Turn it on for this site and reload the page.</p></noscript>
 <div class="links"><button type="button" id="squadUp">Co-op campaign</button><button type="button" id="guide">Controls</button><button type="button" id="thanks">Credits</button><button type="button" id="choose" hidden>Next arena</button></div>
 </section>
 <aside><div id="district"></div><div id="population"></div></aside>
@@ -54,4 +69,117 @@
 <h3>Programming by</h3><p>GPT 6.3 Astra</p><p>Claude 5.6 Opus</p>
 <h3>Game testers</h3><p>Desi Leon</p><p>Oli Leon</p>
 <button type="button" id="enough">BACK <strong class="keys">ESC</strong></button></article></div>
-<script type="module">import start from './pkg/rumble.js';start();</script></body></html>
+<script>
+// The game sets this too, once it runs. Set now, phones do not change layout halfway.
+if (window.matchMedia && matchMedia('(hover: none) and (pointer: coarse)').matches) document.documentElement.className = 'touch';
+// Old syntax on purpose: browsers too old for the game must still be able to explain why.
+function trouble(title, text, label, act) {
+  var box = document.getElementById('trouble'), button = box.querySelector('button');
+  document.getElementById('home').className = 'stuck';
+  document.getElementById('net').textContent = '';
+  box.querySelector('b').textContent = title;
+  box.querySelector('p').textContent = text;
+  button.textContent = label || '';
+  button.hidden = !label;
+  button.onclick = act;
+  box.hidden = false;
+}
+function tooOld() {
+  trouble('BROWSER TOO OLD', 'This browser cannot run Denver Rumble. Update it, or open this page in a current version of Chrome, Edge, Firefox or Safari.');
+}
+// The module below runs before "load", unless the browser cannot read it.
+addEventListener('load', function () { if (!window.booted) tooOld(); });
+</script>
+<script type="module">
+window.booted = true;
+const $ = id => document.getElementById(id), home = $('home'), deploy = $('deploy');
+const ready = deploy.innerHTML, STALL = 30000;
+let tries = 0;
+
+// Unseen, they keep the room that the champions will take.
+$('heroes').innerHTML = '<button type="button" disabled><i></i><br><br></button>'.repeat(6);
+function show(word, part) {
+  deploy.innerHTML = `${word} <strong></strong>`;
+  deploy.lastChild.textContent = part === undefined ? '' : `${Math.floor(part * 100)}%`;
+  deploy.style.setProperty('--done', `${(part ?? 0) * 100}%`);
+}
+// Asked on a spare canvas, because the first question fixes the settings of the real one.
+function draws() {
+  const gl = document.createElement('canvas').getContext('webgl2');
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  return !!gl;
+}
+// The file travels compressed, so its download size says nothing about how much is left.
+// A HEAD answer is never compressed and gives the full size.
+async function fullSize(url, signal) {
+  const head = await fetch(url, { method: 'HEAD', signal });
+  return head.ok && !head.headers.get('content-encoding') ? +head.headers.get('content-length') : 0;
+}
+async function download() {
+  const stop = new AbortController(), url = 'pkg/rumble_bg.wasm';
+  let timer, size = 0, got = 0, giveUp;
+  const stalled = new Promise((_, no) => { giveUp = () => { no(new Error('No data for 30 seconds')); stop.abort(); }; });
+  const alive = () => { clearTimeout(timer); timer = setTimeout(giveUp, STALL); };
+  const draw = () => size && show('LOADING', Math.min(got / size, 1));
+  const read = async () => {
+    const answer = await fetch(url, { signal: stop.signal });
+    if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
+    // The browser compiles the original while this copy is counted.
+    const reader = answer.clone().body.getReader();
+    const built = WebAssembly.compileStreaming ? WebAssembly.compileStreaming(answer) : Promise.resolve(answer);
+    built.catch(() => {}); // start() reports it.
+    for (let part; !(part = await reader.read()).done;) {
+      got += part.value.length;
+      alive();
+      draw();
+    }
+    return { built };
+  };
+  alive();
+  fullSize(url, stop.signal).then(n => { size = n; draw(); }, () => {});
+  try {
+    // A failed import may be remembered, so each new try asks for a new address.
+    const [game, code] = await Promise.race([stalled, Promise.all([import(`./pkg/rumble.js${tries ? `?try=${tries}` : ''}`), read()])]);
+    return [game.default, code.built];
+  } catch (e) {
+    stop.abort();
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function boot() {
+  home.className = 'loading';
+  $('trouble').hidden = true;
+  show('LOADING');
+  if (typeof WebAssembly !== 'object') {
+    return trouble('WEBASSEMBLY IS OFF', 'Denver Rumble needs WebAssembly, and this browser does not offer it. Update the browser, or turn off strict settings such as Lockdown Mode for this site.');
+  }
+  if (!draws()) {
+    return trouble('NO 3D GRAPHICS', 'Denver Rumble needs WebGL 2, and this browser does not offer it. Update the browser, turn on hardware acceleration in its settings, or try another browser.', 'TRY AGAIN', () => location.reload());
+  }
+  let start, built;
+  try {
+    [start, built] = await download();
+  } catch (e) {
+    console.error(e);
+    tries++;
+    if (e instanceof SyntaxError) return tooOld();
+    return trouble('DOWNLOAD FAILED', 'The game could not be downloaded. Check your connection and try again.', 'TRY AGAIN', boot);
+  }
+  show('STARTING', 1);
+  const typed = $('name').value;
+  $('net').textContent = 'Connecting';
+  try {
+    await start({ module_or_path: built });
+  } catch (e) {
+    console.error(e);
+    return trouble('COULD NOT START', 'Something went wrong while starting the game. Reload the page. If it happens again, update the browser or try another one.', 'RELOAD', () => location.reload());
+  }
+  // The game fills in the saved callsign. One typed while waiting is newer.
+  if (typed) $('name').value = typed;
+  home.className = deploy.className = '';
+  deploy.innerHTML = ready;
+}
+boot();
+</script></body></html>
