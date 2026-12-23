@@ -550,6 +550,9 @@ pub struct Player {
     pub eliminated: u32,
     #[serde(skip)]
     pub landing: V,
+    /// Position and tick of the last progress a bot made outside combat.
+    #[serde(skip)]
+    pub progress: (V, u32),
     #[serde(default, skip_serializing_if = "none")]
     pub confirm: u32,
     #[serde(default, skip_serializing_if = "none")]

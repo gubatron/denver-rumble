@@ -3,6 +3,8 @@ mod game;
 mod limits;
 mod rooms;
 mod session;
+#[cfg(test)]
+mod soak;
 use axum::{
     Router,
     extract::{ConnectInfo, State, ws::WebSocketUpgrade},

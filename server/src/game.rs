@@ -19,18 +19,21 @@ fn wall(walls: &[Cover], p: V, d: V, max: f32) -> f32 {
     ray(walls, p, d, max, 0., 0.)
 }
 // Clear the player radius when descending immediately beside a wall.
-fn land(walls: &[Cover], a: &mut Player) {
+fn land(hill: bool, walls: &[Cover], a: &mut Player) {
     a.flying = false;
     for &Cover(q, r, _) in walls {
         let v = a.p - q;
         let x = r.0 + 0.46 - v.0.abs();
         let z = r.1 + 0.46 - v.1.abs();
         if x > 0. && z > 0. {
-            if x < z {
-                a.p.0 += x.copysign(v.0)
+            // The closest edge can leave too little room against the arena boundary.
+            let side = a.p + V(x.copysign(v.0), 0.);
+            let end = a.p + V(0., z.copysign(v.1));
+            a.p = if end.bounded(hill).1 != end.1 || (x < z && side.bounded(hill).0 == side.0) {
+                side
             } else {
-                a.p.1 += z.copysign(v.1)
-            }
+                end
+            };
         }
     }
 }
@@ -508,10 +511,12 @@ impl Game {
         }
     }
     pub fn input(&mut self, id: u32, mut input: Input) {
-        if input.slot > LAST_SLOT || !input.mv.len().is_finite() || !input.aim.len().is_finite() {
+        if !(2..=LAST_SLOT).contains(&input.slot)
+            || !input.mv.len().is_finite()
+            || !input.aim.len().is_finite()
+        {
             return;
         }
-        input.slot = input.slot.max(2);
         input.aim = input.aim.bounded(self.s.hill);
         if let Some(p) = self.s.players.iter_mut().find(|p| p.id == id && !p.bot) {
             // Preserve taps when multiple control packets arrive between ticks.
@@ -1014,9 +1019,10 @@ impl Game {
             }
         }
         if self.s.hill && best >= 100. {
-            let r = self.s.zone() * 0.78;
-            let patrol = a.landing + V(phase.sin(), phase.cos()) * 4.;
-            aim = V(patrol.0.clamp(-r.0, r.0), patrol.1.clamp(-r.1, r.1));
+            // Keep the patrol circle inside the zone even when the landing site is outside.
+            let r = self.s.zone() * 0.78 - V(4., 4.);
+            let center = V(a.landing.0.clamp(-r.0, r.0), a.landing.1.clamp(-r.1, r.1));
+            aim = center + V(phase.sin(), phase.cos()) * 4.;
         }
         let dest = aim - p;
         let mut mv = dest.unit();
@@ -1024,23 +1030,6 @@ impl Game {
             mv = V(0., 0.)
         } else if fire && dest.len() < 10. {
             mv = mv.rot(if phase.sin() > 0. { 1.45 } else { -1.45 })
-        }
-        if (step(self.s.hill, &self.walls, p, mv * 0.35, a.height) - p).len() < 0.2 {
-            mv = mv.rot(if (phase * 0.6).sin() > 0. {
-                1.57
-            } else {
-                -1.57
-            });
-        }
-        if self.s.hill && self.s.outside(p * 1.12) {
-            let inward = (V(0., 0.) - p).unit();
-            mv = if (step(self.s.hill, &self.walls, p, inward * 0.4, a.height) - p).len() < 0.18 {
-                inward.rot(1.4)
-            } else {
-                inward
-            };
-        } else if a.down > 0 {
-            mv = mv * (-1.)
         }
         if !a.role.figure().gun {
             fire = false;
@@ -1080,6 +1069,50 @@ impl Game {
             {
                 mv = (d.p - p).unit();
             }
+        }
+        // Steer after choosing the destination, including ammo runs.
+        if (step(self.s.hill, &self.walls, p, mv * 0.35, a.height) - p).len() < 0.2 {
+            mv = mv.rot(if (phase * 0.6).sin() > 0. {
+                1.57
+            } else {
+                -1.57
+            });
+        }
+        if self.s.hill && self.s.outside(p * 1.12) {
+            let inward = (V(0., 0.) - p).unit();
+            mv = if (step(self.s.hill, &self.walls, p, inward * 0.4, a.height) - p).len() < 0.18 {
+                inward.rot(1.4)
+            } else {
+                inward
+            };
+        } else if a.down > 0 {
+            mv = mv * (-1.)
+        }
+        // Stepped walls can trap a bot even when it turns sideways. Back out
+        // along an open axis for one second before trying the target again.
+        let tick = self.s.tick;
+        let a = &mut self.s.players[i];
+        let (origin, since) = a.progress;
+        if fire
+            || help
+            || a.down > 0
+            || a.hurt == tick
+            || (p - origin).len() >= 2.
+            || tick - since >= 6 * HZ
+        {
+            a.progress = (p, tick);
+        } else if tick - since == 5 * HZ {
+            mv = [V(1., 0.), V(-1., 0.), V(0., 1.), V(0., -1.)]
+                .into_iter()
+                .max_by_key(|&d| {
+                    let end = (0..8).fold(p, |q, _| {
+                        step(self.s.hill, &self.walls, q, d * 0.3, a.height)
+                    });
+                    ((end - p).len() * 100.) as u32
+                })
+                .unwrap();
+        } else if tick - since > 5 * HZ {
+            mv = a.input.mv;
         }
         Input {
             sprint: false,
@@ -1243,7 +1276,7 @@ impl Game {
             a.height = (a.height + a.lift).clamp(floor, ALTITUDE);
         }
         if old_height > 0. && a.height == 0. {
-            land(&self.walls, a);
+            land(s.hill, &self.walls, a);
         }
         let mut cmd = a.input;
         cmd.fire |= std::mem::take(&mut a.fire_pending);
@@ -1533,6 +1566,66 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn patrol_keeps_moving_after_the_zone_shrinks() {
+        let mut g = Game::new(1);
+        g.join("hill:A").unwrap();
+        g.s.tick = 9 * MINUTE;
+        g.walls.clear();
+        let corner = g.s.zone() * 0.78;
+        let i = g.s.players.iter().position(|p| p.bot).unwrap();
+        let a = &mut g.s.players[i];
+        a.aboard = false;
+        a.height = 0.;
+        a.landing = corner * 2.;
+        a.p = corner;
+        for _ in 0..2 * HZ {
+            g.tick();
+            if (g.s.players[i].p - corner).len() >= 1. {
+                return;
+            }
+        }
+        panic!("patrol collapsed to a single point");
+    }
+
+    #[test]
+    fn empty_bot_steers_around_cover_for_ammo() {
+        let mut g = Game::new(1);
+        g.walls = vec![Cover(V(0., 0.), V(1., 1.), 2)];
+        g.s.players[0].p = V(-1.5, 0.);
+        g.s.players[1].p = V(20., 0.);
+        g.s.players[0].ammo = [0; 9];
+        g.s.players[0].ammo[8] = 1;
+        g.s.players[0].reserve = [0; 9];
+        g.s.drops = vec![DropSite {
+            p: V(4., 0.),
+            kind: 6,
+            ..Default::default()
+        }];
+        assert!(g.ai(0).mv.1.abs() > 0.9);
+    }
+
+    #[test]
+    fn bot_can_leave_a_corner_in_the_coors_stands() {
+        let mut g = Game::with_level(1, Level::Coors);
+        g.join("hill:A").unwrap();
+        g.s.tick = 14345;
+        let start = V(34.8939, 11.812708);
+        for a in &mut g.s.players {
+            a.aboard = false;
+            a.height = 0.;
+            a.p = if a.bot { start } else { V(29.857155, 4.29085) };
+        }
+        let i = g.s.players.iter().position(|p| p.bot).unwrap();
+        for _ in 0..20 * HZ {
+            g.tick();
+            if (g.s.players[i].p - start).len() >= 1. {
+                return;
+            }
+        }
+        panic!("bot kept walking into the seats");
+    }
+
     fn trio() -> Game {
         let mut g = Game::new(0);
         for x in ["Ace", "Bee", "Cat"] {
@@ -1790,6 +1883,7 @@ mod tests {
         g.input(
             1,
             Input {
+                slot: 2,
                 mv: V(1., 0.),
                 fire: true,
                 ..Default::default()
@@ -2147,6 +2241,7 @@ mod tests {
             g.input(
                 1,
                 Input {
+                    slot: 2,
                     mv: V(direction, 0.),
                     sprint: true,
                     ..Default::default()
@@ -2160,7 +2255,13 @@ mod tests {
         let p = &g.s.players[0];
         assert_eq!(p.stamina, 0);
         assert!(p.exhausted);
-        g.input(1, Input::default());
+        g.input(
+            1,
+            Input {
+                slot: 2,
+                ..Default::default()
+            },
+        );
         for _ in 0..HZ {
             g.tick()
         }
@@ -2174,6 +2275,7 @@ mod tests {
         g.input(
             1,
             Input {
+                slot: 2,
                 mv: V(1., 0.),
                 sprint: true,
                 ..Default::default()
@@ -2269,6 +2371,7 @@ mod tests {
         g.input(
             1,
             Input {
+                slot: 2,
                 mv: V(1., 0.),
                 ..Default::default()
             },
@@ -2339,6 +2442,7 @@ mod tests {
             g.input(
                 1,
                 Input {
+                    slot: 2,
                     thrust: true,
                     ..Default::default()
                 },
@@ -2346,7 +2450,13 @@ mod tests {
             g.tick();
         }
         let height = g.s.players[0].height;
-        g.input(1, Input::default());
+        g.input(
+            1,
+            Input {
+                slot: 2,
+                ..Default::default()
+            },
+        );
         g.tick();
         assert!(g.s.players[0].height < height && g.s.players[0].height > 0.);
         assert_eq!(g.s.players[0].fuel, FUEL - 8);
@@ -2375,6 +2485,24 @@ mod tests {
         assert_eq!(g.s.players[0].dead, 2 * HZ);
     }
     #[test]
+    fn landing_between_the_airport_shelter_and_boundary() {
+        let mut g = Game::with_level(0, Level::Airport);
+        g.join("A").unwrap();
+        let a = &mut g.s.players[0];
+        a.p = V(-32.82718, -27.669132);
+        a.height = 0.01;
+        g.tick();
+        let p = g.s.players[0].p;
+        assert_eq!((p - p.bounded(false)).len(), 0.);
+        assert!(
+            g.walls
+                .iter()
+                .all(|&Cover(q, r, _)| (p.0 - q.0).abs() >= r.0 + 0.44
+                    || (p.1 - q.1).abs() >= r.1 + 0.44)
+        );
+    }
+
+    #[test]
     fn flight_budget_and_safe_landing() {
         let mut g = trio();
         let id = g.s.players[0].id;
@@ -2383,6 +2511,7 @@ mod tests {
             g.input(
                 id,
                 Input {
+                    slot: 2,
                     thrust: true,
                     ..Default::default()
                 },
@@ -2535,6 +2664,7 @@ mod tests {
         g.s.drops.clear();
         g.kill(1, 1);
         let cmd = Input {
+            slot: 2,
             mv: V(1., 0.),
             ..Default::default()
         };
