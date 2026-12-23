@@ -214,3 +214,4 @@ table{width:100%;text-align:left;font-size:17px}td,th{padding:4px 12px}
 .touch #home .heroes i{margin:0}.touch #home .heroes button{padding:0;font-size:0}
 }
 @media(max-width:600px){.touch #home section{top:55%}.touch #home h1{font-size:21vw}.touch .heroes{grid-template-columns:repeat(3,1fr)}.touch .heroes button{display:flex;align-items:center;gap:5px;padding:0 2px 0 0;text-align:left;font-size:12px;letter-spacing:-.02em}.touch .heroes i{width:42px;flex:none;margin:0}}
+@media(max-width:600px){#net{position:fixed;top:calc(12px + env(safe-area-inset-top));left:16px;right:16px;text-align:center;background:#071117}}
