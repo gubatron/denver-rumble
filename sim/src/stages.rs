@@ -177,7 +177,7 @@ pub const PLAIN: Stage = Stage {
         ..SOLDIER
     },
     bosses: &[("Boss", V(0., 0.), 0.)],
-    tip: "Fly or climb over the shockwaves",
+    tip: "Hide behind cover from the shockwaves, or fly over them",
 };
 #[test]
 fn every_stage_is_filled_in() {

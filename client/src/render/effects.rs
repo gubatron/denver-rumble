@@ -1,7 +1,14 @@
 use super::*;
 
 /// Draws one shot: solid parts into `m`, fire and sparks into `puffs`.
-pub(super) fn shot(m: &mut Mesh, puffs: &mut Mesh, b: &Shot, sub_tick: f32, t: f32) {
+pub(super) fn shot(
+    m: &mut Mesh,
+    puffs: &mut Mesh,
+    walls: &[Cover],
+    b: &Shot,
+    sub_tick: f32,
+    t: f32,
+) {
     let k = tone(b.team);
     match b.kind {
         2 | 3 => gunfire(m, puffs, b),
@@ -49,20 +56,36 @@ pub(super) fn shot(m: &mut Mesh, puffs: &mut Mesh, b: &Shot, sub_tick: f32, t: f
         6 => raid(m, puffs, b, sub_tick, k),
         FLAME => flames(puffs, b, t),
         SAW => exhaust(puffs, b, t),
-        SHOCKWAVE => {
-            // Sound you can see. Jump over the bright front edge.
-            let r = shockwave((b.time as f32 - sub_tick).max(0.));
-            for (back, wide, color) in [
-                (0., 0.34, 0xff2f8a),
-                (0.7, 0.16, 0xffb04a),
-                (1.4, 0.08, 0xff2f8a),
-            ] {
-                if r > back + 0.2 {
-                    m.ring(b.end, 0.5 - back * 0.25, r - back, wide, color, 96);
-                }
+        SHOCKWAVE => boom(m, puffs, walls, b, sub_tick),
+        _ => explosion(m, puffs, b, sub_tick),
+    }
+}
+/// Sound you can see. It breaks against cover, so whoever hides behind some is safe.
+fn boom(m: &mut Mesh, puffs: &mut Mesh, walls: &[Cover], b: &Shot, sub_tick: f32) {
+    const PARTS: usize = 160;
+    let r = shockwave((b.time as f32 - sub_tick).max(0.));
+    let way = |j: f32| V(1., 0.).rot(j * std::f32::consts::TAU / PARTS as f32);
+    for i in 0..PARTS {
+        let (from, mid, to) = (way(i as f32), way(i as f32 + 0.5), way(i as f32 + 1.));
+        let reach = shockwave_reach(walls, b.p, mid, r);
+        for (back, wide, color) in [
+            (0., 0.34, 0xff2f8a),
+            (0.7, 0.16, 0xffb04a),
+            (1.4, 0.08, 0xff2f8a),
+        ] {
+            let r = r - back;
+            if r > 0.2 && r <= reach {
+                let h = 0.5 - back * 0.25;
+                m.glow(|m| m.line(b.p + from * r, b.p + to * r, h, wide, color));
             }
         }
-        _ => explosion(m, puffs, b, sub_tick),
+        // Spray where it just broke.
+        let late = r - reach;
+        if late > 0. && late < 2.5 && i % 2 == 0 {
+            let fade = 1. - late / 2.5;
+            let at = b.p + mid * (reach - 0.15);
+            particle(puffs, at, 0.4 + late * 0.5, 0.5, fade, SPARK);
+        }
     }
 }
 /// A roaring cone that widens and climbs as it goes.

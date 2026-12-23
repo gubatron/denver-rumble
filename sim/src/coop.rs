@@ -11,7 +11,7 @@ pub const SIT_OUT: u32 = 8 * HZ;
 /// Kills without dying that earn a star. Enemies come in crowds here.
 pub const SQUAD_STREAK: u32 = 15;
 /// Shot kinds that only campaign enemies use. All of them warn before they hit.
-/// A ring that grows along the ground from `p`. Jump over it.
+/// A ring that grows along the ground from `p`. Jump over it, or hide: cover stops it.
 pub const SHOCKWAVE: u8 = 8;
 /// Something thrown from `p` that bursts at `end`.
 pub const LOB: u8 = 9;
@@ -25,6 +25,26 @@ pub const HOP: f32 = 0.9;
 /// How far a shockwave has travelled with `left` ticks to go.
 pub fn shockwave(left: f32) -> f32 {
     (SHOCKWAVE_TICKS as f32 - left) / HZ as f32 * 13.
+}
+/// How far a shockwave from `from` gets towards `dir` before cover stops it, up to `range`.
+/// Whatever its source stands on does not count.
+pub fn shockwave_reach(walls: &[Cover], from: V, dir: V, range: f32) -> f32 {
+    walls
+        .chunks(1)
+        .filter(|one| surface(one, from) == 0.)
+        .fold(range, |far, one| ray(one, from, dir, far, 0., 0.))
+}
+#[test]
+fn every_kind_of_cover_stops_a_shockwave() {
+    let ahead = V(1., 0.);
+    for kind in 1..=KINDS {
+        let walls = [Cover(V(10., 0.), V(1., 2.), kind)];
+        let reach = |from, dir| shockwave_reach(&walls, from, dir, 39.);
+        assert!((reach(V(0., 0.), ahead) - 9.).abs() < 0.01, "kind {kind}");
+        assert_eq!(reach(V(0., 0.), V(0., 1.)), 39., "open ground");
+        assert_eq!(reach(V(0., 3.), ahead), 39., "past the side");
+        assert_eq!(reach(V(10., 0.), ahead), 39., "from on top of it");
+    }
 }
 
 /// Who an enemy is. Each stage describes its own cast in `stages`.

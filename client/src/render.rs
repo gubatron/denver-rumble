@@ -678,7 +678,7 @@ impl Render {
                 stages::attack(m, puffs, s.level, b, sub_tick, t);
                 continue;
             }
-            effects::shot(m, puffs, b, sub_tick, t);
+            effects::shot(m, puffs, &self.walls, b, sub_tick, t);
         }
         if s.level == Level::MeowWolf && !s.hill {
             let start = m.mark();

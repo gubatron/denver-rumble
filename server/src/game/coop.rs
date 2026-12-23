@@ -526,7 +526,7 @@ impl Game {
             });
         }
     }
-    /// A shockwave hits whoever is on the ground as it passes.
+    /// A shockwave hits whoever is on the ground as it passes, unless cover is in the way.
     fn ripple(&mut self) {
         let rings: Vec<_> = self
             .s
@@ -541,7 +541,8 @@ impl Game {
                 let p = &self.s.players[i];
                 let away = p.p - b.p;
                 let d = away.len();
-                if p.team == 0 && p.down == 0 && p.height < HOP && d > was && d <= now {
+                let passes = p.team == 0 && p.down == 0 && p.height < HOP && d > was && d <= now;
+                if passes && shockwave_reach(&self.walls, b.p, away.unit(), d) >= d {
                     self.damage(i, b.owner, 1, 30, false, away, 0);
                 }
             }
@@ -950,6 +951,27 @@ mod tests {
         }
         assert_eq!(g.s.players[0].hp, 70);
         assert_eq!(g.s.players[1].hp, 100);
+    }
+    #[test]
+    fn cover_shelters_from_the_dj() {
+        let (mut g, _) = squad(3);
+        assert_eq!(g.s.level, Level::RedRocks);
+        let from = V(0., -17. * SCALE);
+        // Behind a bench, in the open aisle, and right in front of the stage.
+        let bench = V(12., -1.) * SCALE;
+        let way = (bench - from).unit();
+        let spots = [bench + way * 3., V(-1., 5.) * SCALE, V(0., -8.) * SCALE];
+        for (p, at) in g.s.players.iter_mut().zip(spots) {
+            (p.p, p.height, p.safe, p.armor) = (at, 0., 0, 0);
+        }
+        let i = g.send_in(Role::Boss(Level::RedRocks), "DJ", from, 1.18);
+        g.pulse(i);
+        for left in (0..SHOCKWAVE_TICKS).rev() {
+            g.s.shots[0].time = left;
+            g.ripple();
+        }
+        let hp: Vec<_> = g.s.players[..3].iter().map(|p| p.hp).collect();
+        assert_eq!(hp, [100, 70, 70]);
     }
     #[test]
     fn more_players_meet_a_bigger_crowd() {
