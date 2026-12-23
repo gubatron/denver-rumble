@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "rumble-client"
-version = "0.1.37"
+version = "0.1.38"
 dependencies = [
  "js-sys",
  "rumble-sim",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "rumble-server"
-version = "0.1.37"
+version = "0.1.38"
 dependencies = [
  "axum",
  "flate2",
@@ -565,7 +565,7 @@ dependencies = [
 
 [[package]]
 name = "rumble-sim"
-version = "0.1.37"
+version = "0.1.38"
 dependencies = [
  "miniz_oxide 0.8.9",
  "serde",

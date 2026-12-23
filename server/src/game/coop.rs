@@ -218,10 +218,6 @@ impl Game {
         let tick = self.s.tick;
         let squad = self.s.humans();
         let fighting = matches!(c.phase, Phase::Wave | Phase::Objective | Phase::Boss);
-        if fighting && self.s.players.iter().all(|p| p.bot || p.dead > 0) {
-            self.enter(Phase::Lost, 7 * HZ);
-            return;
-        }
         if tick < c.until {
             return;
         }
@@ -294,7 +290,7 @@ impl Game {
                         get_up(p);
                     }
                     self.s.shots.retain(|b| b.team == 0);
-                    self.enter(Phase::Won, 20 * HZ);
+                    self.enter(Phase::Won, 10 * HZ);
                     return;
                 }
                 let bosses: Vec<_> = self
@@ -316,10 +312,6 @@ impl Game {
                 let c = self.s.coop.as_mut().unwrap();
                 c.stage = (c.stage + 1) % CAMPAIGN.len();
                 self.arrive();
-            }
-            Phase::Lost => {
-                self.reset();
-                self.wave(1);
             }
         }
     }
@@ -831,7 +823,7 @@ mod tests {
                             last = (c.phase, c.wave);
                             log += &format!("{:?}{}@{}s ", c.phase, c.wave, t / HZ);
                         }
-                        if matches!(c.phase, Phase::Won | Phase::Lost) {
+                        if c.phase == Phase::Won {
                             break;
                         }
                     }
@@ -903,29 +895,47 @@ mod tests {
         assert_eq!(hp, [50, 75, 75]);
     }
     #[test]
-    fn nobody_is_out_until_the_whole_squad_is() {
-        let (mut g, ids) = squad(2);
-        g.begin(ids[0]);
-        g.s.players[0].safe = 0;
-        g.damage(0, 99, 1, 900, false, V(1., 0.), 4);
-        let p = &g.s.players[0];
-        assert!(p.down > 0 && p.dead == 0, "down first, whatever the blow");
-        g.kill(0, 99);
-        run(&mut g, RESPAWN + 5);
-        assert_eq!(phase(&g), Phase::Wave);
-        assert!(g.s.players[0].dead > 0, "sits out a while");
-        run(&mut g, SIT_OUT + 5);
-        assert_eq!(g.s.players.iter().find(|p| p.id == ids[0]).unwrap().dead, 0);
-        for id in &ids {
-            let i = g.s.players.iter().position(|p| p.id == *id).unwrap();
-            g.kill(i, 99);
+    fn the_fallen_get_up_where_they_fell_and_the_stage_goes_on() {
+        for n in [1, 2] {
+            let (mut g, ids) = squad(n);
+            g.begin(ids[0]);
+            g.s.players[0].safe = 0;
+            g.damage(0, 99, 1, 900, false, V(1., 0.), 4);
+            let p = &g.s.players[0];
+            assert!(p.down > 0 && p.dead == 0, "down first, whatever the blow");
+            // Everyone falls at the boss, who has already taken a beating.
+            g.enter(Phase::Boss, 0);
+            g.s.coop.as_mut().unwrap().wave = WAVES;
+            let boss = g.send_in(Role::Boss(g.s.level), "DJ", V(0., -17. * SCALE), 1.18);
+            g.s.players[boss].hp -= 500;
+            let (boss, hp) = (g.s.players[boss].id, g.s.players[boss].hp);
+            let find = |g: &Game, id| g.s.players.iter().find(|p| p.id == id).cloned().unwrap();
+            let mut fell = vec![];
+            for (k, id) in ids.iter().enumerate() {
+                let i = g.s.players.iter().position(|p| p.id == *id).unwrap();
+                let at = g.clearing(V(k as f32 * 6., 6.), false).unwrap();
+                g.s.players[i].p = at;
+                g.s.players[i].ammo[4] = 0;
+                g.s.players[i].medkits = 2;
+                g.kill(i, 99);
+                fell.push(at);
+            }
+            for _ in 0..RESPAWN - 1 {
+                g.tick();
+                assert_eq!(phase(&g), Phase::Boss);
+                assert!(ids.iter().all(|&id| find(&g, id).dead > 0));
+            }
+            g.tick();
+            for (&id, at) in ids.iter().zip(fell) {
+                let p = find(&g, id);
+                assert_eq!((p.dead, p.hp, p.power, p.deaths), (0, 100, FRESH, 1));
+                assert!((p.p - at).len() < 0.01, "back on the same spot");
+                assert_eq!((p.ammo[4], p.medkits), (0, 2), "with the same gear");
+            }
+            assert_eq!(phase(&g), Phase::Boss);
+            assert_eq!(find(&g, boss).hp, hp, "the boss keeps its wounds");
+            assert_eq!(g.s.coop.as_ref().unwrap().wave, WAVES);
         }
-        g.tick();
-        assert_eq!(phase(&g), Phase::Lost);
-        run(&mut g, 8 * HZ);
-        let c = g.s.coop.as_ref().unwrap();
-        assert_eq!((c.phase, c.wave), (Phase::Wave, 1), "the stage restarts");
-        assert_eq!(c.code, "BEAR");
     }
     #[test]
     fn a_shockwave_hits_once_and_misses_whoever_jumps() {

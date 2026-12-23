@@ -85,7 +85,6 @@ fn verdict(before: &State, after: &State, a: &Player) -> Option<bool> {
         return match c.phase {
             now if now == b.phase => None,
             Phase::Won => Some(true),
-            Phase::Lost => Some(false),
             _ => None,
         };
     }
@@ -661,7 +660,6 @@ mod cue_tests {
             }
         };
         assert_eq!(heard(camp(Phase::Boss), camp(Phase::Won)), [Cue::Won]);
-        assert_eq!(heard(camp(Phase::Wave), camp(Phase::Lost)), [Cue::Lost]);
         assert_eq!(heard(camp(Phase::Won), camp(Phase::Won)), []);
         assert_eq!(heard(camp(Phase::Wave), camp(Phase::Objective)), []);
     }

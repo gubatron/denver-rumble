@@ -568,9 +568,6 @@ impl Game {
         v.killer_id = Some(by);
         v.dead = RESPAWN;
         v.burn = 0;
-        if self.s.coop.is_some() && !v.bot {
-            v.wait = SIT_OUT;
-        }
         v.moving = false;
         v.sprinting = false;
         v.load = 0;
@@ -857,6 +854,70 @@ impl Game {
             p: V(r, 0.),
             ..shot
         });
+        self.demolish(&shot, r, power);
+    }
+    /// Damage the scenery that a blast reaches, and blow up whatever has had enough.
+    fn demolish(&mut self, shot: &Shot, r: f32, power: f32) {
+        let (plan, unit) = self.s.plan();
+        let gone = self.s.rubble(&plan);
+        let gap = |i: usize| {
+            let Cover(q, half, kind) = plan[i];
+            let off = |p: f32, q: f32, half: f32| ((p - q * unit).abs() - half * unit).max(0.);
+            V(off(shot.end.0, q.0, half.0), off(shot.end.1, q.1, half.1))
+                .len()
+                .hypot((shot.end_h - roof_height(kind)).max(0.))
+        };
+        let mut seen = vec![false; plan.len()];
+        let mut fell = false;
+        for i in 0..plan.len() {
+            if seen[i] || gone[i] || gap(i) >= r {
+                continue;
+            }
+            let object = joined(&plan, i);
+            for &j in &object {
+                seen[j] = true;
+            }
+            let Some(tough) = toughness(self.s.level, &plan, &object) else {
+                continue;
+            };
+            let d = object.iter().map(|&j| gap(j)).fold(r, f32::min);
+            let at = object[0] as u16;
+            let n = self.s.wrecks.iter().position(|w| w.at == at);
+            let n = n.unwrap_or_else(|| {
+                self.s.wrecks.push(Wreck {
+                    at,
+                    tick: 0,
+                    left: tough,
+                });
+                self.s.wrecks.len() - 1
+            });
+            let w = &mut self.s.wrecks[n];
+            w.tick = self.s.tick;
+            w.left = (w.left - (power * (1. - 0.72 * d / r)) as i32).max(0);
+            if !w.gone() {
+                continue;
+            }
+            fell = true;
+            // For show. The blast that did it has already hurt whoever stood here.
+            let Cover(q, half, _) = plan[i];
+            self.s.shots.push(Shot {
+                kind: 7,
+                time: 14,
+                p: V((half.len() * unit * 1.5).clamp(2.5, 6.), 0.),
+                end: q * unit,
+                end_h: 0.,
+                // Browsers tell explosions of the same tick apart by their owner.
+                owner: u32::MAX - at as u32,
+                ..*shot
+            });
+        }
+        if fell {
+            self.walls = self.s.walls();
+            // The living fall by themselves.
+            for p in self.s.players.iter_mut().filter(|p| p.dead > 0) {
+                p.height = p.height.min(surface(&self.walls, p.p));
+            }
+        }
     }
     fn fire(&mut self, i: usize) {
         let a = &mut self.s.players[i];
@@ -1211,18 +1272,18 @@ impl Game {
             if s.hill && a.dead == 1 {
                 return;
             }
-            if a.wait > 0 {
-                // The body falls first, then the wait.
-                if a.dead == 1 {
-                    a.wait -= 1;
-                    return;
-                }
-            }
             a.dead -= 1;
             if a.dead == 0 {
                 // Preserve exact quantities, including empty magazines and unspent reloads.
+                // Like an arcade game, the campaign goes on where you fell.
+                let (p, height) = if s.coop.is_some() {
+                    (a.p, surface(&self.walls, a.p))
+                } else {
+                    (spawn(s.level, a.team, a.id + a.kills + s.tick % 23), 0.)
+                };
                 *a = Player {
-                    p: spawn(s.level, a.team, a.id + a.kills + s.tick % 23),
+                    p,
+                    height,
                     hero: a.hero,
                     deaths: a.deaths,
                     kills: a.kills,
@@ -1236,6 +1297,7 @@ impl Game {
                         slot: a.slot,
                         ..Default::default()
                     },
+                    power: FRESH,
                     ..soldier(s.level, a.id, a.team, a.bot, a.name.clone())
                 };
             }
@@ -1958,6 +2020,122 @@ mod tests {
         let a = &g.s.players[0];
         assert_eq!(a.ammo, MAGS);
         assert_eq!(a.reserve, [0, 0, 1, 1, 1, 1, 0, 0, 0]);
+    }
+    #[test]
+    fn five_seconds_of_invincibility_after_a_respawn() {
+        let mut g = trio();
+        g.kill(0, 2);
+        for _ in 0..RESPAWN {
+            g.tick();
+        }
+        // Shooting back does not end it. A camper with every weapon gets nothing.
+        for tick in 0..5 * HZ {
+            let a = &mut g.s.players[0];
+            assert_eq!((a.dead, a.hp), (0, 100), "tick {tick}");
+            assert!(a.power > 0);
+            a.input.fire = true;
+            a.last = g.s.tick;
+            for weapon in [2, 4, 6, FLAME, SAW] {
+                g.damage(0, 2, 1, 999, false, V(1., 0.), weapon);
+            }
+            g.tick();
+        }
+        assert!(g.s.players[0].ammo[2] < MAGS[2], "it did shoot");
+        assert_eq!(g.s.players[0].power, 0);
+        g.s.players[0].safe = 0;
+        g.damage(0, 2, 1, 999, false, V(1., 0.), 4);
+        assert!(g.s.players[0].dead > 0, "then it is over");
+    }
+    fn boom(g: &mut Game, kind: u8, end: V) {
+        g.blast(Shot {
+            kind,
+            p: end + V(6., 0.),
+            end,
+            owner: 1,
+            ..Default::default()
+        });
+    }
+    /// Where the first piece of this kind stands.
+    fn find(g: &Game, kind: u8) -> V {
+        let (plan, unit) = g.s.plan();
+        plan.iter().find(|c| c.2 == kind).unwrap().0 * unit
+    }
+    #[test]
+    fn explosives_destroy_a_car_until_the_next_round() {
+        for weapon in [4, 5, 6] {
+            let mut g = Game::with_level(0, Level::Colfax);
+            let car = find(&g, 7);
+            let all = g.walls.len();
+            assert!(surface(&g.walls, car) > 0.);
+            boom(&mut g, weapon, car);
+            assert_eq!(surface(&g.walls, car), 0., "weapon {weapon}");
+            assert!(g.walls.len() < all);
+            // Browsers reach the same conclusion from what they are sent.
+            let sent = serde_json::to_string(&g.s).unwrap();
+            let theirs: State = serde_json::from_str(&sent).unwrap();
+            assert_eq!(theirs.wrecks, g.s.wrecks);
+            assert_eq!(theirs.walls().len(), g.walls.len());
+            // Its own explosion shows, and rubble cannot blow up twice.
+            let shots = g.s.shots.len();
+            assert!(shots >= 2);
+            boom(&mut g, 5, car);
+            assert_eq!(
+                g.s.wrecks
+                    .iter()
+                    .filter(|w| w.at == g.s.wrecks[0].at)
+                    .count(),
+                1
+            );
+            g.reset();
+            assert_eq!(g.walls.len(), all);
+            assert!(g.s.wrecks.is_empty());
+        }
+    }
+    #[test]
+    fn bigger_things_take_more_and_landmarks_stand() {
+        let mut g = Game::with_level(0, Level::Colfax);
+        // The taco truck.
+        let truck = V(0., 16.4) * SCALE;
+        boom(&mut g, 4, truck);
+        assert!(surface(&g.walls, truck) > 0., "one rocket only damages it");
+        boom(&mut g, 4, truck);
+        assert_eq!(surface(&g.walls, truck), 0.);
+        let theater = V(0., -21.) * SCALE;
+        for _ in 0..20 {
+            boom(&mut g, 6, theater);
+        }
+        assert!(surface(&g.walls, theater) > 0.);
+    }
+    #[test]
+    fn a_rocket_reaches_the_car_it_hits_and_whoever_stood_on_it_falls() {
+        let mut g = trio();
+        g.s.level = Level::Colfax;
+        g.reset();
+        let car = find(&g, 7);
+        let roof = surface(&g.walls, car);
+        for (p, at, h) in [(0, car + V(9., 0.), 0.), (2, car, roof)] {
+            let a = &mut g.s.players[p];
+            (a.p, a.height, a.safe) = (at, h, 0);
+        }
+        g.s.players[1].p = V(20., 20.);
+        g.input(
+            1,
+            Input {
+                slot: 4,
+                aim: car,
+                fire: true,
+                ..Default::default()
+            },
+        );
+        for _ in 0..HZ {
+            g.tick();
+        }
+        assert_eq!(surface(&g.walls, car), 0.);
+        assert_eq!(g.s.players[2].hp, 100, "friendly fire is off");
+        for _ in 0..HZ {
+            g.tick();
+        }
+        assert_eq!(g.s.players[2].height, 0.);
     }
     #[test]
     fn deaths_survive_respawn_but_reset_each_round() {
@@ -2902,7 +3080,8 @@ mod tests {
             assert_eq!(g.s.players[1].hp, 100);
         }
         g.tick();
-        assert_eq!(g.s.shots.len(), 1);
+        // Whatever scenery it blew up shows explosions of its own.
+        assert_eq!(g.s.shots.iter().filter(|b| b.owner == 1).count(), 1);
         assert_eq!(g.s.shots[0].kind, 7);
         assert!(g.s.players[1].dead > 0);
         assert_eq!(g.s.players[2].hp, 100);

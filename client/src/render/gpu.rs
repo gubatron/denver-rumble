@@ -384,6 +384,13 @@ impl Gpu {
         self.base.send(&self.g, scene);
         self.props.send(&self.g, &mut scene.1, &mut self.scratch);
     }
+    /// Bring the scenery up to date after `changed` ranges of its vertex data did.
+    pub fn patch(&self, scene: &Mesh, changed: &[std::ops::Range<usize>]) {
+        self.base.patch(&self.g, scene, changed);
+    }
+    pub fn load_props(&mut self, scene: &mut Mesh) {
+        self.props.send(&self.g, &mut scene.1, &mut self.scratch);
+    }
     fn lit(&self, p: &Program, v: &View, sun: &[f32; 16]) {
         let g = &self.g;
         g.use_program(Some(&p.0));

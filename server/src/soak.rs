@@ -50,12 +50,7 @@ fn check(g: &Game, walls: &[Cover], idle: &mut HashMap<u32, (V, u32)>) {
             assert!(k == 6 || a.ammo[k] <= *cap);
         }
         if !s.hill && a.dead > 0 {
-            let extra = if s.coop.is_some() && !a.bot {
-                SIT_OUT
-            } else {
-                0
-            };
-            assert!(s.tick - a.eliminated <= RESPAWN + extra);
+            assert!(s.tick - a.eliminated <= RESPAWN);
         }
         assert!(
             surface(walls, p) <= a.height + 0.001,
@@ -120,7 +115,8 @@ fn check(g: &Game, walls: &[Cover], idle: &mut HashMap<u32, (V, u32)>) {
 }
 
 fn play(mut g: Game, ids: &[u32], ticks: u32) {
-    let walls = g.s.walls();
+    let mut walls = g.s.walls();
+    let mut fell = 0;
     let mut rng = Dice(0x5eed);
     let mut idle = HashMap::new();
     let round = g.round;
@@ -149,12 +145,17 @@ fn play(mut g: Game, ids: &[u32], ticks: u32) {
             return;
         }
         if let Some(c) = &g.s.coop {
-            // Campaign waves have no clock, but wins and wipes must transition.
-            if matches!(c.phase, Phase::Won | Phase::Lost) {
+            // Campaign waves have no clock, but wins must transition.
+            if c.phase == Phase::Won {
                 assert!(g.s.tick < c.until);
             }
         }
         if g.s.pause == 0 {
+            let gone = g.s.wrecks.iter().filter(|w| w.gone()).count();
+            if gone != fell {
+                fell = gone;
+                walls = g.s.walls();
+            }
             check(&g, &walls, &mut idle);
         }
     }

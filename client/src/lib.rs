@@ -1,5 +1,6 @@
 mod music;
 mod render;
+mod route;
 mod sound;
 mod touch;
 mod voice;
@@ -152,9 +153,8 @@ fn chart(s: &State) -> String {
     let mut out = String::from(
         "<rect x='-34' y='-23' width='68' height='46' fill='#1b2c39' stroke='#e8f4fa' stroke-width='.6'/>",
     );
-    let (plan, unit) = s.plan();
-    let k = unit / s.scale();
-    for Cover(q, r, kind) in plan {
+    let k = 1. / s.scale();
+    for Cover(q, r, kind) in s.walls() {
         let (q, r) = (q * k, r * k);
         let fill = match roof_height(kind) {
             h if h > ALTITUDE => "#8ba3b2",
@@ -372,7 +372,6 @@ fn cue(c: &Coop, level: Level) -> Option<String> {
         Phase::Objective => here.cue.into(),
         Phase::Boss => format!("{}!", here.boss.name),
         Phase::Won => format!("{} is free!", level.name()),
-        Phase::Lost => "Overrun!".into(),
     })
 }
 /// The waiting room: story, invite code, who is here and the start button.
@@ -442,6 +441,19 @@ fn rgb(k: u32) -> String {
 fn clock(n: u32) -> String {
     let t = n.div_ceil(HZ);
     format!("{:02}:{:02}", t / 60, t % 60)
+}
+/// Invincibility left: whole seconds, percent of what it began with, and a class near the end.
+fn shield(left: u32, full: u32) -> (u32, u32, &'static str) {
+    let low = if left <= 2 * HZ { " low" } else { "" };
+    (left.div_ceil(HZ), left * 100 / full.max(left).max(1), low)
+}
+#[test]
+fn the_invincibility_countdown_ends_at_one_and_warns_first() {
+    assert_eq!(shield(FRESH, FRESH), (5, 100, ""));
+    assert_eq!(shield(FRESH / 2, FRESH), (3, 50, ""));
+    assert_eq!(shield(2 * HZ, FRESH), (2, 40, " low"));
+    assert_eq!(shield(1, FRESH), (1, 0, " low"));
+    assert_eq!(shield(INVINCIBLE, 0), (30, 100, ""), "joined halfway");
 }
 // Reuse labels. Only their transforms need to change between snapshots.
 #[derive(Default)]
@@ -566,7 +578,8 @@ struct Client {
     stains: Vec<Stain>,
     trails: Vec<Trail>,
     mists: Vec<Mist>,
-    charted: Option<(Level, bool)>,
+    /// What the radar shows: arena, size and how much of it is gone.
+    charted: Option<(Level, bool, usize)>,
     walls: Vec<Cover>,
     touch: touch::Touch,
     /// Words on the jet button.
@@ -611,6 +624,8 @@ struct Client {
     /// Streak and star time in the last snapshot, to announce changes once.
     prev_streak: u32,
     prev_power: u32,
+    /// How much invincibility the current spell began with.
+    full_power: u32,
     prev_deaths: u32,
     jokes: voice::Jokes,
     quips: voice::Jokes,
@@ -621,6 +636,9 @@ struct Client {
     announcer: Option<voice::Announcer>,
     last_hud: String,
     last_camp: String,
+    /// The stage on the open map, and the one the squad was at a moment ago.
+    stop: Option<usize>,
+    was_at: Option<usize>,
     /// Where friends can open this campaign.
     link: String,
 }
@@ -927,8 +945,8 @@ impl Client {
             if was.is_some_and(|w| w != (c.phase, c.wave)) {
                 if let Some(text) = cue(c, next.level) {
                     shout(&text, 6);
-                    // Winning and losing have a tune of their own.
-                    if !matches!(c.phase, Phase::Won | Phase::Lost) {
+                    // Winning has a tune of its own.
+                    if c.phase != Phase::Won {
                         self.tone(520., 0.4);
                     }
                 }
@@ -957,7 +975,7 @@ impl Client {
                 };
                 obituary(joke, &verdict(&next, p));
                 Some((line, String::new()))
-            } else if p.power > self.prev_power {
+            } else if p.power > self.prev_power.max(FRESH) {
                 Some((voice::INVINCIBLE, "Invincible!".to_owned()))
             } else if burned && !(scored && p.streak % 5 == 0) {
                 Some((voice::BURNED, "BUUUUURN!".to_owned()))
@@ -977,6 +995,9 @@ impl Client {
             } else {
                 None
             };
+            if p.power > self.prev_power {
+                self.full_power = p.power;
+            }
             (self.prev_streak, self.prev_power) = (p.streak, p.power);
             self.prev_deaths = p.deaths;
             if let Some((line, text)) = news {
@@ -1271,13 +1292,27 @@ impl Client {
             }
             _ => String::new(),
         };
+        // The map opens before every stage and shows the way from the last one.
+        let stop = waiting
+            .filter(|_| !panel.is_empty())
+            .map(|c| c.stage % CAMPAIGN.len());
+        if self.stop != stop {
+            if let Some(to) = stop {
+                html("route", &route::draw(self.was_at.unwrap_or(to), to));
+            }
+            el("route").set_hidden(stop.is_none());
+            self.stop = stop;
+        }
+        self.was_at = s.coop.as_ref().map(|c| c.stage % CAMPAIGN.len());
         if self.last_camp != panel {
             el("camp").set_hidden(panel.is_empty());
             html("camp", &panel);
             self.last_camp = panel;
         }
         let Some(p) = me else { return };
-        if self.charted != Some((s.level, s.hill)) {
+        let gone = s.wrecks.iter().filter(|w| w.gone()).count();
+        let chart_of = Some((s.level, s.hill, gone));
+        if self.charted != chart_of {
             self.walls = s.walls();
         }
         if self.touch.on {
@@ -1287,8 +1322,8 @@ impl Client {
         }
         if t >= self.radar_at {
             self.radar_at = t + 0.16;
-            if self.charted != Some((s.level, s.hill)) {
-                self.charted = Some((s.level, s.hill));
+            if self.charted != chart_of {
+                self.charted = chart_of;
                 html(
                     "map",
                     &format!(
@@ -1423,6 +1458,9 @@ impl Client {
             let ally = a.team == p.team && a.id != focus;
             let name = if a.down > 0 && a.team == p.team {
                 format!("✚ {}", a.down.div_ceil(HZ))
+            } else if a.id == self.id && a.power > 0 {
+                let (left, share, low) = shield(a.power, self.full_power);
+                format!("<b class='gold{low}'>{left}<i><i style='width:{share}%'></i></i></b>")
             } else if a.id == self.id {
                 "YOU".to_owned()
             } else if ally && !a.bot
@@ -1480,10 +1518,7 @@ impl Client {
             &format!("left:{}px;top:{}px", self.mouse.0, self.mouse.1),
         );
         let mut hud = String::new();
-        let over = s
-            .coop
-            .as_ref()
-            .filter(|c| matches!(c.phase, Phase::Won | Phase::Lost));
+        let over = s.coop.as_ref().filter(|c| c.phase == Phase::Won);
         if (s.pause > 0 || over.is_some()) && !el("died").class_name().is_empty() {
             el("died").set_class_name("");
         }
@@ -1516,7 +1551,6 @@ impl Client {
                 }
                 Phase::Boss => ("Boss".to_owned(), s.level.name().to_owned()),
                 Phase::Won => ("Victory".to_owned(), s.level.name().to_owned()),
-                Phase::Lost => ("Overrun".to_owned(), String::new()),
             };
             let _ = write!(
                 hud,
@@ -1650,7 +1684,7 @@ impl Client {
                 let _ = write!(hud, "<b>{}</b>", p.ammo[k]);
             }
             hud.push_str("</div><div class=dock><div class=gear>");
-            for i in 2..=LAST_SLOT as usize {
+            for (key, i) in RACK.iter().map(|&k| k as usize).enumerate() {
                 let (packs, kind) = match i {
                     6 => (p.ammo[6].to_string(), 4),
                     8 => ("∞".to_owned(), 12),
@@ -1678,7 +1712,7 @@ impl Client {
                         ""
                     },
                     WEAPONS[i - 2],
-                    i - 1,
+                    key + 1,
                     icon(kind)
                 );
             }
@@ -1704,7 +1738,15 @@ impl Client {
             } else if s.hill && p.dead > 0 {
                 "You are in next round".into()
             } else if p.dead > 0 {
-                format!("Respawn in {}", (p.dead + p.wait).div_ceil(HZ))
+                format!(
+                    "{} in {}",
+                    if s.coop.is_some() {
+                        "Back up"
+                    } else {
+                        "Respawn"
+                    },
+                    p.dead.div_ceil(HZ)
+                )
             } else if p.down > 0 {
                 format!("Get a kill or crawl to any supply · {}", clock(p.down))
             } else if p.rescue > 0 {
@@ -1717,8 +1759,6 @@ impl Client {
                 "Stay close to revive".into()
             } else if !p.haul.is_empty() {
                 format!("Looted {}", p.haul)
-            } else if p.power > 0 {
-                format!("Invincible · {}", p.power.div_ceil(HZ))
             } else if let Some(d) = s.drops.iter().find(|d| d.kind == STAR_KIND) {
                 format!(
                     "Grab your star to become invincible · {}",
@@ -1743,19 +1783,23 @@ impl Client {
             if !msg.is_empty() {
                 let _ = write!(hud, "<div class=message>{msg}</div>");
             }
+            // On its own, so that no other message can hide it.
+            if p.power > 0 && p.dead == 0 && s.pause == 0 && over.is_none() {
+                let (left, share, low) = shield(p.power, self.full_power);
+                let _ = write!(
+                    hud,
+                    "<div class='proof{low}'>Invincible <b>{left}</b><div class=bar><i style='width:{share}%'></i></div></div>"
+                );
+            }
         }
         if s.pause > 0 || over.is_some() || self.keys.contains("Tab") {
             let title = if let Some(c) = over {
                 let wait = c.until.saturating_sub(s.tick).div_ceil(HZ);
-                if c.phase == Phase::Won {
-                    format!(
-                        "{} IS FREE<i>{}</i><i>Camp in {wait}s</i>",
-                        s.level.name(),
-                        stage(s.level).won
-                    )
-                } else {
-                    format!("OVERRUN · TRY AGAIN IN {wait}s")
-                }
+                format!(
+                    "{} IS FREE<i>{}</i><i>Camp in {wait}s</i>",
+                    s.level.name(),
+                    stage(s.level).won
+                )
             } else if s.pause > 0 {
                 format!(
                     "{} · {} IN {}s",
@@ -2224,8 +2268,8 @@ pub fn start() -> Result<(), JsValue> {
                     .strip_prefix("Digit")
                     .and_then(|s| s.parse::<u8>().ok())
                 {
-                    if (1..LAST_SLOT).contains(&k) {
-                        a.slot = k + 1;
+                    if let Some(&slot) = RACK.get((k as usize).wrapping_sub(1)) {
+                        a.slot = slot;
                     }
                 }
                 a.keys.insert(code);

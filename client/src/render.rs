@@ -427,6 +427,21 @@ impl Batch {
         }
         Self(vao, b, 0)
     }
+    /// Send again only what changed. The length must be the same.
+    fn patch(&self, g: &Gl, m: &Mesh, changed: &[std::ops::Range<usize>]) {
+        g.bind_buffer(Gl::ARRAY_BUFFER, Some(&self.1));
+        for range in changed {
+            // Buffer data is copied synchronously before any further Wasm allocations.
+            unsafe {
+                let view = js_sys::Float32Array::view(&m.0[range.clone()]);
+                g.buffer_sub_data_with_i32_and_array_buffer_view(
+                    Gl::ARRAY_BUFFER,
+                    range.start as i32 * 4,
+                    &view,
+                );
+            }
+        }
+    }
     fn send(&mut self, g: &Gl, m: &Mesh) {
         g.bind_buffer(Gl::ARRAY_BUFFER, Some(&self.1));
         self.2 = (m.0.len() / 6) as i32;
@@ -450,6 +465,9 @@ pub struct Render {
     pools: Pools,
     count: usize,
     walls: Vec<Cover>,
+    /// The arena as it stands, and what was blown out of it.
+    scenery: Mesh,
+    ruins: Vec<wreck::Ruin>,
     gaits: Vec<models::Gait>,
     m: Mesh,
     puffs: Mesh,
@@ -479,7 +497,56 @@ impl Mesh {
         }
     }
 }
+/// The whole arena, undamaged, in world units, and the lights that belong to it.
+fn scenery(s: &State) -> (Mesh, Vec<Light>) {
+    let (layout, unit) = s.plan();
+    let built = scene(s.level, s.hill);
+    let mut scene = match (built, s.level) {
+        (Some(b), level) => arenas::build(level, b, &layout, s.hill),
+        (_, Level::Mall) => mall::build(&layout),
+        (_, Level::Denver) => denver::plaza(&layout),
+        (_, level) => colorado::build(level, &layout),
+    };
+    let lamps = street::dress(&mut scene, &layout, s.level);
+    scene.scale_layout((0, 0), unit);
+    let lamps: Vec<_> = lamps.into_iter().map(|p| p * unit).collect();
+    let lights = light::fixed(s, &lamps, built.map(|b| b.signs));
+    (scene, lights)
+}
 impl Render {
+    /// Take down what explosives have destroyed since the last frame.
+    fn demolish(&mut self, s: &State) {
+        let known = |w: &Wreck| self.ruins.iter().any(|r| (r.at, r.tick) == (w.at, w.tick));
+        let fresh: Vec<_> = s
+            .wrecks
+            .iter()
+            .filter(|w| w.gone() && !known(w))
+            .copied()
+            .collect();
+        if fresh.is_empty() {
+            return;
+        }
+        self.walls = s.walls();
+        let models = self.scenery.1.len();
+        for w in fresh {
+            let parts = s.wrecked(&w);
+            if parts.is_empty() {
+                continue;
+            }
+            let mut ruin = wreck::Ruin::new(w.at, w.tick, parts);
+            let changed = ruin.cut(&mut self.scenery, (0, 0), &self.walls);
+            self.gpu.patch(&self.scenery, &changed);
+            self.fixed
+                .retain(|l| !ruin.covers(V(l.at[0], l.at[2]), 0.3));
+            self.ruins.push(ruin);
+        }
+        if self.scenery.1.len() != models {
+            self.gpu.load_props(&mut self.scenery);
+        }
+        // Blood on a lost roof belongs on the ground now.
+        self.count = 0;
+        self.pools = Pools::default();
+    }
     pub fn new(canvas: &HtmlCanvasElement) -> Self {
         let opts = js_sys::Object::new();
         for key in ["alpha", "antialias", "depth"] {
@@ -500,6 +567,8 @@ impl Render {
             pools: Pools::default(),
             count: 0,
             walls: vec![],
+            scenery: Mesh::default(),
+            ruins: vec![],
             gaits: vec![],
             m: Mesh::default(),
             puffs: Mesh::default(),
@@ -524,26 +593,23 @@ impl Render {
         mists: &[Mist],
     ) {
         let built_for = Some((s.level, s.hill, MINE.load(Relaxed)));
-        if self.level != built_for {
+        // A new round puts everything back.
+        let rebuilt = self.ruins.iter().any(|r| {
+            !s.wrecks
+                .iter()
+                .any(|w| w.gone() && (w.at, w.tick) == (r.at, r.tick))
+        });
+        if self.level != built_for || rebuilt {
             self.level = built_for;
             self.walls = s.walls();
             self.count = 0;
             self.pools = Pools::default();
             self.env = Env::of(s.level);
-            let (layout, unit) = s.plan();
-            let built = scene(s.level, s.hill);
-            let mut scene = match (built, s.level) {
-                (Some(b), level) => arenas::build(level, b, &layout, s.hill),
-                (_, Level::Mall) => mall::build(&layout),
-                (_, Level::Denver) => denver::plaza(&layout),
-                (_, level) => colorado::build(level, &layout),
-            };
-            let lamps = street::dress(&mut scene, &layout, s.level);
-            scene.scale_layout((0, 0), unit);
-            let lamps: Vec<_> = lamps.into_iter().map(|p| p * unit).collect();
-            self.fixed = light::fixed(s, &lamps, built.map(|b| b.signs));
-            self.gpu.load(&mut scene);
+            self.ruins.clear();
+            (self.scenery, self.fixed) = scenery(s);
+            self.gpu.load(&mut self.scenery);
         }
+        self.demolish(s);
         let m = &mut self.m;
         m.clear();
         let puffs = &mut self.puffs;
@@ -578,6 +644,18 @@ impl Render {
             impact::paint(m, b, age, &self.walls);
             if (b.point_blank || explosive(b.weapon)) && visible(b.p, 10.) {
                 impact::scatter(m, b, age, &self.walls);
+            }
+        }
+        for r in &self.ruins {
+            if visible(r.parts[0].0, 9.) {
+                let age = (s.tick.saturating_sub(r.tick) as f32 + sub_tick) / HZ as f32;
+                r.draw(m, puffs, &self.walls, age, t);
+            }
+        }
+        for w in s.wrecks.iter().filter(|w| !w.gone()) {
+            let parts = s.wrecked(w);
+            if parts.first().is_some_and(|c| visible(c.0, 6.)) {
+                wreck::damaged(puffs, &parts, t);
             }
         }
         for shell in shells {
@@ -716,6 +794,11 @@ impl Render {
                 l.at[0] *= SCALE;
                 l.at[2] *= SCALE;
             }
+            // Moving parts and lights go with what they were attached to.
+            for r in self.ruins.iter_mut().filter(|r| visible(r.parts[0].0, 9.)) {
+                r.cut(m, start, &self.walls);
+                fixed.retain(|l| !r.covers(V(l.at[0], l.at[2]), 0.3));
+            }
         }
         let lights = light::choose(light::fight(s, sub_tick, t), &fixed, cam, span);
         let focus = s
@@ -743,6 +826,7 @@ impl Render {
 }
 mod effects;
 mod street;
+mod wreck;
 /// Offsets on local x that pick a particle kind in puff.vert.
 const BLOODY: f32 = 8.;
 const FIERY: f32 = 16.;

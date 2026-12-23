@@ -3,8 +3,10 @@ use serde::{Deserialize, Serialize};
 mod arenas;
 mod coop;
 mod stages;
+mod wreck;
 pub use coop::*;
 pub use stages::*;
+pub use wreck::*;
 pub const HZ: u32 = 30;
 pub const MINUTE: u32 = 60 * HZ;
 pub const HILL_ROUND: u32 = 10 * MINUTE;
@@ -65,6 +67,8 @@ pub const WEAPONS: [&str; 7] = [
 pub const FLAMER: u8 = 7;
 pub const CHAINSAW: u8 = 8;
 pub const LAST_SLOT: u8 = CHAINSAW;
+/// Slots in the order of the number keys, the wheel and the weapon bar.
+pub const RACK: [u8; 7] = [2, 3, 4, 5, CHAINSAW, FLAMER, 6];
 /// Slots with magazines and spare packs.
 pub const PACKED: [usize; 5] = [2, 3, 4, 5, FLAMER as usize];
 /// What these two leave in `Shot.kind` and `Player.hit_weapon`. The numbers in
@@ -94,6 +98,8 @@ pub const STAMINA: u32 = 5 * HZ * 2;
 /// Health below this uses up a medkit.
 pub const HURT: i32 = 50;
 pub const RESPAWN: u32 = 2 * HZ;
+/// Invincibility after a respawn, so nobody can camp at the spawn area. Shooting keeps it.
+pub const FRESH: u32 = 5 * HZ;
 /// Kills in a row, without dying, that earn an invincibility star.
 pub const STREAK: u32 = 5;
 /// How long a star waits for the player who earned it.
@@ -524,8 +530,8 @@ pub struct Player {
     /// Ticks left of walking at half speed.
     #[serde(default, skip_serializing_if = "none")]
     pub slow: u32,
-    /// Campaign only: ticks to sit out before the respawn countdown.
-    #[serde(default, skip_serializing_if = "none")]
+    /// A note that one scripted boss keeps for itself.
+    #[serde(skip)]
     pub wait: u32,
     pub armor: i32,
     pub slot: u8,
@@ -718,6 +724,9 @@ pub struct State {
     pub drops: Vec<DropSite>,
     pub shots: Vec<Shot>,
     pub feed: Vec<(u32, String)>,
+    /// What explosives have damaged or destroyed this round.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wrecks: Vec<Wreck>,
     /// Set while this is a campaign instead of a match between players.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coop: Option<Coop>,
@@ -726,17 +735,21 @@ impl State {
     pub fn scale(&self) -> f32 {
         SCALE * if self.hill { HILL_SCALE } else { 1. }
     }
-    /// Cover in the units its arena was drawn in, and the size of one unit.
+    /// Cover as built, in the units its arena was drawn in, and the size of one unit.
     pub fn plan(&self) -> (Vec<Cover>, f32) {
         match arenas::layout(self.level, self.hill) {
             Some(built) => (built, SCALE),
             None => (self.level.layout(), SCALE),
         }
     }
+    /// Whatever still stands, in world units.
     pub fn walls(&self) -> Vec<Cover> {
         let (plan, unit) = self.plan();
+        let gone = self.rubble(&plan);
         plan.into_iter()
-            .map(|Cover(p, r, k)| Cover(p * unit, r * unit, k))
+            .zip(gone)
+            .filter(|(_, gone)| !gone)
+            .map(|(Cover(p, r, k), _)| Cover(p * unit, r * unit, k))
             .collect()
     }
     pub fn flight(&self) -> (V, V) {
@@ -812,7 +825,8 @@ impl Player {
     fn loaded(&self, slot: u8) -> bool {
         self.ammo[slot as usize] > 0 || self.reserve[slot as usize] > 0
     }
-    /// Keep the selected weapon while it has rounds or spares, else take the leftmost that does.
+    /// Keep the selected weapon while it has rounds or spares, else take the first that does.
+    /// The chainsaw never runs out, so it comes last here, wherever it hangs on the rack.
     pub fn usable_slot(&self, slot: u8) -> u8 {
         if self.loaded(slot) {
             slot
@@ -822,9 +836,10 @@ impl Player {
     }
     /// The next weapon with rounds, `step` places along and around the ends.
     pub fn cycle(&self, slot: u8, step: i32) -> u8 {
-        let n = WEAPONS.len() as i32;
+        let n = RACK.len() as i32;
+        let at = RACK.iter().position(|&k| k == slot).unwrap_or(0) as i32;
         (1..n)
-            .map(|i| ((slot as i32 - 2 + step * i).rem_euclid(n) + 2) as u8)
+            .map(|i| RACK[(at + step * i).rem_euclid(n) as usize])
             .find(|&k| self.loaded(k))
             .unwrap_or(slot)
     }
@@ -868,7 +883,21 @@ fn the_wheel_skips_empty_weapons_and_wraps() {
     assert_eq!(p.cycle(2, 1), 2);
 }
 #[test]
-fn empty_weapon_falls_back_to_the_leftmost_loaded_one() {
+fn the_rack_ends_with_the_air_raid_and_has_the_chainsaw_fifth() {
+    let names = RACK.map(|k| WEAPONS[k as usize - 2]);
+    assert_eq!((names[4], names[6]), ("Chainsaw", "Air raid"));
+    let p = Player {
+        ammo: [1; 9],
+        ..Default::default()
+    };
+    let mut slot = RACK[0];
+    for next in RACK.into_iter().skip(1).chain([RACK[0]]) {
+        slot = p.cycle(slot, 1);
+        assert_eq!(slot, next, "every weapon once, in order");
+    }
+}
+#[test]
+fn empty_weapon_falls_back_to_the_first_loaded_one() {
     let mut p = Player::default();
     assert_eq!(p.usable_slot(4), 4, "nothing loaded, keep the choice");
     p.ammo[6] = 1;
