@@ -9,7 +9,7 @@
 /* Before the game code is here: progress on the main button, or what went wrong. */
 #deploy.loading{opacity:1;color:#fff;background:linear-gradient(90deg,#5f7a10 var(--done,0%),#26343e 0)}
 #home.loading .links,#home.loading .heroes{visibility:hidden}
-#home.stuck .eyebrow,#home.stuck .mode,#home.stuck form,#home.stuck .links{display:none}
+#home.stuck .eyebrow,#home.stuck .mode,#home.stuck form,#home.stuck .links{display:none}#home.stuck~div{display:none}
 #trouble{margin-top:4vh;padding:18px 22px;background:#101e28f2;border-left:4px solid var(--acid)}#trouble[hidden],#trouble [hidden]{display:none}
 #trouble b{font:normal 30px/1.1 var(--display);letter-spacing:.5px}#trouble p{margin:10px 0 0}#trouble button{margin-top:18px}
 </style></head>
@@ -42,7 +42,7 @@
 </section>
 <aside><div id="district"></div><div id="population"></div></aside>
 </main>
-<div id="map"></div><div id="pad"></div><div id="markers"></div><div id="hud"></div><div id="camp" hidden></div><div id="shout" aria-live="polite"></div><div id="died" aria-live="polite"></div><div id="reticle"></div><div id="walk" class="stick"></div><div id="aim" class="stick"></div><div id="jet"></div><div id="menu" role="button" aria-label="Menu">☰</div><div id="closer" class="zoom" role="button" aria-label="Zoom in">+</div><div id="wider" class="zoom" role="button" aria-label="Zoom out">−</div>
+<div id="map"></div><div id="pad"></div><div id="markers"></div><div id="hud"></div><div id="camp" hidden></div><div id="struck"></div><div id="shout" aria-live="polite"></div><div id="died" aria-live="polite"></div><div id="reticle"></div><div id="walk" class="stick"></div><div id="aim" class="stick"></div><div id="jet"></div><div id="menu" role="button" aria-label="Menu">☰</div><div id="closer" class="zoom" role="button" aria-label="Zoom in">+</div><div id="wider" class="zoom" role="button" aria-label="Zoom out">−</div>
 <div id="manual" hidden><article><h2>CONTROLS</h2>
 <dl class="fingers"><dt>LEFT THUMB</dt><dd>Move or crawl · push all the way to sprint</dd><dt>RIGHT THUMB</dt><dd>Drag to aim and shoot · tap or hold to shoot the nearest enemy</dd><dt>THROWS</dt><dd>Rockets, grenades and air raids fire when you let go. Slide back to the middle to cancel.</dd><dt>FLY</dt><dd>Tap to take off, tap again to land</dd><dt>WEAPONS</dt><dd>Tap one along the bottom</dd><dt>SUPPLIES</dt><dd>Take as many as you like. Spare medkits work by themselves when health drops below 50.</dd><dt>DOWN?</dt><dd>Get a kill or crawl to any supply to get back up</dd><dt>ZOOM</dt><dd>+ and −, or pinch with two fingers on one side of the screen</dd><dt>SCORE</dt><dd>Tap it for the standings</dd></dl>
 <dl class="keys"><dt>W A S D</dt><dd>Move or crawl · hold Shift to sprint</dd><dt>SPACE</dt><dd>Hold to fly · release to land on roofs or ground</dd><dt>MOUSE</dt><dd>Point at an enemy · hold left click to attack</dd><dt>1 – 7 / WHEEL</dt><dd>Pick a weapon. An empty one switches to the first with ammo.</dd><dt>SUPPLIES</dt><dd>Take as many as you like. Spare medkits work by themselves when health drops below 50.</dd><dt>DOWN?</dt><dd>Get a kill or crawl to any supply to get back up</dd><dt>ALLY DOWN?</dt><dd>Stay beside them for 2 seconds</dd><dt>← / →</dt><dd>After elimination in solo mode, follow the previous or next player</dd><dt>TAB</dt><dd>Standings · kills and deaths</dd><dt>+ / −</dt><dd>Zoom</dd><dt>B / V</dt><dd>Toggle music / screen shake</dd><dt>M / ESC</dt><dd>Toggle sound / field manual</dd></dl>
@@ -83,6 +83,12 @@ function trouble(title, text, label, act) {
   button.hidden = !label;
   button.onclick = act;
   box.hidden = false;
+}
+// The game calls this when it breaks during a match.
+function crashed() {
+  document.documentElement.classList.remove('playing');
+  document.body.classList.remove('playing');
+  trouble('THE GAME STOPPED', 'Something went wrong. Reload the page to get back in.', 'RELOAD', function () { location.reload(); });
 }
 function tooOld() {
   trouble('BROWSER TOO OLD', 'This browser cannot run Denver Rumble. Update it, or open this page in a current version of Chrome, Edge, Firefox or Safari.');

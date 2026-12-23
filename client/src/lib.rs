@@ -28,11 +28,94 @@ fn shout(text: &str, streak: u32) {
     // Swapping between two identical animations restarts it.
     e.set_class_name(if e.class_name() == "a" { "b" } else { "a" });
 }
+/// Who got `me`, with what, and the place it leaves them in when nobody respawns.
+fn verdict(s: &State, me: &Player) -> String {
+    let weapon = match me.hit_weapon {
+        n @ 2..=6 => WEAPONS[n as usize - 2],
+        FLAME => WEAPONS[5],
+        SAW => WEAPONS[6],
+        n if explosive(n) => "Explosion",
+        _ => "",
+    };
+    let by = me
+        .killer_id
+        .and_then(|id| s.players.iter().find(|p| p.id == id));
+    let mut parts: Vec<String> = match (me.killer_id, by) {
+        (Some(0), _) => vec!["Caught outside the zone".into()],
+        (_, Some(p)) => vec![format!("By {}", p.name), weapon.into()],
+        _ => vec![weapon.into()],
+    };
+    if s.hill {
+        let place = s.standings().iter().position(|p| p.id == me.id);
+        parts.push(format!(
+            "Place {} of {}",
+            place.map_or(0, |i| i + 1),
+            s.players.len()
+        ));
+    }
+    parts.retain(|p| !p.is_empty());
+    parts.join(" · ")
+}
+#[test]
+fn the_verdict_names_the_killer_and_the_place() {
+    let who = |id, dead, eliminated| Player {
+        id,
+        dead,
+        eliminated,
+        name: format!("P{id}"),
+        ..Default::default()
+    };
+    let mut me = who(1, 1, 50);
+    (me.killer_id, me.hit_weapon) = (Some(2), 3);
+    let mut s = State {
+        players: vec![me.clone(), who(2, 0, 0), who(3, 0, 0)],
+        ..Default::default()
+    };
+    assert_eq!(verdict(&s, &me), "By P2 · Shotgun");
+    s.hill = true;
+    assert_eq!(verdict(&s, &me), "By P2 · Shotgun · Place 3 of 3");
+    me.killer_id = Some(0);
+    assert_eq!(verdict(&s, &me), "Caught outside the zone · Place 3 of 3");
+    (me.killer_id, me.hit_weapon, s.hill) = (None, SAW, false);
+    assert_eq!(verdict(&s, &me), "Chainsaw");
+}
+/// Flash the edge of the screen, and an arc on the side that the hit came from.
+fn wince(from: Option<V>) {
+    let again = |e: &HtmlElement| e.set_class_name(if e.class_name() == "a" { "b" } else { "a" });
+    again(&el("shade"));
+    if let Some(d) = from {
+        let e = el("struck");
+        let q = screen(d, 0.);
+        let _ = e.style().set_property(
+            "transform",
+            &format!("rotate({:.0}deg)", q.0.atan2(-q.1).to_degrees()),
+        );
+        again(&e);
+    }
+}
+/// Try the server every few seconds and reload once it answers. The address
+/// keeps the campaign code, so the page can offer the same campaign again.
+fn redial(url: String) {
+    let next = url.clone();
+    let wait = Closure::once_into_js(move || {
+        let Ok(probe) = WebSocket::new(&url) else {
+            return;
+        };
+        bind(&probe, "open", |_| {
+            let _ = win().location().reload();
+        });
+        bind(&probe, "close", move |_| redial(next.clone()));
+    });
+    let _ = win().set_timeout_with_callback_and_timeout_and_arguments_0(wait.unchecked_ref(), 3000);
+}
 /// The death banner, with the joke the announcer is telling.
-fn obituary(joke: &str) {
+fn obituary(joke: &str, facts: &str) {
     el("shout").set_class_name("");
     let e = el("died");
-    html("died", &format!("<b>You died</b><span>{joke}</span>"));
+    html(
+        "died",
+        &format!("<b>You died</b><span>{joke}</span><small>{facts}</small>"),
+    );
     e.set_class_name(if e.class_name() == "a" { "b" } else { "a" });
 }
 /// Whether anyone close enough for `me` to see just burned to death.
@@ -844,7 +927,10 @@ impl Client {
             if was.is_some_and(|w| w != (c.phase, c.wave)) {
                 if let Some(text) = cue(c, next.level) {
                     shout(&text, 6);
-                    self.tone(520., 0.4);
+                    // Winning and losing have a tune of their own.
+                    if !matches!(c.phase, Phase::Won | Phase::Lost) {
+                        self.tone(520., 0.4);
+                    }
                 }
             }
         }
@@ -869,7 +955,7 @@ impl Client {
                 } else {
                     self.jokes.next(js_sys::Math::random)
                 };
-                obituary(joke);
+                obituary(joke, &verdict(&next, p));
                 Some((line, String::new()))
             } else if p.power > self.prev_power {
                 Some((voice::INVINCIBLE, "Invincible!".to_owned()))
@@ -927,13 +1013,13 @@ impl Client {
         }
         if focus > 0 {
             if let Some(a) = next.players.iter().find(|x| x.id == focus) {
-                if a.hp < self.prev_hp {
+                // Armor can take a whole hit, which still has to be felt.
+                let hit = a.hurt > self.s.tick && self.s.players.iter().any(|p| p.id == focus);
+                if a.hp < self.prev_hp || hit {
                     self.tone(119., 0.28);
-                    let _ = el("shade")
-                        .style()
-                        .set_property("box-shadow", "inset 0 0 115px #ff3418bf");
-                } else {
-                    let _ = el("shade").style().remove_property("box-shadow");
+                    // Burning has no direction, and neither has the zone.
+                    let aimed = hit && a.hit_weapon != FLAME;
+                    wince(aimed.then_some(a.fall * -1.));
                 }
                 self.prev_hp = a.hp;
                 if next.tick != self.s.tick && !self.no_shake {
@@ -971,7 +1057,10 @@ impl Client {
                     if let (Some(ctx), Some(bank), Some(master)) =
                         (&self.audio, &self.bank, &self.master)
                     {
-                        bank.mix(ctx, master, &next, self.s.tick, a)
+                        bank.mix(ctx, master, &next, self.s.tick, a);
+                        for cue in sound::cues(&self.s, &next, self.id) {
+                            bank.play(ctx, master, cue);
+                        }
                     }
                 }
             }
@@ -1231,19 +1320,24 @@ impl Client {
                 size.0,
                 size.1
             );
+            // Crawling, any supply will do. Mark the nearest three, the first one large.
+            let mut help: Vec<_> = s.drops.iter().filter(|d| d.timer == 0).collect();
+            help.retain(|_| p.down > 0);
+            help.sort_by(|a, b| (a.p - p.p).len().total_cmp(&(b.p - p.p).len()));
             for d in &s.drops {
-                let wanted = matches!(d.kind, 4 | STAR_KIND | BAG_KIND)
-                    || d.kind == p.slot as usize + 4
-                    || (p.down > 0);
-                if d.timer > 0 || !wanted {
+                let rank = help.iter().take(3).position(|h| std::ptr::eq(*h, d));
+                let wanted =
+                    matches!(d.kind, 4 | STAR_KIND | BAG_KIND) || d.kind == p.slot as usize + 4;
+                if d.timer > 0 || !(if p.down > 0 { rank.is_some() } else { wanted }) {
                     continue;
                 }
                 let q = screen(d.p * (1. / scale), 0.);
                 let _ = write!(
                     radar,
-                    "<path d='M{} {}l1.5 1.5-1.5 1.5-1.5-1.5z' fill='{}'/>",
+                    "<path d='M0-1.5l1.5 1.5-1.5 1.5-1.5-1.5z' transform='translate({} {}) scale({})' fill='{}'/>",
                     q.0,
-                    q.1 - 1.5,
+                    q.1,
+                    if rank == Some(0) { 2.2 } else { 1. },
                     match d.kind {
                         1 => "#7cff96",
                         4 => "#ff8040",
@@ -1300,6 +1394,9 @@ impl Client {
                 ""
             },
         );
+        // Bosses and lieutenants already have their name on the big bar.
+        let billed = |a: &Player| a.role.is_boss() || matches!(a.role, Role::Elite(_));
+        let mut own = V(-999., -999.);
         for a in &s.players {
             if a.dead > 0 || a.aboard {
                 continue;
@@ -1320,13 +1417,16 @@ impl Client {
                 continue;
             }
             // Names appear under the cursor. Bars and rescue timers are enough elsewhere.
+            if a.id == focus {
+                own = q;
+            }
             let ally = a.team == p.team && a.id != focus;
             let name = if a.down > 0 && a.team == p.team {
                 format!("✚ {}", a.down.div_ceil(HZ))
             } else if a.id == self.id {
                 "YOU".to_owned()
             } else if ally && !a.bot
-                || !matches!(a.role, Role::Soldier | Role::Comrade | Role::Minion(_))
+                || !matches!(a.role, Role::Soldier | Role::Comrade | Role::Minion(_)) && !billed(a)
                 || (q + V(0., 40.) - self.mouse).len() < 60.
             {
                 a.name.clone()
@@ -1347,20 +1447,30 @@ impl Client {
             self.labels
                 .show(q, color, &name, Some((a.armor, a.health())));
         }
+        let far = |d: &DropSite| (d.p - p.p).len();
+        let nearest = s
+            .drops
+            .iter()
+            .filter(|d| d.timer == 0 && far(d) <= 4.)
+            .min_by(|a, b| far(a).total_cmp(&far(b)));
         for d in &s.drops {
             if d.timer > 0 {
                 continue;
             }
-            let q = screen(d.p - view, if d.kind == STAR_KIND { 2.3 } else { 1.15 }) * span
+            let mut q = screen(d.p - view, if d.kind == STAR_KIND { 2.3 } else { 1.15 }) * span
                 + self.wh * 0.5;
             if q.0 < 0. || q.0 > w || q.1 < 0. || q.1 > h + 35. {
                 continue;
             }
-            let near = (d.p - p.p).len() <= 4.;
-            if !near && d.kind < 4 {
+            if far(d) > 4. && d.kind < 4 {
                 continue;
             }
-            let name = if near { LOOT[d.kind] } else { "" };
+            // Only one name at a time, and never across your own.
+            let named = nearest.is_some_and(|n| std::ptr::eq(n, d));
+            let name = if named { LOOT[d.kind] } else { "" };
+            if (q.0 - own.0).abs() < 75. && (q.1 - own.1).abs() < 26. {
+                q.1 = own.1 - 26.;
+            }
             self.labels
                 .show(q, PICK[d.kind], &format!("{}{name}", icon(d.kind)), None);
         }
@@ -1370,6 +1480,13 @@ impl Client {
             &format!("left:{}px;top:{}px", self.mouse.0, self.mouse.1),
         );
         let mut hud = String::new();
+        let over = s
+            .coop
+            .as_ref()
+            .filter(|c| matches!(c.phase, Phase::Won | Phase::Lost));
+        if (s.pause > 0 || over.is_some()) && !el("died").class_name().is_empty() {
+            el("died").set_class_name("");
+        }
         if s.hill && s.pause == 0 {
             let shrink = MINUTE - s.tick % MINUTE;
             if self.watching.is_none() && s.outside(p.p) && p.dead == 0 {
@@ -1428,7 +1545,11 @@ impl Client {
                 "<div class=score data-standings><div>{}<small>left</small></div><div class=time>{}</div><div>{}<small>kills</small></div></div>",
                 s.alive(),
                 clock(s.left),
-                p.kills
+                // Yours, even while you follow someone else.
+                s.players
+                    .iter()
+                    .find(|a| a.id == self.id)
+                    .map_or(0, |a| a.kills)
             );
         } else {
             let _ = write!(
@@ -1541,7 +1662,11 @@ impl Client {
                         ),
                         i + 4,
                     ),
-                    _ => (p.reserve[i].to_string(), i + 4),
+                    // All that is left, loaded or not.
+                    _ => (
+                        (p.ammo[i] as u32 + p.reserve[i] as u32 * MAGS[i] as u32).to_string(),
+                        i + 4,
+                    ),
                 };
                 let _ = write!(
                     hud,
@@ -1559,12 +1684,10 @@ impl Client {
             }
             hud.push_str("</div></div>");
             let msg = if !self.online {
-                if self.touch.on {
-                    "Disconnected. Tap to rejoin."
-                } else {
-                    "Disconnected. Reload to rejoin."
-                }
-                .into()
+                "Connection lost. Reconnecting".into()
+            } else if s.pause > 0 || over.is_some() {
+                // The panel in the middle says what comes next.
+                String::new()
             } else if p.aboard {
                 format!(
                     "{} to jump · {}",
@@ -1621,10 +1744,6 @@ impl Client {
                 let _ = write!(hud, "<div class=message>{msg}</div>");
             }
         }
-        let over = s
-            .coop
-            .as_ref()
-            .filter(|c| matches!(c.phase, Phase::Won | Phase::Lost));
         if s.pause > 0 || over.is_some() || self.keys.contains("Tab") {
             let title = if let Some(c) = over {
                 let wait = c.until.saturating_sub(s.tick).div_ceil(HZ);
@@ -1822,11 +1941,17 @@ fn enter(a: &Rc<RefCell<Client>>, ws: &WebSocket, prefix: &str) {
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
     el("version").set_text_content(Some(concat!("v", env!("CARGO_PKG_VERSION"))));
-    std::panic::set_hook(Box::new(|msg| console::error_1(&msg.to_string().into())));
+    std::panic::set_hook(Box::new(|msg| {
+        console::error_1(&msg.to_string().into());
+        // The page explains it and offers a reload.
+        let say = js_sys::Reflect::get(&win(), &"crashed".into())
+            .and_then(|f| f.dyn_into::<js_sys::Function>());
+        let _ = say.and_then(|f| f.call0(&JsValue::NULL));
+    }));
     let canvas = el("field").dyn_into::<HtmlCanvasElement>()?;
     let mut render = Render::new(&canvas);
     let loc = win().location();
-    let socket = WebSocket::new(&format!(
+    let url = format!(
         "{}://{}/ws",
         if loc.protocol()? == "https:" {
             "wss"
@@ -1834,7 +1959,8 @@ pub fn start() -> Result<(), JsValue> {
             "ws"
         },
         loc.host()?
-    ))?;
+    );
+    let socket = WebSocket::new(&url)?;
     socket.set_binary_type(BinaryType::Arraybuffer);
     let a = Rc::new(RefCell::new(Client {
         jokes: voice::Jokes::deaths(),
@@ -1869,12 +1995,13 @@ pub fn start() -> Result<(), JsValue> {
         html(
             "net",
             if was_in {
-                "Offline. Reload to reconnect."
+                "Connection lost. Reconnecting"
             } else {
-                "Could not connect. The server may be full. Reload to try again."
+                "Could not connect. The server may be full. Trying again"
             },
         );
         let _ = el("deploy").set_attribute("disabled", "");
+        redial(url.clone());
     });
     let b = a.clone();
     let mut wire = wire::Reader::default();
