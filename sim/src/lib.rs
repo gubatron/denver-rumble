@@ -1,3 +1,4 @@
+pub mod wire;
 use serde::{Deserialize, Serialize};
 mod arenas;
 mod coop;
@@ -488,6 +489,7 @@ pub struct Player {
     pub id: u32,
     pub name: String,
     pub team: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bot: bool,
     pub p: V,
     pub dir: V,
@@ -501,53 +503,66 @@ pub struct Player {
     #[serde(default)]
     pub hero: u8,
     /// Ticks left on fire, and who lit it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub burn: u32,
     #[serde(skip)]
     pub lit_by: u32,
     /// Ticks left of walking at half speed.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub slow: u32,
     /// Campaign only: ticks to sit out before the respawn countdown.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub wait: u32,
     pub armor: i32,
     pub slot: u8,
+    #[serde(default, skip_serializing_if = "none")]
     pub kills: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub deaths: u32,
     /// Spares. One is used whenever health drops below `HURT`.
     #[serde(default)]
     pub medkits: u16,
     /// Kills since the last death.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub streak: u32,
     /// Ticks of invincibility left.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub power: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub aboard: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chute: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub eliminated: u32,
     #[serde(skip)]
     pub landing: V,
+    #[serde(default, skip_serializing_if = "none")]
     pub confirm: u32,
+    #[serde(default, skip_serializing_if = "none")]
     pub saves: u32,
+    #[serde(default, skip_serializing_if = "none")]
     pub dead: u32,
+    #[serde(default, skip_serializing_if = "none")]
     pub down: u32,
+    #[serde(default, skip_serializing_if = "none")]
     pub safe: u32,
+    #[serde(default, skip_serializing_if = "none")]
     pub speed: u32,
+    #[serde(default, skip_serializing_if = "none")]
     pub rapid: u32,
+    #[serde(default, skip_serializing_if = "none")]
     pub load: u32,
+    #[serde(default, skip_serializing_if = "none")]
     pub rescue: u32,
     pub ammo: [u8; 9],
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub moving: bool,
     pub reserve: [u16; 9],
     pub stamina: u32,
     pub fuel: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flying: bool,
+    #[serde(default, skip_serializing_if = "nothing")]
     pub height: f32,
     #[serde(skip)]
     pub bloody_steps: u8,
@@ -563,14 +578,16 @@ pub struct Player {
     pub wet_until: u32,
     #[serde(skip)]
     pub lift: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sprinting: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exhausted: bool,
     pub fall: V,
     pub hit_weapon: u8,
     /// Tick of the latest damage, or zero. Drives the hit flash and blood mist.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "none")]
     pub hurt: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub point_blank: bool,
     /// What the last bag held, shown to whoever took it.
     #[serde(default, skip_serializing_if = "String::is_empty")]

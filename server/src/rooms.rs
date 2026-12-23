@@ -1,5 +1,6 @@
 // Every match on this server: the public arena, and one room per campaign.
 use crate::game::Game;
+use axum::body::Bytes;
 use axum::extract::ws::Utf8Bytes;
 use rumble_sim::*;
 use std::collections::BTreeMap;
@@ -21,7 +22,7 @@ const WORDS: [&str; 48] = [
 ];
 #[derive(Clone, Default)]
 pub struct Frame {
-    pub state: Utf8Bytes,
+    pub state: Bytes,
     pub round: u64,
     pub stains: Arc<Vec<Stain>>,
     pub expired: usize,
@@ -34,19 +35,16 @@ impl Room {
     pub fn new(game: Game) -> Arc<Self> {
         Arc::new(Self {
             game: Mutex::new(game),
-            frames: watch::Sender::new(Frame {
-                state: "{}".into(),
-                ..Default::default()
-            }),
+            frames: watch::Sender::new(Frame::default()),
         })
     }
     fn tick(&self) {
         let mut g = self.game.lock().unwrap();
         g.tick();
         // The tick stands still during intermission, so alternate on its countdown.
-        if (g.s.tick + g.s.pause) % 2 == 0 {
+        if (g.s.tick + g.s.pause).is_multiple_of(2) && self.frames.receiver_count() > 0 {
             self.frames.send_replace(Frame {
-                state: serde_json::to_string(&g.s).unwrap().into(),
+                state: wire::compress(&serde_json::to_vec(&g.s).unwrap()).into(),
                 round: g.round,
                 stains: g.stains.clone(),
                 expired: g.expired,
@@ -149,6 +147,52 @@ impl Rooms {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snapshots_are_shared_and_independent() {
+        let mut game = Game::with_level(0, Level::Mall);
+        for i in 0..50 {
+            game.join(&format!("P{i}")).unwrap();
+        }
+        let room = Room::new(game);
+        room.tick();
+        room.tick();
+        assert!(room.frames.borrow().state.is_empty());
+
+        let slow = room.frames.subscribe();
+        let fast = room.frames.subscribe();
+        for _ in 0..4 {
+            room.tick();
+        }
+        let frame = slow.borrow().state.clone();
+        assert_eq!(frame.as_ptr(), fast.borrow().state.as_ptr());
+        let json = wire::inflate(&frame).unwrap();
+        assert!(frame.len() < json.len() / 3);
+        let state: State = serde_json::from_slice(&json).unwrap();
+        assert_eq!(state.players.len(), 50);
+        assert_eq!(state.tick, 6);
+        assert_eq!(
+            serde_json::to_value(state).unwrap(),
+            serde_json::to_value(&room.game.lock().unwrap().s).unwrap()
+        );
+    }
+
+    #[test]
+    fn player_defaults_are_omitted_and_restored() {
+        let mut player = Player::default();
+        let json = serde_json::to_value(&player).unwrap();
+        assert!(json.get("burn").is_none() && json.get("flying").is_none());
+        let restored: Player = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.burn, 0);
+        assert!(!restored.flying);
+
+        player.burn = 17;
+        player.flying = true;
+        let restored: Player =
+            serde_json::from_value(serde_json::to_value(player).unwrap()).unwrap();
+        assert_eq!(restored.burn, 17);
+        assert!(restored.flying);
+    }
+
     fn listed(r: &Rooms) -> Vec<Listing> {
         serde_json::from_str(&r.list.borrow()).unwrap()
     }

@@ -462,6 +462,36 @@ struct Client {
     /// Where friends can open this campaign.
     link: String,
 }
+/// The page and the server speak different versions.
+fn outdated() {
+    html("net", "SERVER UPDATE REQUIRED");
+    let _ = el("deploy").set_attribute("disabled", "");
+}
+fn snapshot(bytes: &[u8], compressed: bool) -> Option<State> {
+    if compressed {
+        serde_json::from_slice(&wire::inflate(bytes)?).ok()
+    } else {
+        serde_json::from_slice(bytes).ok()
+    }
+}
+
+#[test]
+fn snapshots_accept_text_and_binary() {
+    let s = State {
+        tick: 42,
+        ..Default::default()
+    };
+    let text = serde_json::to_string(&s).unwrap();
+    assert_eq!(snapshot(text.as_bytes(), false).unwrap().tick, 42);
+    assert_eq!(
+        snapshot(&wire::compress(text.as_bytes()), true)
+            .unwrap()
+            .tick,
+        42
+    );
+    assert!(snapshot(&wire::compress(b"bad json"), true).is_none());
+}
+
 impl Client {
     fn tone(&self, f: f32, d: f64) {
         if self.muted {
@@ -702,13 +732,16 @@ impl Client {
             el("deploy").remove_attribute("disabled").unwrap();
             return;
         }
-        let Ok(mut next) = serde_json::from_str::<State>(&data) else {
+        let Some(next) = snapshot(data.as_bytes(), false) else {
             if data != "{}" {
-                html("net", "SERVER UPDATE REQUIRED");
-                let _ = el("deploy").set_attribute("disabled", "");
+                outdated();
             }
             return;
         };
+        self.apply_snapshot(next);
+    }
+
+    fn apply_snapshot(&mut self, mut next: State) {
         // Another player's star is none of our business.
         next.drops.retain(|d| d.owner == 0 || d.owner == self.id);
         self.watch(follow(&next, self.id, self.watching, 0));
@@ -1658,6 +1691,7 @@ pub fn start() -> Result<(), JsValue> {
         },
         loc.host()?
     ))?;
+    socket.set_binary_type(BinaryType::Arraybuffer);
     let a = Rc::new(RefCell::new(Client {
         zoom: 1.,
         wheeled: (0., 0.),
@@ -1681,8 +1715,17 @@ pub fn start() -> Result<(), JsValue> {
     });
     let b = a.clone();
     bind(&socket, "message", move |e| {
-        if let Some(data) = e.unchecked_into::<MessageEvent>().data().as_string() {
-            b.borrow_mut().receive(data)
+        let data = e.unchecked_into::<MessageEvent>().data();
+        if let Some(text) = data.as_string() {
+            b.borrow_mut().receive(text);
+        } else if data.is_instance_of::<js_sys::ArrayBuffer>() {
+            let frame = js_sys::Uint8Array::new(&data).to_vec();
+            match snapshot(&frame, true) {
+                Some(next) => b.borrow_mut().apply_snapshot(next),
+                // Whole, but not a match this page can read.
+                None if wire::inflate(&frame).is_some() => outdated(),
+                None => {}
+            }
         }
     });
     let b = a.clone();
