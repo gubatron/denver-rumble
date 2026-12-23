@@ -96,13 +96,13 @@ Every minute, the safe rectangle loses ten percentage points of its original are
 
 Whoever falls leaves a bag with everything they carried: armor, medkits, spare packs, a started magazine and air raids. Walk over it to loot it. White diamonds mark bags on the radar. Bots loot too.
 
-The last survivor wins. At ten minutes, surviving players rank by kills, then remaining health plus armor. Identical results draw. Eliminated players rank by survival time, then kills. Hold Tab to see individual standings and deaths.
+The last survivor wins. Bots spread out to loot at first, then hunt whoever is nearest. Once no person is left alive, the round ends within ten seconds. Otherwise at ten minutes, surviving players rank by kills, then remaining health plus armor. Identical results draw. Eliminated players rank by survival time, then kills. Hold Tab to see individual standings and deaths.
 
 ### Team Deathmatch
 
 **Co-op campaign.** One to eight players take Denver back, one stage at a time. Choose *Co-op campaign* on the title screen, start one and share the word it shows, or the link that ends in it. Friends can join before or during a stage, by code, by link or from the list of open campaigns. The server runs every match, so the campaign goes on if the host leaves. An empty campaign closes after three minutes. There are 17 stages, from Red Rocks to a secret base under Denver International Airport, each with three waves, an objective and its own boss. In the waiting room the host can pick any stage with the arrows. [docs/campaign.md](docs/campaign.md) has the route, the bosses and the local legends behind them.
 
-One five-minute round, 25 per team, followed by a 30-second results break (60 seconds in King of the Hill) and automatic restart. Incoming humans join the smaller human roster, replacing bots first. By default bots maintain at least six combatants per side and can fill an odd slot. Set RUMBLE_BOTS=0 for a human-only match or RUMBLE_BOTS=25 for full teams. Bots score normally. Humans are never switched during a match.
+One five-minute round, 25 per team, followed by a 30-second results break and automatic restart. Incoming humans join the smaller human roster, replacing bots first. By default bots maintain at least six combatants per side and can fill an odd slot. Set RUMBLE_BOTS=0 for a human-only match or RUMBLE_BOTS=25 for full teams. Bots score normally. Humans are never switched during a match.
 
 Kills decide the winner. If tied, more revives wins. Equal kills and revives means a draw. Team points are shown separately (100 per kill, 25 per revive). Friendly fire and self-damage are off. Downing alone does not score a kill.
 

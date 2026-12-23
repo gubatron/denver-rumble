@@ -42,6 +42,9 @@ fn check(g: &Game, walls: &[Cover], idle: &mut HashMap<u32, (V, u32)>) {
         );
         assert!(a.armor >= 0 && (0..=a.max.max(100)).contains(&a.hp));
         assert_eq!(a.dead > 0, a.hp == 0);
+        if !a.bot || s.coop.is_none() {
+            assert_eq!(a.killer_id.is_some(), a.dead > 0);
+        }
         for (k, cap) in MAGS.iter().enumerate() {
             // Air raids stack like spare magazines.
             assert!(k == 6 || a.ammo[k] <= *cap);
@@ -184,6 +187,15 @@ fn soak(full: bool) {
                 18 * HZ
             };
             play(g, &ids, ticks);
+            if full && hill {
+                // Keep exercising the final zone even if the humans die early.
+                let mut bots = Game::with_level(4, level);
+                bots.join("hill:A").unwrap();
+                for p in &mut bots.s.players {
+                    p.bot = true;
+                }
+                play(bots, &[], ticks);
+            }
         }
     }
     for (n, level) in CAMPAIGN.into_iter().enumerate() {

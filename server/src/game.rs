@@ -13,6 +13,7 @@ pub struct Game {
     seq: u32,
     seed: u32,
     bots: usize,
+    last_human_alive: Option<u32>,
 }
 #[cfg(test)]
 fn wall(walls: &[Cover], p: V, d: V, max: f32) -> f32 {
@@ -172,6 +173,7 @@ impl Game {
             seq: 0,
             seed: 14791,
             bots: bots.min(25),
+            last_human_alive: None,
         };
         g.reset();
         g
@@ -185,6 +187,7 @@ impl Game {
         self.expired = 0;
         self.wet.clear();
         self.round += 1;
+        self.last_human_alive = (self.s.hill && self.s.humans() > 0).then_some(0);
         let mut players = std::mem::take(&mut self.s.players);
         for p in &mut players {
             *p = Player {
@@ -562,6 +565,7 @@ impl Game {
         }
         v.eliminated = self.s.tick;
         v.deaths += 1;
+        v.killer_id = Some(by);
         v.dead = RESPAWN;
         v.burn = 0;
         if self.s.coop.is_some() && !v.bot {
@@ -992,8 +996,15 @@ impl Game {
         let mut best = 100.;
         let mut help = false;
         let mut fire = false;
+        let mut alive = 0;
+        let mut nearest = f32::INFINITY;
+        let mut quarry = p;
         for t in &self.s.players {
-            if t.dead > 0 || t.id == a.id || t.aboard || t.chute {
+            if t.dead > 0 {
+                continue;
+            }
+            alive += 1;
+            if t.id == a.id || t.aboard || t.chute {
                 continue;
             }
             // Campaign enemies leave the wounded to their friends.
@@ -1004,6 +1015,10 @@ impl Game {
             let d = v.len();
             let ally = !self.s.hill && t.team == a.team;
             if self.s.hill && d > 15. {
+                if d < nearest {
+                    nearest = d;
+                    quarry = t.p;
+                }
                 continue;
             }
             if ally && (t.down == 0 || d > 9.) {
@@ -1019,10 +1034,15 @@ impl Game {
             }
         }
         if self.s.hill && best >= 100. {
-            // Keep the patrol circle inside the zone even when the landing site is outside.
-            let r = self.s.zone() * 0.78 - V(4., 4.);
-            let center = V(a.landing.0.clamp(-r.0, r.0), a.landing.1.clamp(-r.1, r.1));
-            aim = center + V(phase.sin(), phase.cos()) * 4.;
+            if nearest.is_finite() && (self.s.tick >= 90 * HZ || alive < 10) {
+                let r = self.s.zone() * 0.88;
+                aim = V(quarry.0.clamp(-r.0, r.0), quarry.1.clamp(-r.1, r.1));
+            } else {
+                // Keep the patrol circle inside the zone even when the landing site is outside.
+                let r = self.s.zone() * 0.78 - V(4., 4.);
+                let center = V(a.landing.0.clamp(-r.0, r.0), a.landing.1.clamp(-r.1, r.1));
+                aim = center + V(phase.sin(), phase.cos()) * 4.;
+            }
         }
         let dest = aim - p;
         let mut mv = dest.unit();
@@ -1484,6 +1504,10 @@ impl Game {
             return;
         }
         self.s.tick += 1;
+        // Count the tick of the last death, including anyone still descending.
+        if self.s.hill && self.s.players.iter().any(|p| !p.bot && p.dead == 0) {
+            self.last_human_alive = Some(self.s.tick);
+        }
         while self.wet.front().is_some_and(|w| w.0 <= self.s.tick) {
             self.wet.pop_front();
         }
@@ -1552,7 +1576,12 @@ impl Game {
             }
         }
         let elimination = self.s.hill && self.s.players.len() > 1 && self.s.alive() <= 1;
-        if self.s.left == 0 || elimination {
+        let spectating = self.s.hill
+            && self
+                .last_human_alive
+                .is_some_and(|t| self.s.tick - t >= 10 * HZ)
+            && self.s.humans() > 0;
+        if self.s.left == 0 || elimination || spectating {
             self.s.shots.clear();
             self.s.pause = if self.s.hill {
                 HILL_INTERMISSION
@@ -1942,6 +1971,22 @@ mod tests {
         assert_eq!(g.s.players[0].deaths, 0);
     }
     #[test]
+    fn killer_is_sent_only_for_a_death() {
+        let mut g = trio();
+        let old = serde_json::to_value(&g.s.players[0]).unwrap();
+        assert!(old.get("killer_id").is_none());
+        assert_eq!(
+            serde_json::from_value::<Player>(old).unwrap().killer_id,
+            None
+        );
+        g.damage(0, 2, 1, 150, false, V(1., 0.), 2);
+        let dead = serde_json::to_value(&g.s.players[0]).unwrap();
+        assert_eq!(dead["killer_id"], 2);
+        g.reset();
+        assert_eq!(g.s.players[0].killer_id, None);
+    }
+
+    #[test]
     fn bleed_and_respawn() {
         let mut g = trio();
         // No teammate close enough to help.
@@ -1951,13 +1996,16 @@ mod tests {
             g.tick()
         }
         assert_eq!(g.s.players[0].down, 1);
+        assert_eq!(g.s.players[0].killer_id, None);
         g.tick();
+        assert_eq!(g.s.players[0].killer_id, Some(2));
         assert_eq!(g.s.scores[1].kills, 1);
         assert_eq!(g.s.players[1].kills, 1);
         for _ in 0..120 {
             g.tick()
         }
         assert_eq!(g.s.players[0].hp, 100);
+        assert_eq!(g.s.players[0].killer_id, None);
     }
     #[test]
     fn all_five_weapons_spare_allies() {
@@ -1982,6 +2030,8 @@ mod tests {
         for level in Level::ALL {
             let mut g = Game::with_level(6, level);
             g.join("hill:Test").unwrap();
+            // Keep the round running even if the idle human would die early.
+            g.s.players[0].power = 2 * MINUTE;
             for _ in 0..FLIGHT + 7 * HZ {
                 g.tick();
             }
@@ -2094,7 +2144,116 @@ mod tests {
         assert_eq!(g.s.players[2].hurt, 0, "teammates take no damage");
     }
     #[test]
+    fn hill_spectators_get_ten_seconds_then_the_ranked_result() {
+        let mut g = Game::new(2);
+        g.join("hill:A").unwrap();
+        g.walls.clear();
+        for p in &mut g.s.players {
+            p.power = MINUTE;
+        }
+        for _ in 0..FLIGHT + HZ {
+            g.tick();
+        }
+        assert!(g.s.players[0].chute);
+        assert_eq!(g.s.pause, 0);
+        for _ in 0..17 * HZ {
+            g.tick();
+        }
+        assert!(!g.s.players[0].chute);
+        assert_eq!(g.s.pause, 0);
+        g.s.players[1].kills = 3;
+        g.s.players[0].down = 1;
+        g.s.players[0].hit_by = g.s.players[1].id;
+        g.tick();
+        assert!(g.s.players[0].dead > 0);
+        for _ in 0..10 * HZ - 1 {
+            g.tick();
+        }
+        assert_eq!(g.s.pause, 0);
+        g.tick();
+        assert_eq!(g.s.pause, INTERMISSION);
+        assert_eq!(g.s.victor().unwrap().id, g.s.players[1].id);
+        for _ in 0..INTERMISSION {
+            g.tick();
+        }
+        assert_eq!(g.s.tick, 0);
+        assert!(g.s.players[0].killer_id.is_none());
+    }
+
+    #[test]
+    fn hill_replacement_keeps_playing() {
+        let mut g = Game::new(2);
+        g.join("hill:A").unwrap();
+        g.s.tick = FLIGHT;
+        g.walls.clear();
+        for p in &mut g.s.players {
+            p.aboard = false;
+            p.height = 0.;
+            p.power = MINUTE;
+        }
+        g.tick();
+        g.kill(0, 0);
+        for _ in 0..5 * HZ {
+            g.tick();
+        }
+        assert_eq!(g.s.pause, 0);
+        g.join("B").unwrap();
+        for _ in 0..11 * HZ {
+            g.tick();
+        }
+        assert_eq!(g.s.pause, 0);
+    }
+
+    #[test]
+    fn bots_alone_do_not_start_a_spectator_countdown() {
+        let mut g = Game::new(2);
+        g.s.players.clear();
+        g.s.hill = true;
+        g.reset();
+        for _ in 0..11 * HZ {
+            g.tick();
+        }
+        assert_eq!(g.s.pause, 0);
+    }
+
+    #[test]
+    fn hill_hunters_wait_for_ninety_seconds_or_nine_survivors() {
+        let mut g = Game::new(5);
+        g.s.players.clear();
+        g.s.hill = true;
+        g.reset();
+        assert_eq!(g.s.alive(), 10);
+        g.walls.clear();
+        for p in &mut g.s.players {
+            p.aboard = false;
+            p.p = V(0., 30.);
+            p.height = 0.;
+        }
+        g.s.players[0].p = V(0., 0.);
+        g.s.players[0].landing = V(-25., 0.);
+        g.s.players[1].p = V(20., 0.);
+        g.s.players[2].p = V(-3., 0.);
+        g.s.players[2].aboard = true;
+        g.s.players[3].p = V(-5., 0.);
+        g.s.players[3].chute = true;
+        g.s.tick = 90 * HZ - 1;
+        assert!(g.ai(0).mv.0 < -0.9);
+        g.s.tick += 1;
+        assert!(g.ai(0).mv.0 > 0.99);
+        g.s.tick -= 1;
+        g.s.players[4].p = V(-2., 0.);
+        g.s.players[4].dead = 1;
+        assert!(g.ai(0).mv.0 > 0.99);
+        g.s.players[5].p = V(-12., 0.);
+        assert!(g.ai(0).mv.0 < -0.99);
+        g.s.tick = 9 * MINUTE;
+        g.s.players[0].p = g.s.zone() * 0.95;
+        assert!(g.ai(0).mv.dot(g.s.players[0].p) < 0.);
+    }
+
+    #[test]
     fn hill_clock_and_zone() {
+        assert_eq!(HILL_INTERMISSION, INTERMISSION);
         let mut g = Game::new(0);
         g.join("hill:5:Ace").unwrap();
         g.join("0:Bee").unwrap();
@@ -2124,6 +2283,10 @@ mod tests {
         g.s.players[2].hp = 10;
         g.tick();
         assert_eq!(g.s.players[2].deaths, 1);
+        assert_eq!(
+            serde_json::to_value(&g.s.players[2]).unwrap()["killer_id"],
+            0
+        );
         assert_eq!(g.s.scores[1].kills, 0);
         for _ in 0..RESPAWN + 2 {
             g.tick();
@@ -2876,6 +3039,7 @@ mod tests {
             g.tick();
         }
         assert_eq!((g.s.players[0].kills, g.s.players[1].burn), (1, 0));
+        assert_eq!(g.s.players[1].killer_id, Some(g.s.players[0].id));
     }
     #[test]
     fn a_look_lasts_through_deaths_and_rounds() {

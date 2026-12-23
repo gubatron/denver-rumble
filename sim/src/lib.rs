@@ -12,7 +12,7 @@ pub const ROUND: u32 = 300 * HZ;
 pub const BLEED: u32 = 60 * HZ;
 /// Break after a Deathmatch, and after King of the Hill.
 pub const INTERMISSION: u32 = 30 * HZ;
-pub const HILL_INTERMISSION: u32 = 60 * HZ;
+pub const HILL_INTERMISSION: u32 = INTERMISSION;
 pub const FUEL: u32 = 120 * HZ;
 pub const ALTITUDE: f32 = 4.;
 pub const RAID_TICKS: u32 = 24;
@@ -601,6 +601,9 @@ pub struct Player {
     pub exhausted: bool,
     pub fall: V,
     pub hit_weapon: u8,
+    /// The killer for this death, including zero for the zone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub killer_id: Option<u32>,
     /// Tick of the latest damage, or zero. Drives the hit flash and blood mist.
     #[serde(default, skip_serializing_if = "none")]
     pub hurt: u32,
