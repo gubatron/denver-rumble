@@ -5,6 +5,10 @@ uniform sampler2D depth;
 uniform vec4 cam;
 out vec4 outColor;
 vec3 at(vec2 p){
+  // This pass has half the pixels, so its centers fall between two rows of depth.
+  // Always take the same one, or rounding draws stripes.
+  vec2 size=vec2(textureSize(depth,0));
+  p=(floor(p*size+.01)+.5)/size;
   return vec3((p*2.-1.)/cam.zw,(texture(depth,p).r*2.-1.)/-.009);
 }
 void main(){
