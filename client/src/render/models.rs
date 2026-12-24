@@ -315,7 +315,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         legs,
         shins,
     } = cut.map_or(Pieces::whole(root), |c| Pieces::carve(root, p, c, size));
-    let champion = p.hero > 0 && level.is_none() && p.role != Role::Comrade;
+    let sculpted = level.is_none() && p.role != Role::Comrade;
     let mut part = |root: Pose, model, pose: Pose, side: f32| {
         let mut at = root.of(pose);
         let bare = !matches!(
@@ -330,8 +330,9 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
                 | Model::JET
         );
         if p.role == Role::Comrade && !bare {
-            comrade::wear(m, p.id, model, &at, &act);
-        } else if champion && !bare && model != Model::JET {
+            at.y = times(at.y, side);
+            comrade::wear(m, p.id, model, &at, look, act.star.is_some());
+        } else if sculpted && !bare && model != Model::JET {
             // One sculpt serves both sides.
             at.y = times(at.y, side);
             heroes::wear(m, p, model, &at, &act, look);
@@ -863,6 +864,7 @@ fn fighters_stand_on_the_ground_in_every_state() {
         hp: 100,
         ..Default::default()
     };
+    let atelier = clay::Atelier::new(heroes::CLAY);
     let check = |p: &Player, low: f32, high: f32| {
         let mut m = Mesh::default();
         let mut gait = Gait::default();
@@ -880,8 +882,16 @@ fn fighters_stand_on_the_ground_in_every_state() {
         );
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         for i in &m.1 {
-            let (at, n) = range(i.model);
-            for v in DATA[at as usize * 20..(at + n) as usize * 20].chunks_exact(20) {
+            let sculpt;
+            let shape = if i.clay > 0 {
+                let (who, part, detail) = heroes::unclay(i.clay as usize - 1);
+                sculpt = atelier.part(who, part, detail);
+                &sculpt[..]
+            } else {
+                let (at, n) = range(i.model);
+                &DATA[at as usize * 20..(at + n) as usize * 20]
+            };
+            for v in shape.chunks_exact(20) {
                 let c = |k: usize| f32::from_le_bytes(v[k * 4..k * 4 + 4].try_into().unwrap());
                 let y = (0..3).map(|k| i.data[4 + k] * c(k)).sum::<f32>() + i.data[7];
                 assert!(y.is_finite());

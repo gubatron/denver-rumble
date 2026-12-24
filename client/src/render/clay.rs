@@ -393,7 +393,7 @@ impl Piece {
 /// Where an eye sits, and how big it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Eye(pub Pt, pub f32);
-/// All champions, ready to be meshed.
+/// All figures, ready to be meshed.
 #[derive(Default)]
 pub(super) struct Atelier {
     pieces: HashMap<(usize, usize), Vec<Piece>>,
@@ -444,7 +444,7 @@ fn mirrored(s: Shape) -> Shape {
 impl Atelier {
     pub fn new(src: &str) -> Self {
         let mut out = Self {
-            eyes: vec![Eye::default(); 6],
+            eyes: vec![],
             ..Self::default()
         };
         let mut macros = HashMap::<&str, Vec<&str>>::new();
@@ -576,7 +576,11 @@ impl Atelier {
                         }
                     }
                 }
-                "eye" => out.eyes[hero] = Eye(pt3(0), nums[3]),
+                "eye" => {
+                    out.eyes
+                        .resize(out.eyes.len().max(hero + 1), Eye::default());
+                    out.eyes[hero] = Eye(pt3(0), nums[3]);
+                }
                 "piece" => {
                     let team = args[1] == "team";
                     out.pieces.entry(place).or_default().push(Piece {

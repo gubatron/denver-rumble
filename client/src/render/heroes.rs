@@ -5,12 +5,15 @@ use super::models::{Act, Model, Pose};
 use super::*;
 
 /// How every champion is built, piece by piece. See clay.rs.
-pub(super) const CLAY: &str = include_str!("heroes.clay");
-/// Every part of every champion, once for the arena and once for close-ups.
-pub(super) const CLAYS: usize = HEROES.len() * PARTS.len() * 2;
+pub(super) const CLAY: &str = concat!(include_str!("heroes.clay"), include_str!("comrades.clay"));
+/// The champions, then the comrades, then the plain soldier.
+pub(super) const FIGURES: usize = SOLDIER + 1;
+const SOLDIER: usize = HEROES.len() + comrade::TYPES;
+/// Every part of every figure, once for the arena and once for close-ups.
+pub(super) const CLAYS: usize = FIGURES * PARTS.len() * 2;
 /// Mesh detail in the arena, where a figure is as tall as a thumb, and up close.
 const DETAIL: [f32; 2] = [0.42, 1.7];
-fn clay(hero: usize, part: &str, close: bool) -> u16 {
+pub(super) fn clay(hero: usize, part: &str, close: bool) -> u16 {
     let part = PARTS.iter().position(|p| *p == part).unwrap();
     (1 + hero * PARTS.len() + part + if close { CLAYS / 2 } else { 0 }) as u16
 }
@@ -21,18 +24,29 @@ pub(super) fn unclay(n: usize) -> (usize, usize, f32) {
 }
 /// Draw one part of a champion instead of the armor `part` that would be at `p`.
 pub(super) fn wear(m: &mut Mesh, who: &Player, part: Model, p: &Pose, act: &Act, look: Look) {
-    let n = (who.hero as usize - 1).min(HEROES.len() - 1);
+    let n = match who.hero as usize {
+        0 => SOLDIER,
+        n => n.min(HEROES.len()) - 1,
+    };
+    // A helmet hides the eyes, and soldiers get no cape.
+    let plain = n == SOLDIER;
     let close = act.star.is_some();
     let mut put = |name: &str, p: Pose| m.clay(clay(n, name, close), p, look);
     match part {
         Model::BODY => {
             put("BODY", *p);
+            if plain {
+                return;
+            }
             // A cape swings a little with every step.
             let sway = 0.1 + 0.05 * (act.t * 3.1 + who.id as f32).sin();
             put("CAPE", p.of(Pose::at(-0.17, 0., 0.62)).pitch(sway));
         }
         Model::HEAD => {
             put("HEAD", *p);
+            if plain {
+                return;
+            }
             let calm = Star::default();
             let star = act.star.as_ref().map_or(&calm, |s| &s.0);
             put("BROW", p.of(Pose::at(0., 0., 0.012 * star.brow)));
@@ -147,6 +161,22 @@ pub(super) fn pose(m: &mut Mesh, star: &Star, wh: V, t: f32) -> (View<'static>, 
         slot: if star.hero == LION { CHAINSAW } else { 2 },
         ..Default::default()
     };
+    // Numbers after the champions show the comrades to whoever sculpts them.
+    #[cfg(feature = "atelier")]
+    let who = match (star.hero as usize).checked_sub(HEROES.len() + 1) {
+        Some(comrade::TYPES) => Player {
+            hero: 0,
+            slot: 2,
+            ..who
+        },
+        Some(n) => Player {
+            id: n as u32,
+            role: Role::Comrade,
+            slot: 2,
+            ..who
+        },
+        None => who,
+    };
     let act = Act {
         t,
         star: Some((*star, root)),
@@ -249,7 +279,7 @@ pub(super) fn tanks(m: &mut Mesh, body: &Pose, look: Look, close: bool) {
 fn every_champion_is_complete_and_unlike_the_others() {
     let atelier = clay::Atelier::new(CLAY);
     let mut heads = vec![];
-    for hero in 0..HEROES.len() {
+    for hero in 0..FIGURES {
         let mut total = 0;
         for part in 0..PARTS.len() {
             let mesh = atelier.part(hero, part, DETAIL[0]);
@@ -259,7 +289,7 @@ fn every_champion_is_complete_and_unlike_the_others() {
             }
             // Everybody has a body. Not everybody has a cape or a chainsaw.
             assert!(
-                !mesh.is_empty() || part == 7 || part > 10,
+                !mesh.is_empty() || part == 7 || part > 10 || hero >= HEROES.len() && part > 6,
                 "{hero} {}",
                 PARTS[part]
             );
@@ -273,7 +303,10 @@ fn every_champion_is_complete_and_unlike_the_others() {
             }
         }
         // Forty of them have to fit in a frame.
-        assert!(total < 14_500, "{hero} has {total} triangles");
+        assert!(
+            total < if hero < HEROES.len() { 14_500 } else { 9_000 },
+            "{hero} has {total} triangles"
+        );
     }
 }
 #[test]
@@ -287,7 +320,7 @@ fn every_part_has_its_own_number() {
 #[ignore = "prints how long every part takes"]
 fn how_long_sculpting_takes() {
     let atelier = clay::Atelier::new(CLAY);
-    for hero in 0..6 {
+    for hero in 0..FIGURES {
         for detail in DETAIL {
             let mut line = String::new();
             let start = std::time::Instant::now();
