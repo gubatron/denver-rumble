@@ -29,15 +29,16 @@ pub fn raid_height(ticks_left: f32) -> f32 {
 pub const RAID_RADIUS: f32 = 12.;
 /// Blood marks fade out and disappear this long after they land.
 pub const BLOOD: u32 = 90 * HZ;
-pub const TRACKS: [(&str, u32); 8] = [
-    ("Voltage Run", 132),
-    ("Freight Train", 142),
-    ("Night Shift", 88),
-    ("Rust & Dust", 96),
-    ("Mile High", 174),
-    ("Neon Canyon", 110),
-    ("Black Ice", 140),
-    ("Front Range", 122),
+/// Songs in web/music, in the order of their file names.
+pub const TRACKS: [&str; 8] = [
+    "Voltage Run",
+    "Freight Train",
+    "Night Shift",
+    "Rust & Dust",
+    "Mile High",
+    "Neon Canyon",
+    "Black Ice",
+    "Front Range",
 ];
 pub fn radius(kind: u8) -> f32 {
     match kind {

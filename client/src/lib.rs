@@ -1115,13 +1115,7 @@ impl Client {
                     }
                 }
                 if let (Some(ctx), Some(deck)) = (&self.audio, &mut self.music) {
-                    deck.schedule(
-                        ctx,
-                        next.track,
-                        self.muted || self.quiet,
-                        next.pause > 0,
-                        now,
-                    );
+                    deck.schedule(ctx, next.track, self.muted || self.quiet, next.pause > 0);
                 }
                 if !self.muted {
                     if let (Some(ctx), Some(bank), Some(master)) =
@@ -1898,7 +1892,7 @@ impl Client {
             let _ = write!(
                 hud,
                 "<div class=leader><b>{title}</b><small>♫ {}</small><div style='display:flex'>",
-                TRACKS[s.track % TRACKS.len()].0
+                TRACKS[s.track % TRACKS.len()]
             );
             if s.hill {
                 for (column, chunk) in s.standings().chunks(25).enumerate() {

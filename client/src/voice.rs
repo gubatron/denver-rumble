@@ -127,7 +127,7 @@ fn load(ctx: &AudioContext, clips: &Clips, n: usize) {
     }
 }
 /// A line that fails to load is skipped, so failures are ignored.
-fn then(p: &js_sys::Promise, f: &JsValue) {
+pub fn then(p: &js_sys::Promise, f: &JsValue) {
     let ignore = Closure::once_into_js(|| {});
     let _ = js_sys::Reflect::get(p, &"then".into())
         .ok()
