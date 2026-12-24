@@ -6,11 +6,11 @@ uniform vec2 zone;
 uniform float cutaway,wet,night;
 uniform mat4 sunView;
 uniform highp sampler2DShadow shadowMap;
-uniform float shadowTexel;
+uniform float shadowTexel,bias;
 out vec4 outColor;
 // Surface kinds. Mesh::tri and build.rs use the same numbers.
 const int PAINT=1,GLOW=2,POLYMER=3,CLOTH=4,METAL=5,VISOR=6,WOOD=7,LEAF=8,STONE=9,BRICK=10,
-          GRASS=11,ROCK=12,ASPHALT=13,WINDOW=14,BLOOD=15,WATER=16;
+          GRASS=11,ROCK=12,ASPHALT=13,WINDOW=14,BLOOD=15,WATER=16,SKIN=17,HAIR=18,EYEBALL=19,WET=20,CAPE=21,GLOSS=22;
 vec3 sky(vec3 d,float rough){
   float h=d.y;
   vec3 c=mix(groundColor,skyColor*1.25,smoothstep(-.25,.35,h));
@@ -23,7 +23,7 @@ vec3 sky(vec3 d,float rough){
 float sunlight(vec3 pos,vec3 n){
   float facing=dot(n,sunDir);
   if(facing<=0.)return 0.;
-  vec4 s=sunView*vec4(pos+n*(.035+.05*(1.-facing)),1.);
+  vec4 s=sunView*vec4(pos+n*(.035+.05*(1.-facing))*bias,1.);
   vec3 q=s.xyz*.5+.5;
   if(any(greaterThan(abs(s.xyz),vec3(1.))))return 1.;
   float a=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*6.2831853;
@@ -64,7 +64,7 @@ void main(){
   float rough=.7,metal=0.,sheen=0.,bump=0.,alpha=1.;
   float ground=vPos.y<.12&&axis.y>.8?1.:0.;
   float grain=0.,broad=0.;
-  bool scenery=vKind==0||vKind>=STONE;
+  bool scenery=vKind==0||vKind>=STONE&&vKind<=WATER;
   if(scenery||vKind==WOOD){grain=noise(uv*17.);broad=fbm(uv*.55);}
   if(vKind==0||vKind==STONE){
     albedo*=(.72+.42*broad)*(.88+.2*grain);
@@ -162,6 +162,32 @@ void main(){
     albedo*=(.45+.7*clot)*(.6+.6*fbm(uv*1.7));
     n=normalize(n+vec3(noise(uv*6.)-.5,0.,noise(uv*6.+8.)-.5)*.3*(1.-vFx.y));
   }
+  else if(vKind==SKIN){
+    // Vinyl-toy skin: soft, a little oily, with pores that only show up close.
+    float pore=noise(o.xz*95.+o.y*83.);
+    albedo*=.95+.07*pore+.05*noise(o.xz*9.+o.y*11.);
+    n=normalize(n+(vec3(pore,noise(o.zy*95.),noise(o.xy*97.))-.5)*.05);
+    rough=.44+.1*pore;
+  }else if(vKind==HAIR){
+    float strand=noise(vec2(o.x*18.+o.y*14.,o.z*26.)+noise(o.xz*9.)*3.)*.4+noise(vec2(o.z*130.+o.y*30.,o.x*130.-o.y*40.))*.6;
+    albedo*=.62+.68*strand;
+    n=normalize(n+(vec3(strand,noise(o.zy*vec2(20.,60.)),strand)-.5)*.22);
+    rough=.56;sheen=.0;
+  }else if(vKind==EYEBALL){
+    rough=.09;
+  }else if(vKind==GLOSS){
+    // Sprayed plastic with a few scuffs.
+    float scuff=smoothstep(.62,.8,noise(o.xz*31.+o.y*47.));
+    albedo*=.93+.09*noise(o.xz*9.+o.y*7.)-.1*scuff;
+    rough=.3+.25*scuff;
+  }else if(vKind==WET){
+    rough=.16;
+  }else if(vKind==CAPE){
+    // Heavy cloth with a woven glint.
+    vec2 w=vec2(o.x+o.z,o.y)*150.;
+    albedo*=.88+.1*sin(w.x)*sin(w.y)+.12*noise(o.zy*7.);
+    rough=.6;sheen=.0;
+  }
   if(bump>0.)n=normalize(n+(vec3(noise(uv*8.+2.),noise(uv*8.+31.),noise(uv*8.+57.))-.5)*bump*2.);
   // Standing water after rain: dark, flat and glossy.
   if(ground>0. && wet>0. && (vKind==0||vKind==STONE||vKind==ASPHALT||vKind==BRICK||vKind==PAINT)){
@@ -189,8 +215,13 @@ void main(){
   float nv=max(dot(n,EYE),0.);
   float lit=sunlight(vPos,n);
   vec3 c=sunColor*lit*(diffuse*max(dot(n,sunDir),0.)/PI+specular(sunDir,n,rough,f0));
+  if(vKind==SKIN){
+    // Light that went in comes out redder, just past the edge of the shadow.
+    float edge=dot(n,sunDir);
+    c+=sunColor*diffuse*vec3(.13,.035,.02)*smoothstep(-.45,.1,edge)*smoothstep(.75,.1,edge)*(.35+.65*lit);
+  }
   // Light through leaves and grass.
-  if(sheen>0.&&vKind!=CLOTH)c+=sunColor*diffuse*albedo.g*sheen*max(0.,dot(-n,sunDir)*.5+.35)*.5;
+  if(sheen>0.&&vKind==LEAF||vKind==GRASS)c+=sunColor*diffuse*albedo.g*sheen*max(0.,dot(-n,sunDir)*.5+.35)*.5;
   vec3 up=mix(groundColor,skyColor,n.y*.5+.5);
   c+=diffuse*up;
   vec3 env=sky(reflect(-EYE,n),rough);

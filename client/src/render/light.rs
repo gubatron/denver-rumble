@@ -5,6 +5,9 @@ pub(super) fn toward(x: f32, y: f32, z: f32) -> Pt {
     let l = (x * x + y * y + z * z).sqrt();
     [x / l, y / l, z / l]
 }
+pub(super) fn toward_of(p: Pt) -> Pt {
+    toward(p[0], p[1], p[2])
+}
 /// Time of day and weather for one arena. Colors are linear light.
 pub(super) struct Env {
     /// Unit vector towards the sun: x, height, z.

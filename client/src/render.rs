@@ -271,11 +271,14 @@ impl Mesh {
 mod airlift;
 mod arenas;
 pub use arenas::{arena, scene};
+mod clay;
 mod colorado;
 mod comrade;
 mod coors;
 mod denver;
 mod heroes;
+pub use heroes::Star as Champion;
+use heroes::Star;
 mod mall;
 mod models;
 mod red_rocks;
@@ -492,6 +495,7 @@ impl Mesh {
             data[12..15].copy_from_slice(&k);
             self.1.push(models::Instance {
                 model: i.model,
+                clay: i.clay,
                 data,
             });
         }
@@ -714,7 +718,12 @@ impl Render {
                         _ => 0.6,
                     })
                     .fold(0., f32::max);
-                let act = models::Act { t, kick, hurt };
+                let act = models::Act {
+                    t,
+                    kick,
+                    hurt,
+                    star: None,
+                };
                 if p.burn > 0 {
                     effects::burning(puffs, p, t);
                 }
@@ -820,8 +829,37 @@ impl Render {
             env: &self.env,
             lights: &lights,
             focus,
+            studio: false,
         };
         self.gpu.frame(&view, m, puffs, marks, &self.pools);
+    }
+    /// The champion screen: one figure, close enough to laugh at.
+    pub fn studio(&mut self, star: &Star, wh: V, t: f32) {
+        let (m, puffs, marks) = (&mut self.m, &mut self.puffs, &mut self.marks);
+        m.clear();
+        puffs.clear();
+        marks.clear();
+        let (view, env) = heroes::pose(m, star, wh, t);
+        let lights = heroes::lamps(star);
+        self.gpu.frame(
+            &View {
+                env: &env,
+                lights: &lights,
+                ..view
+            },
+            m,
+            puffs,
+            marks,
+            &Pools::default(),
+        );
+    }
+    /// Sculpts a little ahead, while there is nothing better to do.
+    pub fn rehearse(&mut self) {
+        self.gpu.rehearse();
+    }
+    #[cfg(feature = "atelier")]
+    pub fn resculpt(&mut self, src: &str) {
+        self.gpu.resculpt(src);
     }
 }
 mod effects;

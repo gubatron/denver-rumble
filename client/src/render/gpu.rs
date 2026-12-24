@@ -1,4 +1,5 @@
 use super::*;
+use clay::Atelier;
 use models::Instance;
 use std::collections::HashMap;
 use web_sys::{WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer, WebGlTexture};
@@ -182,41 +183,36 @@ impl Screen {
 /// Baked models drawn many times. One buffer holds the instances of all of them.
 struct Crowd {
     vao: WebGlVertexArrayObject,
+    models: WebGlBuffer,
     buffer: WebGlBuffer,
-    spans: Vec<(Model, i32, i32)>,
+    /// Model, sculpted part, first instance and how many.
+    spans: Vec<(Model, u16, i32, i32)>,
 }
 impl Crowd {
     fn new(g: &Gl, models: &WebGlBuffer) -> Self {
         let vao = g.create_vertex_array().unwrap();
         g.bind_vertex_array(Some(&vao));
-        g.bind_buffer(Gl::ARRAY_BUFFER, Some(models));
-        for (i, n, kind, norm, at) in [
-            (0, 3, Gl::FLOAT, false, 0),
-            (1, 3, Gl::BYTE, true, 12),
-            (2, 4, Gl::UNSIGNED_BYTE, true, 16),
-        ] {
-            g.enable_vertex_attrib_array(i);
-            g.vertex_attrib_pointer_with_i32(i, n, kind, norm, VERTEX, at);
-        }
+        vertices(g, models);
         for i in 3..8 {
             g.enable_vertex_attrib_array(i);
             g.vertex_attrib_divisor(i, 1);
         }
         Self {
             vao,
+            models: models.clone(),
             buffer: g.create_buffer().unwrap(),
             spans: vec![],
         }
     }
     fn send(&mut self, g: &Gl, instances: &mut [Instance], scratch: &mut Vec<f32>) {
-        instances.sort_unstable_by_key(|i| i.model as usize);
+        instances.sort_unstable_by_key(|i| (i.clay, i.model as usize));
         scratch.clear();
         self.spans.clear();
         for (n, i) in instances.iter().enumerate() {
             scratch.extend(i.data);
             match self.spans.last_mut() {
-                Some(s) if s.0 == i.model => s.2 += 1,
-                _ => self.spans.push((i.model, n as i32, 1)),
+                Some(s) if s.0 == i.model && s.1 == i.clay => s.3 += 1,
+                _ => self.spans.push((i.model, i.clay, n as i32, 1)),
             }
         }
         g.bind_buffer(Gl::ARRAY_BUFFER, Some(&self.buffer));
@@ -226,11 +222,23 @@ impl Crowd {
             g.buffer_data_with_array_buffer_view(Gl::ARRAY_BUFFER, &view, Gl::DYNAMIC_DRAW);
         }
     }
-    fn draw(&self, g: &Gl) {
+    fn draw(&self, g: &Gl, cast: &Cast) {
         g.bind_vertex_array(Some(&self.vao));
-        g.bind_buffer(Gl::ARRAY_BUFFER, Some(&self.buffer));
+        // Baked models come first, all from one buffer. Every sculpt has its own.
+        vertices(g, &self.models);
         let stride = INSTANCE as i32 * 4;
-        for &(model, first, count) in &self.spans {
+        for &(model, clay, first, count) in &self.spans {
+            let (at, n) = match clay {
+                0 => models::range(model),
+                clay => {
+                    let Some((buffer, n)) = &cast.parts[clay as usize - 1] else {
+                        continue;
+                    };
+                    vertices(g, buffer);
+                    (0, *n)
+                }
+            };
+            g.bind_buffer(Gl::ARRAY_BUFFER, Some(&self.buffer));
             for i in 0..5 {
                 g.vertex_attrib_pointer_with_i32(
                     i as u32 + 3,
@@ -241,9 +249,84 @@ impl Crowd {
                     first * stride + i * 16,
                 );
             }
-            let (at, n) = models::range(model);
             g.draw_arrays_instanced(Gl::TRIANGLES, at, n, count);
         }
+    }
+}
+/// The sculpted parts, made when somebody first wears them.
+struct Cast {
+    atelier: Atelier,
+    parts: Vec<Option<(WebGlBuffer, i32)>>,
+}
+impl Cast {
+    fn new() -> Self {
+        Self {
+            atelier: Atelier::new(heroes::CLAY),
+            parts: vec![None; heroes::CLAYS],
+        }
+    }
+    fn sculpt(&mut self, g: &Gl, n: usize) {
+        let (hero, part, detail) = heroes::unclay(n);
+        #[cfg(feature = "atelier")]
+        let start = js_sys::Date::now();
+        let mesh = self.atelier.part(hero, part, detail);
+        #[cfg(feature = "atelier")]
+        web_sys::console::log_1(
+            &format!("{hero} {part} x{detail} {} ms", js_sys::Date::now() - start).into(),
+        );
+        let buffer = g.create_buffer().unwrap();
+        g.bind_buffer(Gl::ARRAY_BUFFER, Some(&buffer));
+        g.buffer_data_with_u8_array(Gl::ARRAY_BUFFER, &mesh, Gl::STATIC_DRAW);
+        self.parts[n] = Some((buffer, mesh.len() as i32 / VERTEX));
+    }
+    /// Makes whatever these figures wear for the first time. The close-up version
+    /// comes one part at a time, and the other stands in for what is missing.
+    fn ready(&mut self, g: &Gl, instances: &mut [Instance]) {
+        const FINE: usize = heroes::CLAYS / 2;
+        let mut patient = true;
+        let mut wearer = None;
+        for i in instances.iter_mut().filter(|i| i.clay > 0) {
+            let mut n = i.clay as usize - 1;
+            // Some weapons are shared, but a head has one owner.
+            if n >= FINE && heroes::unclay(n).1 == 0 {
+                wearer = Some(heroes::unclay(n).0);
+            }
+            if self.parts[n].is_none() && (n < FINE || std::mem::take(&mut patient)) {
+                self.sculpt(g, n);
+            }
+            if self.parts[n].is_none() {
+                n -= FINE;
+                i.clay = n as u16 + 1;
+                if self.parts[n].is_none() {
+                    self.sculpt(g, n);
+                }
+            }
+        }
+        // Only the champion on show needs that much memory.
+        if let Some(hero) = wearer {
+            for n in FINE..heroes::CLAYS {
+                if !matches!(heroes::unclay(n), (0, 11.., _)) && heroes::unclay(n).0 != hero {
+                    self.drop(g, n);
+                }
+            }
+        }
+    }
+    fn drop(&mut self, g: &Gl, n: usize) {
+        if let Some((buffer, _)) = self.parts[n].take() {
+            g.delete_buffer(Some(&buffer));
+        }
+    }
+}
+/// Points the current vertex array at a buffer of model vertices.
+fn vertices(g: &Gl, buffer: &WebGlBuffer) {
+    g.bind_buffer(Gl::ARRAY_BUFFER, Some(buffer));
+    for (i, n, kind, norm, at) in [
+        (0, 3, Gl::FLOAT, false, 0),
+        (1, 3, Gl::BYTE, true, 12),
+        (2, 4, Gl::UNSIGNED_BYTE, true, 16),
+    ] {
+        g.enable_vertex_attrib_array(i);
+        g.vertex_attrib_pointer_with_i32(i, n, kind, norm, VERTEX, at);
     }
 }
 /// What changes from one frame to the next.
@@ -258,8 +341,11 @@ pub(super) struct View<'a> {
     pub lights: &'a [Light],
     /// Height above the ground that the lens focuses on.
     pub focus: f32,
+    /// A single figure up close: sharp everywhere, with finer shadows.
+    pub studio: bool,
 }
 pub(super) struct Gpu {
+    cast: Cast,
     g: Gl,
     hdr: u32,
     scene: [Program; 2],
@@ -374,7 +460,23 @@ impl Gpu {
             screen: None,
             full: true,
             scratch: vec![],
+            cast: Cast::new(),
             g,
+        }
+    }
+    /// Sculpts one part that nobody has worn yet.
+    pub fn rehearse(&mut self) {
+        // The finer ones wait until somebody looks.
+        if let Some(n) = (0..heroes::CLAYS / 2).find(|&n| self.cast.parts[n].is_none()) {
+            self.cast.sculpt(&self.g, n);
+        }
+    }
+    #[cfg(feature = "atelier")]
+    pub fn resculpt(&mut self, src: &str) {
+        self.cast.atelier = Atelier::new(src);
+        heroes::SKETCH.with_borrow_mut(|e| e.clone_from(&self.cast.atelier.eyes));
+        for n in 0..heroes::CLAYS {
+            self.cast.drop(&self.g, n);
         }
     }
     pub fn gl(&self) -> &Gl {
@@ -423,6 +525,7 @@ impl Gpu {
         g.uniform1f(p.at("night"), (e.lamps * 0.45).min(1.));
         g.uniform_matrix4fv_with_f32_array(p.at("sunView"), false, sun);
         g.uniform1f(p.at("shadowTexel"), 1. / SHADOW as f32);
+        g.uniform1f(p.at("bias"), if v.studio { 0.3 } else { 1. });
         g.uniform1i(p.at("shadowMap"), 0);
     }
     fn image(&self, p: &Program, unit: u32, name: &str, t: &WebGlTexture) {
@@ -448,6 +551,7 @@ impl Gpu {
             }
             self.screen = Some(Screen::new(&g, self.hdr, w, h, self.full));
         }
+        self.cast.ready(&g, &mut m.1);
         self.dyns.send(&g, m);
         self.crowd.send(&g, &mut m.1, &mut self.scratch);
         self.puffs.send(&g, puffs);
@@ -466,11 +570,15 @@ impl Gpu {
         // The scene shaders place vertices with the camera. For the sun they
         // read this matrix instead.
         self.lit(&self.casters[0], v, &sun);
-        self.base.draw(&g);
+        if !v.studio {
+            self.base.draw(&g);
+        }
         self.dyns.draw(&g);
         self.lit(&self.casters[1], v, &sun);
-        self.props.draw(&g);
-        self.crowd.draw(&g);
+        if !v.studio {
+            self.props.draw(&g, &self.cast);
+        }
+        self.crowd.draw(&g, &self.cast);
 
         g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&s.multi));
         g.viewport(0, 0, w, h);
@@ -479,14 +587,20 @@ impl Gpu {
         g.clear(Gl::COLOR_BUFFER_BIT | Gl::DEPTH_BUFFER_BIT);
         g.bind_texture(Gl::TEXTURE_2D, Some(&self.sun_map));
         self.lit(&self.scene[1], v, &sun);
-        self.props.draw(&g);
-        self.crowd.draw(&g);
+        if !v.studio {
+            self.props.draw(&g, &self.cast);
+        }
+        self.crowd.draw(&g, &self.cast);
         self.lit(&self.scene[0], v, &sun);
-        self.base.draw(&g);
+        if !v.studio {
+            self.base.draw(&g);
+        }
         g.enable(Gl::BLEND);
         g.blend_func(Gl::SRC_ALPHA, Gl::ONE_MINUS_SRC_ALPHA);
         g.depth_mask(false);
-        pools.draw(&g, &self.blood);
+        if !v.studio {
+            pools.draw(&g, &self.blood);
+        }
         g.depth_mask(true);
         self.dyns.draw(&g);
         g.disable(Gl::BLEND);
@@ -511,6 +625,7 @@ impl Gpu {
             let p = &self.occlusion;
             g.use_program(Some(&p.0));
             g.uniform4f(p.at("cam"), 0., 0., 2. / v.span.0, 2. / v.span.1);
+            g.uniform1f(p.at("size"), if v.studio { 0.3 } else { 1. });
             self.image(p, 0, "depth", &s.depth);
             self.fill();
             s.scene.bind(&g);
@@ -535,7 +650,7 @@ impl Gpu {
         self.lit(&self.masks[0], v, &sun);
         self.traced.0.draw(&g);
         self.lit(&self.masks[1], v, &sun);
-        self.traced.1.draw(&g);
+        self.traced.1.draw(&g, &self.cast);
         g.depth_mask(true);
         g.disable(Gl::DEPTH_TEST);
         s.scene.bind(&g);
@@ -563,7 +678,7 @@ impl Gpu {
         g.uniform3f(p.at("focus"), v.focus * S, edge * 0.52, edge * 0.8);
         g.uniform1f(
             p.at("radius"),
-            if self.full {
+            if self.full && !v.studio {
                 s.size.1 as f32 * 0.0125
             } else {
                 0.
@@ -624,7 +739,7 @@ fn sun_view(v: &View) -> [f32; 16] {
         l[2] * r[0] - l[0] * r[2],
         l[0] * r[1] - l[1] * r[0],
     ];
-    let reach = (v.span.0 * 0.5).hypot(v.span.1 * 0.5 / S) + 5.;
+    let reach = (v.span.0 * 0.5).hypot(v.span.1 * 0.5 / S) + if v.studio { 0.6 } else { 5. };
     let deep = 90. + reach;
     let texel = 2. * reach / SHADOW as f32;
     let along = |a: Pt| v.cam.0 * a[0] + v.cam.1 * a[2];
@@ -664,6 +779,7 @@ fn sun_view_keeps_the_screen_inside_the_shadow_map() {
             env: &env,
             lights: &[],
             focus: 0.,
+            studio: false,
         };
         let m = sun_view(&v);
         for (x, y, h) in [

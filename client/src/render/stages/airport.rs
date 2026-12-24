@@ -1516,6 +1516,7 @@ fn the_living_horse_is_whole_and_light() {
                 t: load as f32 * 0.1,
                 kick: 0.,
                 hurt: 0.,
+                ..Default::default()
             };
             horse(&mut m, &mut puffs, &p, &act);
             let n = m.0.len() / 18;

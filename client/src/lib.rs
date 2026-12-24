@@ -1152,6 +1152,10 @@ impl Client {
     }
     fn frame(&mut self, r: &mut Render, canvas: &HtmlCanvasElement) {
         let t = now();
+        #[cfg(feature = "atelier")]
+        if atelier_frame(r, canvas) {
+            return;
+        }
         let w = win().inner_width().unwrap().as_f64().unwrap() as f32;
         let h = win().inner_height().unwrap().as_f64().unwrap() as f32;
         if w < 1. || h < 1. {
@@ -2476,4 +2480,41 @@ pub fn start() -> Result<(), JsValue> {
     }));
     win().request_animation_frame(frame.borrow().as_ref().unwrap().as_ref().unchecked_ref())?;
     Ok(())
+}
+
+/// Sculpts the champions from new instructions and holds one up to look at:
+/// number, turn, tilt, closeness, then the head's yaw and pitch and the blink.
+#[cfg(feature = "atelier")]
+#[wasm_bindgen]
+pub fn atelier(src: String, see: Vec<f32>) {
+    SKETCH.with_borrow_mut(|s| *s = Some((Some(src).filter(|s| !s.is_empty()), see)));
+}
+#[cfg(feature = "atelier")]
+thread_local! {
+    static SKETCH: RefCell<Option<(Option<String>, Vec<f32>)>> = const { RefCell::new(None) };
+}
+#[cfg(feature = "atelier")]
+fn atelier_frame(r: &mut Render, canvas: &HtmlCanvasElement) -> bool {
+    SKETCH.with_borrow_mut(|s| {
+        let Some((src, see)) = s else { return false };
+        if let Some(src) = src.take() {
+            r.resculpt(&src);
+        }
+        let star = render::Champion {
+            hero: see[0] as u8,
+            turn: see[1],
+            tilt: see[2],
+            close: see[3],
+            gaze: (see[4], see[5]),
+            blink: see[6],
+            ..Default::default()
+        };
+        let (w, h) = (canvas.client_width(), canvas.client_height());
+        if canvas.width() != w as u32 * 2 {
+            canvas.set_width(w as u32 * 2);
+            canvas.set_height(h as u32 * 2);
+        }
+        r.studio(&star, V(w as f32, h as f32), 0.4);
+        true
+    })
 }

@@ -1,485 +1,307 @@
 // The champions a player can pick, and the two weapons that are built from boxes.
-use super::comrade::{print, slab};
+use super::clay::PARTS;
+use super::comrade::slab;
 use super::models::{Act, Model, Pose};
 use super::*;
 
-/// Suit, plates, trim and skin.
-const SUITS: [[u32; 4]; 6] = [
-    [0x23262e, 0xe9edf0, 0x35d8ff, 0xf0c8a8],
-    [0x1c1b20, 0x34323a, 0xf2f2ea, 0xd6a57c],
-    [0x2a2320, 0xd8641c, 0xffc23c, 0xe2ab86],
-    [0x16264a, 0x2c4f9e, 0xffd23c, 0xe8bd98],
-    [0x2b2f3a, 0xc22a22, 0xf0b13a, 0xf0cdb4],
-    [0x241c1a, 0xc98a1e, 0xffd54a, 0xe9b996],
-];
-/// Ten rows of ten pixels, the leftmost in the highest bit.
-const EMBLEMS: [[u16; 10]; 6] = [
-    [
-        0b0000110000,
-        0b0001111000,
-        0b0001111000,
-        0b0011001100,
-        0b0011001100,
-        0b0011111100,
-        0b0111111110,
-        0b1111111111,
-        0b1100110011,
-        0b0000110000,
-    ],
-    [
-        0b1000000001,
-        0b0100000010,
-        0b0011111100,
-        0b1111111111,
-        0b0011001100,
-        0b1111001111,
-        0b0011001100,
-        0b0111111110,
-        0b1001111001,
-        0b0000110000,
-    ],
-    [
-        0b0001111000,
-        0b0011001100,
-        0b0110000110,
-        0b0110000110,
-        0b0011111100,
-        0b0111111110,
-        0b1111111111,
-        0b1111111111,
-        0b1111111111,
-        0b0111111110,
-    ],
-    [
-        0b0000011110,
-        0b0000111100,
-        0b0001111000,
-        0b0011110000,
-        0b0111111110,
-        0b0000111100,
-        0b0001111000,
-        0b0001110000,
-        0b0011000000,
-        0b0010000000,
-    ],
-    [
-        0b1100000011,
-        0b1010000101,
-        0b1110110111,
-        0b0101111010,
-        0b0011111100,
-        0b0111111110,
-        0b0011111100,
-        0b0111111110,
-        0b0001111000,
-        0b0011001100,
-    ],
-    [
-        0b0101111010,
-        0b1111111111,
-        0b1110000111,
-        0b1101001011,
-        0b1100000011,
-        0b1100110011,
-        0b1110000111,
-        0b1111001111,
-        0b0111111110,
-        0b0010110100,
-    ],
-];
-fn shade(k: u32, by: f32) -> u32 {
-    let c = |s: u32| ((((k >> s) & 255) as f32 * by) as u32).min(255) << s;
-    c(16) | c(8) | c(0)
+/// How every champion is built, piece by piece. See clay.rs.
+pub(super) const CLAY: &str = include_str!("heroes.clay");
+/// Every part of every champion, once for the arena and once for close-ups.
+pub(super) const CLAYS: usize = HEROES.len() * PARTS.len() * 2;
+/// Mesh detail in the arena, where a figure is as tall as a thumb, and up close.
+const DETAIL: [f32; 2] = [0.42, 1.7];
+fn clay(hero: usize, part: &str, close: bool) -> u16 {
+    let part = PARTS.iter().position(|p| *p == part).unwrap();
+    (1 + hero * PARTS.len() + part + if close { CLAYS / 2 } else { 0 }) as u16
 }
-/// Draw one part of a champion's suit instead of the armor `part` that would be at `p`.
-pub(super) fn wear(m: &mut Mesh, who: &Player, part: Model, p: &Pose, act: &Act) {
-    let n = (who.hero as usize - 1).min(5);
-    let gold = light::gilded(who);
-    let paint = |k: u32| {
-        if act.hurt > 0.3 {
-            0xffffff
-        } else if gold {
-            let lum = ((k >> 16) + (k >> 8 & 255) + (k & 255)) as f32 / 765.;
-            shade(0xffc83a, 0.55 + 0.6 * lum)
-        } else if who.dead > 0 {
-            shade(k, 0.6)
-        } else {
-            k
-        }
-    };
-    let [suit, plate, trim, skin] = SUITS[n].map(paint);
-    let team = paint(tone(who.team));
-    let steel = paint(0xb8c4cc);
-    let dark = paint(0x15161a);
-    let lit = who.dead == 0;
-    let mut b = |at: Pt, box_: Pt, k: u32| slab(m, p, at, box_, k);
+/// Champion, part and detail behind a number from `clay`, counted from zero.
+pub(super) fn unclay(n: usize) -> (usize, usize, f32) {
+    let (close, n) = (n >= CLAYS / 2, n % (CLAYS / 2));
+    (n / PARTS.len(), n % PARTS.len(), DETAIL[usize::from(close)])
+}
+/// Draw one part of a champion instead of the armor `part` that would be at `p`.
+pub(super) fn wear(m: &mut Mesh, who: &Player, part: Model, p: &Pose, act: &Act, look: Look) {
+    let n = (who.hero as usize - 1).min(HEROES.len() - 1);
+    let close = act.star.is_some();
+    let mut put = |name: &str, p: Pose| m.clay(clay(n, name, close), p, look);
     match part {
         Model::BODY => {
-            // A comic-book chest over a narrow waist.
-            b([0., 0., 0.06], [0.27, 0.36, 0.2], suit);
-            b([0., 0., 0.24], [0.25, 0.36, 0.2], suit);
-            b([0., 0., 0.47], [0.33, 0.56, 0.3], suit);
-            for y in [-0.135, 0.135] {
-                b([0.17, y, 0.5], [0.05, 0.25, 0.2], plate);
-            }
-            for (i, z) in [0.19, 0.29].into_iter().enumerate() {
-                for y in [-0.075, 0.075] {
-                    b(
-                        [0.128, y, z],
-                        [0.03, 0.12, 0.08],
-                        shade(plate, 0.85 - 0.1 * i as f32),
-                    );
-                }
-            }
-            b([0., 0., 0.13], [0.3, 0.4, 0.06], trim);
-            b([0.15, 0., 0.13], [0.03, 0.12, 0.09], team);
-            b([0., 0., 0.68], [0.14, 0.15, 0.12], skin);
-            b([0., 0., 0.63], [0.24, 0.32, 0.06], plate);
-            print(m, p, 0.198, 0.5, 0.24, &EMBLEMS[n], trim);
-            back(m, who, n, p, act, [plate, trim, team, steel, dark], lit);
+            put("BODY", *p);
+            // A cape swings a little with every step.
+            let sway = 0.1 + 0.05 * (act.t * 3.1 + who.id as f32).sin();
+            put("CAPE", p.of(Pose::at(-0.17, 0., 0.62)).pitch(sway));
         }
-        Model::HEAD => face(m, n, p, [skin, plate, trim, team, dark, steel], &paint, lit),
-        Model::THIGH => {
-            b([0.19, 0., 0.], [0.46, 0.18, 0.19], suit);
-            b([0.2, 0., 0.09], [0.28, 0.15, 0.04], plate);
-        }
-        Model::SHIN => {
-            b([0.17, 0., 0.], [0.4, 0.17, 0.18], suit);
-            b([0.2, 0., 0.08], [0.34, 0.17, 0.06], plate);
-            b([0.02, 0., 0.09], [0.12, 0.14, 0.08], trim);
-        }
-        Model::FOOT => {
-            b([0.05, 0., -0.03], [0.31, 0.16, 0.14], plate);
-            b([0.14, 0., -0.05], [0.14, 0.17, 0.09], trim);
-            if n == 3 {
-                // Winged heels, for someone who never slows down.
-                for y in [-0.1, 0.1] {
-                    b([-0.12, y, 0.05], [0.2, 0.02, 0.1], trim);
+        Model::HEAD => {
+            put("HEAD", *p);
+            let calm = Star::default();
+            let star = act.star.as_ref().map_or(&calm, |s| &s.0);
+            put("BROW", p.of(Pose::at(0., 0., 0.012 * star.brow)));
+            let eye = eye(n);
+            for s in [1., -1.] {
+                let at = p.of(Pose::at(eye.0[0], eye.0[1] * s, eye.0[2]));
+                put("EYE", at.yaw(star.eyes.0).pitch(star.eyes.1).grow(eye.1));
+                if star.blink > 0. {
+                    let shut = at.pitch(-1.5 * (1. - star.blink)).grow(eye.1 * 1.07);
+                    put("LID", shut);
                 }
             }
         }
-        Model::ARM => {
-            let wide = if n == 2 { 0.27 } else { 0.21 };
-            b([0.13, 0., 0.], [0.34, wide * 0.8, wide * 0.8], suit);
-            // Big shoulders. The rim is the color of the team.
-            b([0.02, 0., 0.02], [0.24, 0.27, 0.28], plate);
-            b([0.14, 0., 0.02], [0.05, 0.29, 0.3], team);
-            match n {
-                4 => {
-                    // Lobster claws rise from the shoulders.
-                    b([-0.12, 0., 0.06], [0.16, 0.14, 0.14], plate);
-                    b([-0.26, 0.05, 0.08], [0.2, 0.06, 0.12], plate);
-                    b([-0.24, -0.06, 0.08], [0.14, 0.05, 0.1], trim);
-                }
-                5 => {
-                    for y in [-0.09, 0., 0.09] {
-                        b([-0.13, y, 0.02], [0.12, 0.05, 0.12], trim);
-                    }
-                }
-                _ => {}
-            }
-        }
-        Model::FORE => {
-            let wide = if n == 2 { 0.2 } else { 0.14 };
-            b([0.15, 0., 0.], [0.32, wide, wide], suit);
-            b([0.16, 0., 0.], [0.2, wide + 0.05, wide + 0.05], plate);
-            b([0.27, 0., 0.], [0.04, wide + 0.06, wide + 0.06], trim);
-            b([0.35, 0., 0.], [0.12, 0.13, 0.13], dark);
-            if n == 1 {
-                // Claws that dig bad ideas out of the ground.
-                for y in [-0.05, 0., 0.05] {
-                    b([0.45, y, 0.07], [0.2, 0.02, 0.03], steel);
-                }
-            }
-        }
+        Model::THIGH => put("THIGH", *p),
+        Model::SHIN => put("SHIN", *p),
+        Model::FOOT => put("FOOT", *p),
+        Model::ARM => put("ARM", *p),
+        Model::FORE => put("FORE", *p),
         _ => {}
     }
 }
-/// Capes, rockets and whatever else hangs behind.
-fn back(m: &mut Mesh, who: &Player, n: usize, p: &Pose, act: &Act, k: [u32; 5], lit: bool) {
-    let [plate, trim, team, steel, dark] = k;
-    if n == 0 {
-        // Two boosters that would rather be on their way to Mars.
-        for y in [-0.17, 0.17] {
-            slab(m, p, [-0.26, y, 0.42], [0.2, 0.2, 0.56], plate);
-            slab(m, p, [-0.26, y, 0.75], [0.12, 0.12, 0.12], team);
-            slab(m, p, [-0.26, y, 0.3], [0.22, 0.22, 0.06], team);
-            slab(m, p, [-0.26, y, 0.1], [0.15, 0.15, 0.1], dark);
-            for s in [-0.12, 0.12] {
-                slab(m, p, [-0.28, y + s, 0.18], [0.12, 0.03, 0.18], trim);
-            }
-        }
-        if lit {
-            m.glow(|m| slab(m, p, [0.2, 0., 0.36], [0.03, 0.09, 0.09], trim));
-        }
-        return;
+/// Where the eyes sit. They move on their own, so the sculpt leaves them out.
+fn eye(n: usize) -> clay::Eye {
+    #[cfg(feature = "atelier")]
+    if let Some(e) = SKETCH.with_borrow(|e| e.get(n).copied()) {
+        return e;
     }
-    // A cape in the color of the team, swinging a little.
-    let sway = 0.16 + 0.07 * (act.t * 3.1 + who.id as f32).sin();
-    let mut fold = p.of(Pose::at(-0.19, 0., 0.64)).pitch(sway);
-    for (i, wide) in [0.5, 0.58, 0.66].into_iter().enumerate() {
-        slab(
-            m,
-            &fold,
-            [0., 0., -0.17],
-            [0.035, wide, 0.35],
-            shade(team, 1. - 0.12 * i as f32),
-        );
-        fold = fold.of(Pose::at(0., 0., -0.33)).pitch(sway * 0.4);
-    }
-    match n {
-        // The white stripe of a honey badger.
-        1 => slab(m, p, [-0.225, 0., 0.42], [0.03, 0.2, 0.5], trim),
-        2 => {
-            for y in [-0.24, 0.24] {
-                slab(m, p, [0.02, y, 0.02], [0.15, 0.1, 0.14], dark);
-                slab(m, p, [0.02, y, 0.11], [0.09, 0.05, 0.05], steel);
-            }
+    static EYES: std::sync::OnceLock<Vec<clay::Eye>> = std::sync::OnceLock::new();
+    EYES.get_or_init(|| clay::Atelier::new(CLAY).eyes)[n]
+}
+#[cfg(feature = "atelier")]
+thread_local! {
+    pub(super) static SKETCH: std::cell::RefCell<Vec<clay::Eye>> = const { std::cell::RefCell::new(vec![]) };
+}
+/// The figure on the champion screen, and how it is seen.
+#[derive(Clone, Copy, Debug)]
+pub struct Star {
+    pub hero: u8,
+    /// Turned to the side, and tipped towards the camera.
+    pub turn: f32,
+    pub tilt: f32,
+    /// 0 shows the whole figure, 1 the face.
+    pub close: f32,
+    /// Where the figure stands: -1 to 1 across the screen, and down it.
+    pub at: V,
+    /// The most of the screen the figure may fill, sideways and upwards.
+    pub room: V,
+    /// Yaw and pitch of the head, then of the eyes.
+    pub gaze: (f32, f32),
+    pub eyes: (f32, f32),
+    pub blink: f32,
+    pub brow: f32,
+}
+impl Default for Star {
+    fn default() -> Self {
+        Self {
+            hero: 1,
+            turn: 0.,
+            tilt: 0.,
+            close: 0.,
+            at: V(0., 0.),
+            room: V(1., 1.),
+            gaze: (0., 0.),
+            eyes: (0., 0.),
+            blink: 0.,
+            brow: 0.,
         }
-        // A red tie, even in battle.
-        3 => slab(m, p, [0.2, 0., 0.37], [0.02, 0.07, 0.3], 0xc8202a),
-        // Waistcoat buttons and a bow tie.
-        4 => {
-            for z in [0.22, 0.3, 0.38] {
-                slab(m, p, [0.2, 0., z], [0.02, 0.035, 0.035], trim);
-            }
-            for y in [-0.06, 0.06] {
-                slab(m, p, [0.17, y, 0.63], [0.05, 0.09, 0.07], trim);
-            }
-        }
-        // A mane across the shoulders.
-        5 => {
-            for i in 0..7 {
-                let a = i as f32 - 3.;
-                slab(
-                    m,
-                    p,
-                    [-0.12, a * 0.1, 0.66 + 0.02 * (i % 2) as f32],
-                    [0.2, 0.11, 0.16],
-                    if i % 2 == 0 { plate } else { trim },
-                );
-            }
-        }
-        _ => {}
     }
 }
-fn face(m: &mut Mesh, n: usize, p: &Pose, k: [u32; 6], paint: &dyn Fn(u32) -> u32, lit: bool) {
-    let [skin, plate, trim, team, dark, steel] = k;
-    let mut b = |at: Pt, box_: Pt, k: u32| slab(m, p, at, box_, k);
-    // Heads are a little big, so that a face reads from above.
-    b([0.02, 0., 0.17], [0.29, 0.29, 0.34], skin);
-    b([0.18, 0., 0.15], [0.05, 0.06, 0.08], shade(skin, 0.93));
-    for y in [-0.075, 0.075] {
-        b([0.167, y, 0.21], [0.01, 0.07, 0.05], paint(0xffffff));
-        b([0.173, y * 0.95, 0.21], [0.01, 0.03, 0.045], dark);
-    }
-    let brow = |b: &mut dyn FnMut(Pt, Pt, u32), k: u32, tall: f32| {
-        for y in [-0.075, 0.075] {
-            b([0.175, y, 0.265], [0.03, 0.095, tall], k);
-        }
+/// Directions in the world as the camera sees them.
+const RIGHT: Pt = [0.8, 0., 0.6];
+const UP: Pt = [0.453, 0.656, -0.604];
+const EYE: Pt = [-0.3936, 0.755, 0.5248];
+fn seen(right: f32, up: f32, near: f32) -> Pt {
+    std::array::from_fn(|i| RIGHT[i] * right + UP[i] * up + EYE[i] * near)
+}
+/// Sets of light and backdrop, one for each champion: the light rays, the dark
+/// ones, then the glow from behind on either side.
+const SETS: [[u32; 4]; 6] = [
+    [0x1f6f96, 0x12405c, 0x46d8ff, 0xff7a3c],
+    [0x7d6a2a, 0x453a18, 0xffd45a, 0x9ad0ff],
+    [0xa8401c, 0x5c1f10, 0xff8a3c, 0x4ac8ff],
+    [0x2a46a8, 0x17265e, 0xff4a5a, 0x5a9aff],
+    [0x8a2430, 0x4c121c, 0xffb45a, 0x6a8aff],
+    [0xb07a14, 0x64400c, 0xffd83c, 0xff5a2a],
+];
+/// Puts the figure on its stage and returns the camera and the light.
+pub(super) fn pose(m: &mut Mesh, star: &Star, wh: V, t: f32) -> (View<'static>, Env) {
+    static NONE: std::sync::OnceLock<Env> = std::sync::OnceLock::new();
+    let n = (star.hero as usize - 1).min(5);
+    // Height of what fills the room, and of its middle over the feet.
+    let mix = |a: f32, b: f32| a + (b - a) * star.close;
+    let (tall, middle) = (mix(2.45, 1.02), mix(1.07, 1.68));
+    let span = (tall / star.room.1).max(mix(1.9, 0.95) / star.room.0 * wh.1 / wh.0);
+    let span = V(span * wh.0 / wh.1, span);
+    let stand = seen(
+        star.at.0 * span.0 * 0.5,
+        -star.at.1 * span.1 * 0.5 - middle,
+        0.,
+    );
+    let front = Pose {
+        x: EYE,
+        y: RIGHT.map(|v| -v),
+        z: UP,
+        o: stand,
     };
-    match n {
-        0 => {
-            // Short, dark and swept up, with a pleased little smile.
-            let hair = paint(0x4a3426);
-            brow(&mut b, hair, 0.025);
-            b([-0.05, 0., 0.36], [0.24, 0.3, 0.06], hair);
-            b([0.07, 0.04, 0.38], [0.1, 0.2, 0.05], shade(hair, 1.2));
-            b([-0.13, 0., 0.24], [0.07, 0.31, 0.22], hair);
-            for y in [-0.15, 0.15] {
-                b([-0.03, y, 0.28], [0.14, 0.025, 0.12], hair);
-            }
-            b([0.17, 0.02, 0.07], [0.01, 0.12, 0.025], paint(0x9a5248));
-            b([0., 0., 0.02], [0.3, 0.32, 0.06], plate);
+    let root = front.pitch(star.tilt).yaw(star.turn);
+    let who = Player {
+        id: 1,
+        hero: star.hero,
+        hp: 100,
+        slot: if star.hero == LION { CHAINSAW } else { 2 },
+        ..Default::default()
+    };
+    let act = Act {
+        t,
+        star: Some((*star, root)),
+        ..Default::default()
+    };
+    models::operator(m, &who, &models::Gait::default(), act);
+    // Rays turn slowly behind the figure, like the cover of a comic.
+    let [light, dark, ..] = SETS[n];
+    let hub = std::array::from_fn(|i| stand[i] + UP[i] * middle * 1.25 - EYE[i] * 5.);
+    let far = span.0 + span.1;
+    let ray = |a: f32| -> Pt {
+        let (s, c) = a.sin_cos();
+        std::array::from_fn(|i| hub[i] + (RIGHT[i] * c + UP[i] * s) * far)
+    };
+    m.glow(|m| {
+        for i in 0..28 {
+            let a = (i as f32 + t * 0.12) * std::f32::consts::TAU / 28.;
+            let k = if i % 2 == 0 { light } else { dark };
+            m.tri(hub, ray(a), ray(a + std::f32::consts::TAU / 28.), k, 0.62);
         }
-        1 => {
-            // A badger hood, glasses and a salt-and-pepper beard.
-            let beard = paint(0x8b8a88);
-            brow(&mut b, paint(0x2c2826), 0.03);
-            b([0.08, 0., 0.03], [0.2, 0.3, 0.12], beard);
-            b([0.17, 0., 0.095], [0.03, 0.15, 0.03], beard);
-            b([-0.03, 0., 0.37], [0.34, 0.35, 0.12], dark);
-            b([-0.13, 0., 0.18], [0.1, 0.35, 0.36], dark);
-            b([-0.03, 0., 0.44], [0.36, 0.17, 0.04], trim);
-            b([-0.19, 0., 0.22], [0.03, 0.17, 0.44], trim);
-            for y in [-0.15, 0.15] {
-                b([-0.06, y, 0.45], [0.06, 0.09, 0.09], dark);
-            }
-            for y in [-0.078, 0.078] {
-                b([0.185, y, 0.255], [0.015, 0.12, 0.02], dark);
-                b([0.185, y, 0.165], [0.015, 0.12, 0.02], dark);
-            }
-        }
-        2 => {
-            // Bald and proud, with headphones and a microphone that never leaves.
-            brow(&mut b, paint(0x3b2c24), 0.03);
-            b([0.01, 0., 0.35], [0.24, 0.24, 0.05], skin);
-            b([0.09, 0., 0.03], [0.17, 0.3, 0.09], paint(0x6b5548));
-            b([-0.01, 0., 0.41], [0.06, 0.34, 0.04], dark);
-            for y in [-0.18, 0.18] {
-                b([-0.01, y, 0.29], [0.06, 0.04, 0.24], dark);
-                b([0., y, 0.18], [0.15, 0.09, 0.17], team);
-            }
-            b([0.13, 0.2, 0.1], [0.26, 0.025, 0.025], dark);
-            b([0.27, 0.12, 0.09], [0.1, 0.11, 0.1], steel);
-        }
-        3 => {
-            // A tidy parting and eyebrows that have already won the debate.
-            let hair = paint(0x1c1614);
-            brow(&mut b, hair, 0.05);
-            b([-0.05, 0.05, 0.365], [0.25, 0.21, 0.06], shade(hair, 1.5));
-            b([-0.05, -0.11, 0.355], [0.25, 0.09, 0.05], hair);
-            b([0.09, 0.06, 0.36], [0.07, 0.17, 0.05], hair);
-            b([-0.13, 0., 0.24], [0.07, 0.31, 0.22], hair);
-            for y in [-0.15, 0.15] {
-                b([-0.01, y, 0.27], [0.12, 0.03, 0.12], hair);
-            }
-            b([0.17, 0., 0.075], [0.01, 0.1, 0.04], paint(0x7a2f2a));
-            b([0., 0., 0.02], [0.3, 0.32, 0.06], trim);
-        }
-        4 => {
-            // A cloud of silver curls, a trimmed beard and two feelers.
-            let curl = |i: usize| paint([0xdfe3e6, 0xc4cacf, 0xb2b9c0][i % 3]);
-            brow(&mut b, curl(2), 0.03);
-            b([0.1, 0., 0.02], [0.16, 0.28, 0.07], curl(2));
-            for (i, (x, y, z)) in [
-                (0.07, -0.11, 0.41),
-                (0.08, 0.02, 0.44),
-                (0.06, 0.13, 0.41),
-                (-0.08, -0.1, 0.45),
-                (-0.08, 0.06, 0.47),
-                (-0.05, -0.2, 0.33),
-                (-0.05, 0.2, 0.33),
-                (-0.06, -0.21, 0.19),
-                (-0.06, 0.21, 0.19),
-                (-0.17, -0.09, 0.33),
-                (-0.17, 0.09, 0.31),
-                (-0.18, 0., 0.17),
-                (-0.14, -0.15, 0.07),
-                (-0.14, 0.15, 0.07),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let s = 0.16 + 0.02 * (i % 3) as f32;
-                b([x, y, z], [s, s, s], curl(i));
-            }
-            for y in [-0.1, 0.1] {
-                b([0.1, y, 0.58], [0.025, 0.025, 0.24], plate);
-                b([0.2, y * 1.3, 0.7], [0.22, 0.025, 0.025], plate);
-            }
-        }
-        _ => {
-            // Hair that fears no comb, and sideburns to match.
-            let hair = |i: usize| paint([0x4a3122, 0x5e4030, 0x3b271b][i % 3]);
-            brow(&mut b, hair(0), 0.045);
-            for (i, (x, y, z, s)) in [
-                (0.12, -0.08, 0.4, 0.15),
-                (0.13, 0.06, 0.42, 0.16),
-                (0.02, -0.14, 0.42, 0.18),
-                (0.02, 0.14, 0.43, 0.18),
-                (0., 0., 0.47, 0.2),
-                (-0.12, -0.1, 0.42, 0.2),
-                (-0.12, 0.1, 0.44, 0.2),
-                (-0.16, 0., 0.3, 0.2),
-                (-0.1, -0.18, 0.28, 0.16),
-                (-0.1, 0.18, 0.28, 0.16),
-                (-0.15, 0., 0.13, 0.2),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                b([x, y, z], [s, s, s], hair(i));
-            }
-            for y in [-0.16, 0.16] {
-                b([0.05, y, 0.14], [0.15, 0.05, 0.2], hair(1));
-                b([0.1, y * 0.95, 0.05], [0.13, 0.06, 0.09], hair(0));
-            }
-            // Mid-shout.
-            b([0.17, 0., 0.065], [0.01, 0.13, 0.07], paint(0x6a1c1a));
-            b([0.176, 0., 0.09], [0.01, 0.11, 0.018], paint(0xffffff));
-        }
-    }
-    if lit && n == 0 {
-        m.glow(|m| slab(m, p, [0.0, 0.17, 0.2], [0.1, 0.03, 0.06], trim));
-    }
+    });
+    let env = Env {
+        sun: light::toward_of(seen(-0.62, 0.62, 0.62)),
+        sun_color: [4.2, 3.7, 3.1],
+        sky: [0.5, 0.6, 0.82],
+        ground: [0.42, 0.34, 0.32],
+        backdrop: [0.02, 0.02, 0.03],
+        exposure: 0.56,
+        wet: 0.,
+        lamps: 0.,
+        tints: [[0.98, 1.0, 1.05], [1.03, 1.0, 0.96]],
+    };
+    let view = View {
+        cam: V(0., 0.),
+        span,
+        time: t,
+        tick: 0.,
+        zone: V(0., 0.),
+        cutaway: false,
+        env: NONE.get_or_init(|| Env::of(Level::Mall)),
+        lights: &[],
+        focus: 0.,
+        studio: true,
+    };
+    (view, env)
+}
+/// Two colored lamps behind the figure draw its edges, and a soft one fills the face.
+pub(super) fn lamps(star: &Star) -> [Light; 3] {
+    let [.., warm, cool] = SETS[(star.hero as usize - 1).min(5)];
+    let lamp = |at: Pt, reach: f32, color: u32, power: f32| Light {
+        at,
+        ..light::light(V(0., 0.), 0., reach, color, power)
+    };
+    [
+        lamp(seen(1.9, 1.1, -1.5), 7., warm, 42.),
+        lamp(seen(-2., 0.6, -1.5), 7., cool, 34.),
+        lamp(seen(1.3, 0.1, 2.4), 7., 0xffe6d0, 5.),
+    ]
 }
 /// A chainsaw nobody should be able to lift. `gun` points along the blade.
-pub(super) fn chainsaw(m: &mut Mesh, gun: &Pose, t: f32, running: bool, golden: bool, k: u32) {
-    let (case, bar) = if golden {
-        (0xf0b428, 0xffe08a)
-    } else {
-        (0xe8641c, 0xc3ccd2)
-    };
+pub(super) fn chainsaw(
+    m: &mut Mesh,
+    gun: &Pose,
+    t: f32,
+    running: bool,
+    lion: bool,
+    look: Look,
+    close: bool,
+) {
     let shiver = if running { (t * 90.).sin() * 0.012 } else { 0. };
     let gun = &gun.of(Pose::at(0., 0., shiver));
-    slab(m, gun, [0.08, 0., 0.02], [0.52, 0.26, 0.28], case);
-    slab(m, gun, [0.06, 0., 0.18], [0.36, 0.2, 0.06], DARK);
-    slab(m, gun, [-0.02, 0.15, 0.02], [0.2, 0.05, 0.2], DARK);
-    slab(m, gun, [0.3, 0., 0.24], [0.05, 0.34, 0.05], DARK);
-    slab(m, gun, [-0.24, 0., -0.02], [0.16, 0.08, 0.18], DARK);
-    slab(m, gun, [0.36, 0., 0.], [0.08, 0.3, 0.36], k);
-    let (from, len, tall) = (0.4, 2.15, 0.27);
-    slab(m, gun, [from + len * 0.5, 0., 0.], [len, 0.05, tall], bar);
-    slab(m, gun, [from + len, 0., 0.], [0.12, 0.05, tall * 0.7], bar);
-    slab(
-        m,
-        gun,
-        [from + len * 0.45, 0., 0.],
-        [len * 0.6, 0.06, 0.05],
-        DARK,
-    );
+    let owner = if lion { LION as usize - 1 } else { 0 };
+    m.clay(clay(owner, "SAW", close), *gun, look);
     // Teeth run out along the top and back along the bottom.
-    let step = len / 13.;
+    let (from, step) = (0.46, 2.06 / 13.);
     let run = if running { (t * 9.).fract() * step } else { 0. };
     for i in 0..13 {
         let x = i as f32 * step;
         for (s, x) in [(1., x + run), (-1., x + step - run)] {
-            slab(
-                m,
-                gun,
-                [from + x, 0., s * (tall * 0.5 + 0.03)],
-                [step * 0.55, 0.075, 0.075],
-                0x3a4046,
-            );
+            // The blade narrows towards its tip.
+            let tall = 0.148 - 0.0095 * x;
+            let mut tooth = gun.of(Pose::at(from + x, 0., s * tall));
+            if s < 0. {
+                (tooth.x, tooth.z) = (tooth.x.map(|v| -v), tooth.z.map(|v| -v));
+            }
+            m.clay(clay(0, "TOOTH", close), tooth, look);
         }
     }
 }
 /// The gun of a flamethrower. Its tanks go on the back.
-pub(super) fn flamer(m: &mut Mesh, gun: &Pose, t: f32, k: u32) {
-    slab(m, gun, [0.12, 0., 0.], [0.6, 0.12, 0.14], 0x3c4448);
-    slab(m, gun, [0.02, 0., -0.14], [0.09, 0.08, 0.2], DARK);
-    slab(m, gun, [0.22, 0., 0.1], [0.3, 0.1, 0.07], k);
-    slab(m, gun, [0.66, 0., 0.], [0.55, 0.08, 0.08], 0xa6b0b4);
-    slab(m, gun, [0.95, 0., 0.], [0.16, 0.16, 0.16], 0xd23a1c);
-    slab(m, gun, [0.35, 0., -0.12], [0.34, 0.13, 0.13], 0xd23a1c);
+pub(super) fn flamer(m: &mut Mesh, gun: &Pose, t: f32, look: Look, close: bool) {
+    m.clay(clay(0, "FLAMER", close), *gun, look);
     let flick = 0.06 + 0.03 * (t * 23.).sin().abs();
     m.glow(|m| slab(m, gun, [1.06, 0., -0.06], [flick, 0.05, 0.05], 0xffa030));
 }
-pub(super) fn tanks(m: &mut Mesh, body: &Pose) {
-    for y in [-0.13, 0.13] {
-        slab(m, body, [-0.36, y, 0.36], [0.22, 0.22, 0.58], 0xd23a1c);
-        slab(m, body, [-0.36, y, 0.36], [0.23, 0.23, 0.08], 0xffd23c);
-        slab(m, body, [-0.36, y, 0.69], [0.1, 0.1, 0.1], 0xa6b0b4);
+pub(super) fn tanks(m: &mut Mesh, body: &Pose, look: Look, close: bool) {
+    m.clay(clay(0, "TANKS", close), *body, look);
+}
+#[test]
+fn every_champion_is_complete_and_unlike_the_others() {
+    let atelier = clay::Atelier::new(CLAY);
+    let mut heads = vec![];
+    for hero in 0..HEROES.len() {
+        let mut total = 0;
+        for part in 0..PARTS.len() {
+            let mesh = atelier.part(hero, part, DETAIL[0]);
+            // Weapons are counted with the weapons.
+            if part < 11 {
+                total += mesh.len() / 60;
+            }
+            // Everybody has a body. Not everybody has a cape or a chainsaw.
+            assert!(
+                !mesh.is_empty() || part == 7 || part > 10,
+                "{hero} {}",
+                PARTS[part]
+            );
+            for v in mesh.chunks_exact(20) {
+                let at = |i: usize| f32::from_le_bytes(v[i * 4..i * 4 + 4].try_into().unwrap());
+                assert!((0..3).all(|i| at(i).abs() < 2.9));
+            }
+            if part == 0 {
+                assert!(!heads.contains(&mesh));
+                heads.push(mesh);
+            }
+        }
+        // Forty of them have to fit in a frame.
+        assert!(total < 14_500, "{hero} has {total} triangles");
     }
 }
 #[test]
-fn every_champion_looks_different() {
-    let mut seen: Vec<Vec<f32>> = vec![];
-    for hero in 1..=HEROES.len() as u8 {
-        let who = Player {
-            hero,
-            hp: 100,
-            ..Default::default()
-        };
-        let act = Act {
-            t: 1.,
-            kick: 0.,
-            hurt: 0.,
-        };
-        let mut m = Mesh::default();
-        wear(&mut m, &who, Model::HEAD, &Pose::HOME, &act);
-        assert!(m.0.iter().all(|x| x.is_finite()) && !seen.contains(&m.0));
-        seen.push(m.0);
+fn every_part_has_its_own_number() {
+    for n in 0..CLAYS {
+        let (hero, part, detail) = unclay(n);
+        assert_eq!(clay(hero, PARTS[part], detail > 1.) as usize, n + 1);
+    }
+}
+#[test]
+#[ignore = "prints how long every part takes"]
+fn how_long_sculpting_takes() {
+    let atelier = clay::Atelier::new(CLAY);
+    for hero in 0..6 {
+        for detail in DETAIL {
+            let mut line = String::new();
+            let start = std::time::Instant::now();
+            let mut all = 0;
+            for (part, name) in PARTS.iter().enumerate() {
+                let t = std::time::Instant::now();
+                let n = atelier.part(hero, part, detail).len() / 60;
+                all += n;
+                line += &format!("{name} {}ms {n} · ", t.elapsed().as_millis());
+            }
+            println!(
+                "{hero} x{detail}: {}ms {all} triangles: {line}",
+                start.elapsed().as_millis()
+            );
+        }
     }
 }

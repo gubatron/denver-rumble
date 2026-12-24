@@ -36,6 +36,13 @@ void main(){
     w.x+=reach*gust*sin(time*1.7+w.x*.8+w.z*.5);
     w.z+=reach*gust*sin(time*1.3+w.z*.9);
   }
+  if(kind==21){
+    // Capes hang from the shoulders and billow towards the hem.
+    float loose=clamp(-p.z*.9,0.,1.);loose*=loose;
+    vec3 away=normalize(vec3(rowX.x,rowY.x,rowZ.x));
+    float phase=time*3.1+p.z*4.5+w.x*.7+w.z*.4;
+    w+=away*loose*(.055*sin(phase+p.y*3.)+.03*sin(phase*1.7+p.y*9.));
+  }
   vKind=kind;vPos=w;vLocal=p.xzy;vFx=vec4(accent.a,fx.y,fx.x,0.);
   vTint=pow(color.rgb*(team?accent.rgb:vec3(1.)),vec3(2.2))*(kind==2?fx.z:1.);
 #ifdef MASK

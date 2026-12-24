@@ -6,7 +6,7 @@ pub(super) fn range(m: Model) -> (i32, i32) {
     RANGES[m as usize]
 }
 /// Three axes and an origin. Models are Z up, +X forward.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Pose {
     pub x: Pt,
     pub y: Pt,
@@ -136,6 +136,8 @@ fn bend(a: Pt, b: Pt, upper: f32, lower: f32, pole: Pt) -> (Pt, Pt) {
 /// light, darkness, glow and cutaway.
 pub(super) struct Instance {
     pub model: Model,
+    /// A sculpted part to draw instead, counted from one. See heroes.rs.
+    pub clay: u16,
     pub data: [f32; 20],
 }
 #[derive(Clone, Copy)]
@@ -177,7 +179,16 @@ impl Mesh {
             l.glow,
             f32::from(u8::from(l.cut)),
         ]);
-        self.1.push(Instance { model, data });
+        self.1.push(Instance {
+            model,
+            clay: 0,
+            data,
+        });
+    }
+    /// A part of a champion.
+    pub fn clay(&mut self, clay: u16, p: Pose, l: Look) {
+        self.model(Model::BODY, p, l);
+        self.1.last_mut().unwrap().clay = clay;
     }
 }
 pub(super) fn tree(m: &mut Mesh, q: V, size: f32) {
@@ -232,10 +243,13 @@ const HIPS: f32 = 0.87;
 const SIZE: f32 = 0.92;
 /// Supplies are small enough to have been carried here.
 const SUPPLY: f32 = 0.7;
+#[derive(Default)]
 pub(super) struct Act {
     pub t: f32,
     pub kick: f32,
     pub hurt: f32,
+    /// Set for the figure on the champion screen.
+    pub star: Option<(heroes::Star, Pose)>,
 }
 pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
     let look = Look {
@@ -251,8 +265,15 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
     };
     let size = SIZE * p.role.figure().tall / SOLDIER.tall;
     let crawl = p.down > 0 && p.dead == 0;
-    let t = (act.t * POSES).floor() / POSES;
-    let mut root = Pose::stand(p.p, p.height, p.dir).grow(size);
+    let t = if act.star.is_some() {
+        act.t
+    } else {
+        (act.t * POSES).floor() / POSES
+    };
+    let mut root = match &act.star {
+        Some((_, root)) => root.grow(size),
+        None => Pose::stand(p.p, p.height, p.dir).grow(size),
+    };
     if p.dead > 0 {
         // Topple about the feet, away from the impact.
         let age = (RESPAWN - p.dead.min(RESPAWN)) as f32 / HZ as f32;
@@ -295,8 +316,8 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         shins,
     } = cut.map_or(Pieces::whole(root), |c| Pieces::carve(root, p, c, size));
     let champion = p.hero > 0 && level.is_none() && p.role != Role::Comrade;
-    let mut part = |root: Pose, model, pose: Pose| {
-        let at = root.of(pose);
+    let mut part = |root: Pose, model, pose: Pose, side: f32| {
+        let mut at = root.of(pose);
         let bare = !matches!(
             model,
             Model::BODY
@@ -311,12 +332,14 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         if p.role == Role::Comrade && !bare {
             comrade::wear(m, p.id, model, &at, &act);
         } else if champion && !bare && model != Model::JET {
-            heroes::wear(m, p, model, &at, &act);
+            // One sculpt serves both sides.
+            at.y = times(at.y, side);
+            heroes::wear(m, p, model, &at, &act, look);
         } else {
             m.model(model, at, look);
         }
     };
-    part(torso, Model::BODY, body);
+    part(torso, Model::BODY, body, 1.);
     let neck = body.point([0.01, 0., 0.7 + breath]);
     let nod = if crawl {
         -1.0
@@ -330,8 +353,18 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         ..Pose::HOME
     }
     .pitch(nod);
+    let head = match &act.star {
+        // Eyes front, whatever the body does.
+        Some((star, _)) => Pose {
+            o: neck,
+            ..Pose::HOME
+        }
+        .yaw(star.gaze.0)
+        .pitch(star.gaze.1),
+        None => head,
+    };
     if level.is_none_or(|l| (stages::show(l).helmet)(p.role)) {
-        part(top, Model::HEAD, head);
+        part(top, Model::HEAD, head, 1.);
     }
 
     for (i, s) in [(0., -1.), (1., 1.)] {
@@ -351,11 +384,12 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
             0.108 + lift,
         ];
         let (knee, ankle) = bend(hip, foot, 0.4, 0.4, [1., s * 0.18, 0.1]);
-        part(legs, Model::THIGH, Pose::bone(hip, knee, [1., 0., 0.35]));
+        part(legs, Model::THIGH, Pose::bone(hip, knee, [1., 0., 0.35]), s);
         part(
             shins[i as usize],
             Model::SHIN,
             Pose::bone(knee, ankle, [1., 0., 0.1]),
+            s,
         );
         let tip = if airborne || crawl {
             0.7
@@ -371,6 +405,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
             }
             .yaw(s * 0.14)
             .pitch(tip),
+            s,
         );
     }
     // Hands follow the weapon, so every gun is held where it should be.
@@ -430,25 +465,35 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
             arm,
             Model::ARM,
             Pose::bone(shoulder, elbow, [0.1, s * 0.7, 0.75]),
+            s,
         );
         part(
             arm,
             Model::FORE,
             Pose::bone(elbow, hand, [0.2, s * 0.5, 0.8]),
+            s,
         );
     }
     if p.flying || airborne && !p.chute {
         for s in [-1., 1.] {
-            part(torso, Model::JET, body.of(Pose::at(-0.43, s * 0.17, 0.42)));
+            part(
+                torso,
+                Model::JET,
+                body.of(Pose::at(-0.43, s * 0.17, 0.42)),
+                1.,
+            );
         }
     }
     if armed {
-        let color = tone(p.team);
+        let close = act.star.is_some();
         match p.slot {
-            CHAINSAW => heroes::chainsaw(m, &held, act.t, act.kick > 0., p.hero == LION, color),
+            CHAINSAW => {
+                let running = act.kick > 0. || close;
+                heroes::chainsaw(m, &held, act.t, running, p.hero == LION, look, close);
+            }
             FLAMER => {
-                heroes::flamer(m, &held, act.t, color);
-                heroes::tanks(m, &torso.of(body));
+                heroes::flamer(m, &held, act.t, look, close);
+                heroes::tanks(m, &torso.of(body), look, close);
             }
             _ => m.model(equipped(p.slot), held, look),
         }
@@ -830,6 +875,7 @@ fn fighters_stand_on_the_ground_in_every_state() {
                 t: 1.,
                 kick: 0.,
                 hurt: 0.,
+                ..Default::default()
             },
         );
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
