@@ -8,8 +8,8 @@
 <style>
 /* Before the game code is here: progress on the main button, or what went wrong. */
 #deploy.loading{opacity:1;color:#fff;background:linear-gradient(90deg,#5f7a10 var(--done,0%),#26343e 0)}
-#home.loading .links,#home.loading .heroes{visibility:hidden}
-#home.stuck .eyebrow,#home.stuck .mode,#home.stuck form,#home.stuck .links{display:none}#home.stuck~div{display:none}
+#home.loading .links,#home.loading #deploy~button{visibility:hidden}
+#home.stuck .modes,#home.stuck .links{display:none}#home.stuck~div{display:none}
 #trouble{margin-top:4vh;padding:18px 22px;background:#101e28f2;border-left:4px solid var(--acid)}#trouble[hidden],#trouble [hidden]{display:none}
 #trouble b{font:normal 30px/1.1 var(--display);letter-spacing:.5px}#trouble p{margin:10px 0 0}#trouble button{margin-top:18px}
 </style></head>
@@ -32,13 +32,12 @@
 <small id="version"></small>
 <header><b><svg viewBox="0 0 48 32" width="46" height="32" fill="currentColor"><path d="M0 30 17 3l7 11 6-7 18 23H33l-7-10-5 7-5-9-8 12zM17 9l-4 6 4-2 4 3z" fill-rule="evenodd"/></svg> DENVER RUMBLE <span class="credit">by Gubatron</span></b><span id="net"></span></header>
 <section>
-<div class="eyebrow"><span id="modeName">TEAM DEATHMATCH</span> <button type="button" id="switchMode" hidden>Switch mode</button></div>
 <h1>DENVER<br><em>RUMBLE</em></h1>
-<div class="mode" id="rules">Two teams. Most kills in 5 minutes wins.</div>
-<form id="form"><label for="name">Callsign</label><input id="name" maxlength="14" autocomplete="off" placeholder="Enter callsign" aria-label="Callsign"><div class="heroes" id="heroes" role="group" aria-label="Champion"></div><button id="deploy" disabled class="loading">DEPLOY <strong>❯❯</strong></button></form>
+<div class="modes"><button type="button" id="deploy" disabled class="loading">CO-OP CAMPAIGN <small id="squadUp">Take Denver back · 1 to 8 players</small></button>
+<button type="button" id="versus" disabled>TEAM DEATHMATCH <small>Most kills in 5 minutes wins</small></button><button type="button" id="king" disabled>KING OF THE HILL <small>Solo. Last one standing wins</small></button></div>
 <div id="trouble" role="alert" hidden><b></b><p></p><button type="button" hidden></button></div>
-<noscript><style>#home form,#home .links{display:none}</style><p>Denver Rumble needs JavaScript. Turn it on for this site and reload the page.</p></noscript>
-<div class="links"><button type="button" id="squadUp">Co-op campaign</button><button type="button" id="guide">Controls</button><button type="button" id="thanks">Credits</button><button type="button" id="choose" hidden>Next arena</button></div>
+<noscript><style>#home .modes,#home .links{display:none}</style><p>Denver Rumble needs JavaScript. Turn it on for this site and reload the page.</p></noscript>
+<div class="links"><button type="button" id="guide">Controls</button><button type="button" id="thanks">Credits</button><button type="button" id="choose" hidden>Next arena</button></div>
 </section>
 <aside><div id="district"></div><div id="population"></div></aside>
 </main>
@@ -59,13 +58,15 @@
 <button id="close">BACK <strong class="keys">ESC</strong></button></article></div>
 <div id="squad" hidden><article><h2>CO-OP CAMPAIGN</h2>
 <p>The woke mind virus has taken over Denver. A squad of Independent Patriots is going to take it back, from Red Rocks to whatever is hiding under the airport. 1 to 8 players.</p>
-<label for="who">Callsign</label><input id="who" maxlength="14" autocomplete="off" placeholder="Enter callsign">
-<div class="heroes" id="heroes2" role="group" aria-label="Champion"></div>
 <button type="button" id="found">START A CAMPAIGN</button>
 <form id="byCode"><input id="code" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Invite code" aria-label="Invite code"><button>JOIN</button></form>
 <div id="squadNote" aria-live="polite"></div>
 <div id="open"></div>
 <button type="button" id="alone">BACK <strong class="keys">ESC</strong></button></article></div>
+<div id="pick" hidden><button type="button" id="back">❮ BACK</button><button type="button" id="before" aria-label="Previous champion">❮</button><button type="button" id="after" aria-label="Next champion">❯</button>
+<form id="who"><small>CHOOSE YOUR CHAMPION</small><h2 id="champion" aria-live="polite"></h2><p id="tag"></p>
+<div class="heroes" id="heroes" role="group" aria-label="Champion"></div>
+<label for="name">Callsign</label><input id="name" maxlength="14" autocomplete="off" placeholder="Enter callsign"><button id="go" disabled>DEPLOY</button></form></div>
 <div id="credits" hidden><article><h2>DENVER <em>RUMBLE</em></h2>
 <h3>Created and produced by</h3><p>@gubatron (Angel Leon)</p>
 <h3>Programming by</h3><p>GPT 6.3 Astra</p><p>Claude 5.6 Opus</p>
@@ -103,9 +104,6 @@ window.booted = true;
 const $ = id => document.getElementById(id), home = $('home'), deploy = $('deploy');
 const ready = deploy.innerHTML, STALL = 30000;
 let tries = 0;
-
-// Unseen, they keep the room that the champions will take.
-$('heroes').innerHTML = '<button type="button" disabled><i></i><br><br></button>'.repeat(6);
 function show(word, part) {
   deploy.innerHTML = `${word} <strong></strong>`;
   deploy.lastChild.textContent = part === undefined ? '' : `${Math.floor(part * 100)}%`;
@@ -176,7 +174,6 @@ async function boot() {
     return trouble('DOWNLOAD FAILED', 'The game could not be downloaded. Check your connection and try again.', 'TRY AGAIN', boot);
   }
   show('STARTING', 1);
-  const typed = $('name').value;
   $('net').textContent = 'Connecting';
   try {
     await start({ module_or_path: built });
@@ -184,8 +181,6 @@ async function boot() {
     console.error(e);
     return trouble('COULD NOT START', 'Something went wrong while starting the game. Reload the page. If it happens again, update the browser or try another one.', 'RELOAD', () => location.reload());
   }
-  // The game fills in the saved callsign. One typed while waiting is newer.
-  if (typed) $('name').value = typed;
   home.className = deploy.className = '';
   deploy.innerHTML = ready;
 }

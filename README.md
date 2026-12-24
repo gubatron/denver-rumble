@@ -4,6 +4,14 @@ A 25v25 isometric shooter for browsers on computers, tablets and phones. Rust ru
 
 ![Denver Rumble title screen featuring the Union Station clock and sign](docs/union-station.png)
 
+## Champions
+
+![El León on the champion screen, screaming, with a chainsaw longer than he is tall](docs/champions.jpg)
+
+Six champions, one screen. Drag to turn them, scroll for a closer look, and use the cards or the arrow keys to change. Their eyes follow the pointer. They differ in looks only, except that El León starts with the chainsaw in hand.
+
+They are not model files. [client/src/render/heroes.clay](client/src/render/heroes.clay) describes each one in lines of text (balls, tubes, cuts and combs), and the game sculpts the meshes from it while the title screen shows. Its first lines explain the syntax.
+
 ## Arenas
 
 When the lobby is empty, use **Next Arena** on the title screen to preview a map. The first player to deploy sets the arena. Players joining later enter the same match. After each played round the server advances through the sixteen arenas in the order below.
@@ -86,7 +94,7 @@ Visitors are then counted by the address Cloudflare reports. The server believes
 
 ## Match rules
 
-Use **Switch mode** before anyone deploys. The first deployment chooses both the arena and the mode for the lobby.
+Pick the kind of game on the title screen: the co-op campaign, **Team Deathmatch** or **King of the Hill**. Then pick a champion and a callsign. The first player to deploy chooses both the arena and the mode for the lobby. While a match runs, the title screen offers only its mode.
 
 ### King of the Hill
 
@@ -100,7 +108,7 @@ The last survivor wins. Bots spread out to loot at first, then hunt whoever is n
 
 ### Team Deathmatch
 
-**Co-op campaign.** One to eight players take Denver back, one stage at a time. Choose *Co-op campaign* on the title screen, start one and share the word it shows, or the link that ends in it. Friends can join before or during a stage, by code, by link or from the list of open campaigns. The server runs every match, so the campaign goes on if the host leaves. If you die you get up two seconds later on the spot where you fell, with your weapons and supplies and five seconds of invincibility. There are no lives to lose: the wave, the objective and the boss carry on as they were, even if the whole squad falls. An empty campaign closes after three minutes. There are 17 stages, from Red Rocks to a secret base under Denver International Airport, each with three waves, an objective and its own boss. Bosses' shockwaves break against cover, so hide behind something or fly over them. Before every stage a map of Denver shows how much you have taken back and moves your marker to the next stop. Drag that map to look around, and zoom with the wheel, a pinch, the buttons or + and −. The host can skip to any stage by picking it on the map, or with the arrows. [docs/campaign.md](docs/campaign.md) has the route, the bosses and the local legends behind them.
+**Co-op campaign.** One to eight players take Denver back, one stage at a time. Choose **Co-op campaign** on the title screen, start one and share the word it shows, or the link that ends in it. Friends can join before or during a stage, by code, by link or from the list of open campaigns. The server runs every match, so the campaign goes on if the host leaves. If you die you get up two seconds later on the spot where you fell, with your weapons and supplies and five seconds of invincibility. There are no lives to lose: the wave, the objective and the boss carry on as they were, even if the whole squad falls. An empty campaign closes after three minutes. There are 17 stages, from Red Rocks to a secret base under Denver International Airport, each with three waves, an objective and its own boss. Bosses' shockwaves break against cover, so hide behind something or fly over them. Before every stage a map of Denver shows how much you have taken back and moves your marker to the next stop. Drag that map to look around, and zoom with the wheel, a pinch, the buttons or + and −. The host can skip to any stage by picking it on the map, or with the arrows. [docs/campaign.md](docs/campaign.md) has the route, the bosses and the local legends behind them.
 
 One five-minute round, 25 per team, followed by a 30-second results break and automatic restart. Incoming humans join the smaller human roster, replacing bots first. By default bots maintain at least six combatants per side and can fill an odd slot. Set RUMBLE_BOTS=0 for a human-only match or RUMBLE_BOTS=25 for full teams. Bots score normally. Humans are never switched during a match.
 

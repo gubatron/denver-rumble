@@ -1,4 +1,5 @@
 mod music;
+mod pick;
 mod render;
 mod route;
 mod sound;
@@ -331,22 +332,16 @@ fn notch(e: &WheelEvent) -> f32 {
     };
     e.delta_y() as f32 * unit
 }
-fn show_mode(hill: bool) {
-    let label = if hill {
-        "KING OF THE HILL"
-    } else {
-        "TEAM DEATHMATCH"
-    };
-    if el("modeName").inner_text() != label {
-        html("modeName", label);
-        html(
-            "rules",
-            if hill {
-                "Solo. Last player standing wins."
-            } else {
-                "Two teams. Most kills in 5 minutes wins."
-            },
-        );
+/// Before anyone deploys both kinds of match are on offer. After that, only the
+/// one that runs.
+fn offer(running: Option<bool>) {
+    el("versus").set_hidden(running == Some(true));
+    el("king").set_hidden(running == Some(false));
+}
+/// The buttons that start a game wait for the server.
+fn ready(on: bool) {
+    for id in ["deploy", "versus", "king", "go"] {
+        let _ = el(id).toggle_attribute_with_force("disabled", !on);
     }
 }
 /// How far up the screen to look so that a boss close by is not behind the score.
@@ -582,6 +577,7 @@ fn spectator_cycles_survivors_and_handles_roster_changes() {
 }
 #[derive(Default)]
 struct Client {
+    pick: pick::Pick,
     watching: Option<u32>,
     preview: Option<Level>,
     hill: bool,
@@ -662,7 +658,7 @@ struct Client {
 /// The page and the server speak different versions.
 fn outdated() {
     html("net", "SERVER UPDATE REQUIRED");
-    let _ = el("deploy").set_attribute("disabled", "");
+    ready(false);
 }
 
 #[test]
@@ -709,6 +705,36 @@ impl Client {
             let _ = o.start();
             let _ = o.stop_with_when(t + d);
         }
+    }
+    /// Shows the champions, for the game that was just chosen.
+    fn pick_for(&mut self, goal: pick::Goal) {
+        html("go", &format!("{} <strong>❯❯</strong>", goal.call()));
+        html("net", "");
+        self.pick.show(goal, now());
+        el("squad").set_hidden(true);
+        el("home").set_hidden(true);
+        el("pick").set_hidden(false);
+    }
+    fn leave_pick(&mut self) {
+        self.pick.open = false;
+        el("pick").set_hidden(true);
+        el("home").set_hidden(false);
+    }
+    /// Another champion comes on, and is remembered for the next visit.
+    fn choose_hero(&mut self, n: u8) {
+        if n != self.hero {
+            self.pick.enter(now());
+        }
+        self.hero = n;
+        if let Ok(Some(s)) = win().local_storage() {
+            let _ = s.set_item(HERO, &n.to_string());
+        }
+        lineup(n);
+    }
+    /// The champion so many places further along, round and round.
+    fn next_hero(&mut self, by: i32) {
+        let n = HEROES.len() as i32;
+        self.choose_hero(((i32::from(self.hero) - 1 + by).rem_euclid(n) + 1) as u8);
     }
     fn manual(&mut self, v: bool) {
         self.manual = v;
@@ -867,6 +893,7 @@ impl Client {
         }
         if let Some(v) = data.strip_prefix("id:") {
             self.id = v.parse().unwrap();
+            self.leave_pick();
             self.manual(false);
             self.tone(780., 0.18);
             return;
@@ -877,9 +904,15 @@ impl Client {
             let count = if list.is_empty() {
                 String::new()
             } else {
-                format!(" · {} open", list.len())
+                format!(" · {} open now", list.len())
             };
-            html("squadUp", &format!("Co-op campaign{count}"));
+            html(
+                "squadUp",
+                &format!(
+                    "Take Denver back · 1 to {SQUAD} players · {} stages{count}",
+                    CAMPAIGN.len()
+                ),
+            );
             return;
         }
         if let Some(v) = data.strip_prefix("room:") {
@@ -917,15 +950,12 @@ impl Client {
             "busy" => Some("The server has no room for another campaign"),
             _ => None,
         } {
-            html(
-                if el("squad").hidden() {
-                    "net"
-                } else {
-                    "squadNote"
-                },
-                why,
-            );
-            el("deploy").remove_attribute("disabled").unwrap();
+            // Back to where the choice was made.
+            let coop = self.pick.goal != pick::Goal::Arena;
+            self.leave_pick();
+            el("squad").set_hidden(!coop);
+            html(if coop { "squadNote" } else { "net" }, why);
+            ready(true);
             return;
         }
         let Ok(next) = serde_json::from_str(&data) else {
@@ -1116,12 +1146,11 @@ impl Client {
         }
         let choosing = self.id == 0 && next.humans() == 0;
         el("choose").set_hidden(!choosing);
-        el("switchMode").set_hidden(!choosing);
         if !choosing {
             self.hill = next.hill;
         }
         if self.id == 0 {
-            show_mode(self.hill);
+            offer((!choosing).then_some(next.hill));
         }
         if !choosing {
             self.preview = None;
@@ -1199,6 +1228,14 @@ impl Client {
             let k = self.scale;
             canvas.set_width((w * k) as u32);
             canvas.set_height((h * k) as u32);
+        }
+        if self.pick.open && self.id == 0 {
+            r.studio(&self.pick.star(self.hero, self.wh, t), self.wh, t);
+            return;
+        }
+        // Whoever is still on the title screen can wait for the clay to dry.
+        if self.id == 0 {
+            r.rehearse();
         }
         let fade = ((t - self.received) * 15.).clamp(0., 1.);
         let mut s = self.s.clone();
@@ -1966,9 +2003,8 @@ const CALLSIGN: &str = "denver-rumble.callsign";
 fn field(id: &str) -> HtmlInputElement {
     el(id).unchecked_into()
 }
-/// Leave the title screen: remember the callsign, wake the sound and ask to join.
 const HERO: &str = "denver-rumble.hero";
-/// The champions to pick from, on both screens that start a game.
+/// The champions to pick from, and what there is to say about this one.
 fn lineup(picked: u8) {
     let mut out = String::new();
     for (i, name) in HEROES.iter().enumerate() {
@@ -1980,15 +2016,18 @@ fn lineup(picked: u8) {
         );
     }
     html("heroes", &out);
-    html("heroes2", &out);
+    let n = (picked as usize).clamp(1, HEROES.len()) - 1;
+    html("champion", HEROES[n]);
+    html("tag", pick::TAGS[n]);
 }
+/// Leave the title screen: remember the callsign, wake the sound and ask to join.
 fn enter(a: &Rc<RefCell<Client>>, ws: &WebSocket, prefix: &str) {
     let name = field("name").value();
-    let _ = el("deploy").set_attribute("disabled", "");
+    ready(false);
     if let Ok(Some(s)) = win().local_storage() {
         let _ = s.set_item(CALLSIGN, name.trim());
     }
-    for id in ["name", "who", "code"] {
+    for id in ["name", "code"] {
         let _ = el(id).blur();
     }
     if a.borrow().touch.on {
@@ -2063,7 +2102,7 @@ pub fn start() -> Result<(), JsValue> {
     bind(&socket, "open", move |_| {
         b.borrow_mut().online = true;
         html("net", "");
-        let _ = el("deploy").remove_attribute("disabled");
+        ready(true);
         if page().hidden() {
             let _ = ws.send_with_str("hide");
         }
@@ -2085,7 +2124,7 @@ pub fn start() -> Result<(), JsValue> {
                 "Could not connect. The server may be full. Trying again"
             },
         );
-        let _ = el("deploy").set_attribute("disabled", "");
+        ready(false);
         redial(url.clone());
     });
     let b = a.clone();
@@ -2125,72 +2164,105 @@ pub fn start() -> Result<(), JsValue> {
         .filter(|n| (1..=HEROES.len() as u8).contains(n));
     a.borrow_mut().hero = saved.unwrap_or(1);
     lineup(a.borrow().hero);
-    for id in ["heroes", "heroes2"] {
+    let c = a.clone();
+    bind(&el("heroes"), "click", move |e| {
+        let n = within(&e, "[data-hero]").and_then(|t| t.get_attribute("data-hero"));
+        if let Some(n) = n.and_then(|n| n.parse().ok()) {
+            c.borrow_mut().choose_hero(n);
+        }
+    });
+    // First the kind of game, then the champion.
+    for (id, hill) in [("versus", false), ("king", true)] {
         let b = a.clone();
-        bind(&el(id), "click", move |e| {
-            let pick = e
-                .target()
-                .and_then(|t| t.dyn_into::<Element>().ok())
-                .and_then(|t| t.closest("[data-hero]").ok().flatten())
-                .and_then(|t| t.get_attribute("data-hero"))
-                .and_then(|n| n.parse().ok());
-            if let Some(n) = pick {
-                b.borrow_mut().hero = n;
-                if let Ok(Some(s)) = win().local_storage() {
-                    let _ = s.set_item(HERO, &n.to_string());
-                }
-                lineup(n);
+        bind(&el(id), "click", move |_| {
+            let mut c = b.borrow_mut();
+            if c.s.humans() == 0 {
+                c.hill = hill;
             }
+            c.pick_for(pick::Goal::Arena);
         });
     }
-    let ws = socket.clone();
-    bind(&el("form"), "submit", move |e| {
-        e.prevent_default();
-        let choice = b
-            .borrow()
-            .preview
-            .and_then(|l| Level::ALL.iter().position(|&x| x == l));
-        let mode = if b.borrow().hill { "hill:" } else { "" };
-        let prefix = choice.map_or_else(|| format!("join:{mode}"), |n| format!("join:{mode}{n}:"));
-        enter(&b, &ws, &prefix);
+    bind(&el("deploy"), "click", |_| {
+        html("squadNote", "");
+        el("squad").set_hidden(false);
     });
     // Friends arrive on a link that ends in the code.
     let invited = loc.hash().unwrap_or_default();
     let invited = invited.trim_start_matches('#').to_owned();
     if !invited.is_empty() {
         field("code").set_value(&invited);
-        field("who").set_value(&field("name").value());
         el("squad").set_hidden(false);
     }
-    let campaign = {
-        let (b, ws) = (a.clone(), socket.clone());
-        Rc::new(move |code: &str| {
-            field("name").set_value(&field("who").value());
-            html("squadNote", "");
-            enter(&b, &ws, &format!("coop:{code}:"));
-        })
-    };
-    let go = campaign.clone();
-    bind(&el("found"), "click", move |_| go(""));
-    let go = campaign.clone();
+    let c = a.clone();
+    bind(&el("found"), "click", move |_| {
+        c.borrow_mut().pick_for(pick::Goal::Coop(String::new()));
+    });
+    let c = a.clone();
     bind(&el("byCode"), "submit", move |e| {
         e.prevent_default();
-        let code = field("code").value();
+        let code = field("code").value().trim().replace(':', "");
         // An empty code would open a new campaign.
-        if code.trim().is_empty() {
+        if code.is_empty() {
             html("squadNote", "Type the code your friend sees");
         } else {
-            go(&code.replace(':', ""));
+            c.borrow_mut().pick_for(pick::Goal::Coop(code));
         }
     });
+    let c = a.clone();
     bind(&el("open"), "click", move |e| {
-        let code = e
-            .target()
-            .and_then(|t| t.dyn_into::<Element>().ok())
-            .and_then(|t| t.get_attribute("data-code"));
-        if let Some(code) = code {
-            campaign(&code);
+        if let Some(code) = within(&e, "[data-code]").and_then(|t| t.get_attribute("data-code")) {
+            c.borrow_mut().pick_for(pick::Goal::Coop(code));
         }
+    });
+    // The champion is picked: off to the game.
+    let ws = socket.clone();
+    bind(&el("who"), "submit", move |e| {
+        e.prevent_default();
+        // Enter in the callsign field gets here even while the button is off.
+        if el("go").has_attribute("disabled") {
+            return;
+        }
+        let prefix = {
+            let c = b.borrow();
+            let mode = if c.hill { "hill:" } else { "" };
+            let choice = c
+                .preview
+                .and_then(|l| Level::ALL.iter().position(|&x| x == l));
+            match (&c.pick.goal, choice) {
+                (pick::Goal::Coop(code), _) => format!("coop:{code}:"),
+                (_, Some(n)) => format!("join:{mode}{n}:"),
+                (_, None) => format!("join:{mode}"),
+            }
+        };
+        enter(&b, &ws, &prefix);
+    });
+    let c = a.clone();
+    bind(&el("back"), "click", move |_| {
+        let mut c = c.borrow_mut();
+        c.leave_pick();
+        el("squad").set_hidden(c.pick.goal == pick::Goal::Arena);
+    });
+    for (id, by) in [("before", -1), ("after", 1)] {
+        let c = a.clone();
+        bind(&el(id), "click", move |_| c.borrow_mut().next_hero(by));
+    }
+    // Drag to turn the figure round, and the wheel for a closer look.
+    let c = a.clone();
+    bind(&el("pick"), "pointerdown", move |e| {
+        let e = e.unchecked_into::<PointerEvent>();
+        if within(&e, "button,input,label").is_none() && e.button() == 0 {
+            let _ = field("name").blur();
+            c.borrow_mut()
+                .pick
+                .press(e.pointer_id(), e.client_x() as f32);
+        }
+    });
+    let c = a.clone();
+    bind(&el("pick"), "wheel", move |e| {
+        e.prevent_default();
+        c.borrow_mut()
+            .pick
+            .wheel(notch(&e.unchecked_into::<WheelEvent>()));
     });
     let ws = socket.clone();
     bind(&el("camp"), "click", move |e| {
@@ -2230,14 +2302,6 @@ pub fn start() -> Result<(), JsValue> {
         b.borrow_mut().atlas.wheel(at, by);
     });
     let b = a.clone();
-    bind(&el("switchMode"), "click", move |_| {
-        let mut c = b.borrow_mut();
-        if c.s.humans() == 0 {
-            c.hill = !c.hill;
-            show_mode(c.hill);
-        }
-    });
-    let b = a.clone();
     bind(&el("choose"), "click", move |_| {
         let mut c = b.borrow_mut();
         if c.s.humans() == 0 {
@@ -2247,14 +2311,7 @@ pub fn start() -> Result<(), JsValue> {
     for (id, shown) in [("thanks", true), ("enough", false)] {
         bind(&el(id), "click", move |_| el("credits").set_hidden(!shown));
     }
-    for (id, shown) in [("squadUp", true), ("alone", false)] {
-        bind(&el(id), "click", move |_| {
-            if shown {
-                field("who").set_value(&field("name").value());
-            }
-            el("squad").set_hidden(!shown);
-        });
-    }
+    bind(&el("alone"), "click", |_| el("squad").set_hidden(true));
     for (id, v) in [("guide", true), ("close", false)] {
         let b = a.clone();
         bind(&el(id), "click", move |_| b.borrow_mut().manual(v));
@@ -2281,9 +2338,21 @@ pub fn start() -> Result<(), JsValue> {
                         return;
                     }
                 }
+                if a.pick.open {
+                    a.leave_pick();
+                    el("squad").set_hidden(a.pick.goal == pick::Goal::Arena);
+                    return;
+                }
                 let v = !a.manual;
                 a.manual(v);
                 return;
+            }
+            if a.pick.open && pressed && within(&e, "input").is_none() {
+                match code.as_str() {
+                    "ArrowLeft" | "ArrowUp" => a.next_hero(-1),
+                    "ArrowRight" | "ArrowDown" => a.next_hero(1),
+                    _ => {}
+                }
             }
             if a.id == 0 || a.manual {
                 return;
@@ -2416,6 +2485,15 @@ pub fn start() -> Result<(), JsValue> {
             let e = e.unchecked_into::<PointerEvent>();
             let mut a = b.borrow_mut();
             let finger = e.pointer_id();
+            if a.pick.open {
+                let at = V(e.client_x() as f32, e.client_y() as f32);
+                let wh = a.wh;
+                if k == "pointermove" {
+                    a.pick.point(finger, at, wh, now());
+                } else {
+                    a.pick.release(finger);
+                }
+            }
             if a.stop.is_some() {
                 let at = V(e.client_x() as f32, e.client_y() as f32);
                 let (touch, me, t) = (a.touch.on, a.id, now());
