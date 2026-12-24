@@ -251,13 +251,13 @@ pub(super) fn chainsaw(
     let owner = if lion { LION as usize - 1 } else { 0 };
     m.clay(clay(owner, "SAW", close), *gun, look);
     // Teeth run out along the top and back along the bottom.
-    let (from, step) = (0.46, 2.06 / 13.);
+    let (from, step) = (0.46, 1.29 / 8.);
     let run = if running { (t * 9.).fract() * step } else { 0. };
-    for i in 0..13 {
+    for i in 0..8 {
         let x = i as f32 * step;
         for (s, x) in [(1., x + run), (-1., x + step - run)] {
             // The blade narrows towards its tip.
-            let tall = 0.148 - 0.0095 * x;
+            let tall = 0.148 - 0.0152 * x;
             let mut tooth = gun.of(Pose::at(from + x, 0., s * tall));
             if s < 0. {
                 (tooth.x, tooth.z) = (tooth.x.map(|v| -v), tooth.z.map(|v| -v));

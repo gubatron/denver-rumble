@@ -138,7 +138,7 @@ fn exhaust(puffs: &mut Mesh, b: &Shot, t: f32) {
     }
     for i in 0..4 {
         let u = (t * 5.3 + i as f32 * 0.27).fract();
-        let q = b.p + f * (1.2 + 1.3 * (i as f32 * 0.37).fract()) + side * (0.4 * u);
+        let q = b.p + f * (1.1 + (i as f32 * 0.37).fract()) + side * (0.4 * u);
         particle(puffs, q, b.start_h + 1.1 - 0.7 * u, 0.06, 1. - u, SPARK);
     }
 }

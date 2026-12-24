@@ -6,7 +6,7 @@ A 25v25 isometric shooter for browsers on computers, tablets and phones. Rust ru
 
 ## Champions
 
-![El León on the champion screen, screaming, with a chainsaw longer than he is tall](docs/champions.jpg)
+![El León on the champion screen, screaming, with a chainsaw almost as long as he is tall](docs/champions.jpg)
 
 Six champions, one screen. Drag to turn them, scroll for a closer look, and use the cards or the arrow keys to change. Their eyes follow the pointer. They differ in looks only, except that El León starts with the chainsaw in hand.
 
