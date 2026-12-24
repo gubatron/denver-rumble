@@ -276,3 +276,13 @@ table{width:100%;text-align:left;font-size:17px}td,th{padding:4px 12px}
 #who input,#who #go{height:50px;margin:8px 0 0}
 #before,#after{top:26%;height:64px;font-size:30px;padding:0 12px}#before{right:auto;left:3vw}#after{right:3vw}#back{top:max(12px,env(safe-area-inset-top))}
 }
+
+/* Big screens: the display in a match grows with the arena behind it. */
+html:not(.touch){--big:1}
+@media(min-height:940px) and (min-width:1500px){html:not(.touch){--big:1.25}}
+@media(min-height:1200px) and (min-width:1900px){html:not(.touch){--big:1.55}}
+@media(min-height:1500px) and (min-width:2400px){html:not(.touch){--big:1.9}}
+@media(min-height:1900px) and (min-width:3000px){html:not(.touch){--big:2.4}}
+html:not(.touch) #hud>*{zoom:var(--big)}html:not(.touch) .leader{max-height:calc(94vh/var(--big))}
+html:not(.touch) .mark{font-size:calc(15px*var(--big))}html:not(.touch) .mark>span{width:calc(46px*var(--big));height:calc(5px*var(--big))}html:not(.touch) .mark>.shield{height:calc(3px*var(--big))}
+html:not(.touch) .radar{width:clamp(180px,21vw,calc(330px*var(--big)))}
