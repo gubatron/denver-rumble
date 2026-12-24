@@ -95,20 +95,27 @@ fn wince(from: Option<V>) {
         again(&e);
     }
 }
-/// Try the server every few seconds and reload once it answers. The address
-/// keeps the campaign code, so the page can offer the same campaign again.
-fn redial(url: String) {
-    let next = url.clone();
+/// Keep one socket per tab. Reuse the controls, audio and event handlers on return.
+fn redial(socket: Rc<RefCell<WebSocket>>) {
     let wait = Closure::once_into_js(move || {
-        let Ok(probe) = WebSocket::new(&url) else {
+        let url = socket.borrow().url();
+        let Ok(next) = WebSocket::new(&url) else {
+            redial(socket);
             return;
         };
-        bind(&probe, "open", |_| {
-            let _ = win().location().reload();
-        });
-        bind(&probe, "close", move |_| redial(next.clone()));
+        let mut old = socket.borrow_mut();
+        next.set_binary_type(BinaryType::Arraybuffer);
+        next.set_onopen(old.onopen().as_ref());
+        next.set_onclose(old.onclose().as_ref());
+        next.set_onmessage(old.onmessage().as_ref());
+        *old = next;
     });
     let _ = win().set_timeout_with_callback_and_timeout_and_arguments_0(wait.unchecked_ref(), 3000);
+}
+fn handler(cb: impl FnMut(Event) + 'static) -> js_sys::Function {
+    Closure::<dyn FnMut(Event)>::new(cb)
+        .into_js_value()
+        .unchecked_into()
 }
 /// The death banner, with the joke the announcer is telling.
 fn obituary(joke: &str, facts: &str) {
@@ -623,6 +630,9 @@ struct Client {
     span: V,
     wh: V,
     online: bool,
+    // Only in this tab, even when a friend opens a copy of the invite.
+    ticket: Option<String>,
+    leaving: bool,
     click: bool,
     music: Option<music::Deck>,
     quiet: bool,
@@ -684,7 +694,43 @@ fn snapshots_survive_the_wire() {
     assert_eq!((p.0, p.1), (-3.55, 21.96));
 }
 
+#[test]
+fn a_returning_tab_ignores_the_arena_even_with_the_same_player_id() {
+    let mut tab = Client {
+        id: 1,
+        online: true,
+        ..Default::default()
+    };
+    tab.receive("ticket:ELK:example".into());
+    let mut frame = State {
+        players: vec![Player {
+            id: 1,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert!(!tab.accepts(&frame));
+    frame.coop = Some(Coop {
+        code: "ELK".into(),
+        ..Default::default()
+    });
+    assert!(tab.accepts(&frame));
+    tab.online = false;
+    assert!(!tab.accepts(&frame));
+    assert!(Client::default().ticket.is_none());
+}
+
 impl Client {
+    fn accepts(&self, next: &State) -> bool {
+        self.online
+            && self.ticket.as_ref().is_none_or(|ticket| {
+                let code = ticket.split_once(':').map(|(code, _)| code);
+                next.coop
+                    .as_ref()
+                    .is_some_and(|c| Some(c.code.as_str()) == code)
+            })
+    }
+
     fn tone(&self, f: f32, d: f64) {
         if self.muted {
             return;
@@ -783,7 +829,6 @@ impl Client {
             return;
         }
         if !self.online {
-            let _ = win().location().reload();
             return;
         }
         let part = |name: &str| {
@@ -885,7 +930,14 @@ impl Client {
         }
     }
     fn receive(&mut self, data: String) {
+        if let Some(ticket) = data.strip_prefix("ticket:") {
+            self.ticket = Some(ticket.to_owned());
+            return;
+        }
         if let Some(v) = data.strip_prefix("stains:") {
+            if !self.online {
+                return;
+            }
             if let Ok(marks) = serde_json::from_str::<Vec<Stain>>(v) {
                 self.stains.extend(marks);
             }
@@ -893,6 +945,9 @@ impl Client {
         }
         if let Some(v) = data.strip_prefix("id:") {
             self.id = v.parse().unwrap();
+            self.online = true;
+            self.received = now();
+            html("net", "");
             self.leave_pick();
             self.manual(false);
             self.tone(780., 0.18);
@@ -931,7 +986,7 @@ impl Client {
                 "invite",
                 &format!("Invite code <b>{code}</b> · {}", self.link),
             );
-            // A reload after a lost connection offers the same campaign again.
+            // The invite is public. Only the ticket can bring a player back.
             let _ = at.set_hash(code);
             el("squad").set_hidden(true);
             self.s = State {
@@ -942,6 +997,28 @@ impl Client {
             self.shells.clear();
             self.trails.clear();
             self.mists.clear();
+            return;
+        }
+        if self.ticket.is_some() && matches!(data.as_str(), "gone" | "full") {
+            self.ticket = None;
+            self.online = true;
+            self.id = 0;
+            self.s = State::default();
+            self.leave_pick();
+            self.manual(false);
+            let _ = win().location().set_hash("");
+            field("code").set_value("");
+            el("squad").set_hidden(false);
+            html("net", "");
+            html(
+                "squadNote",
+                if data == "full" {
+                    "Your campaign is full. Ask your squad to make room."
+                } else {
+                    "Your campaign has closed or your return ticket has expired."
+                },
+            );
+            ready(true);
             return;
         }
         if let Some(why) = match data.as_str() {
@@ -964,7 +1041,9 @@ impl Client {
             }
             return;
         };
-        self.apply_snapshot(next);
+        if self.accepts(&next) {
+            self.apply_snapshot(next);
+        }
     }
 
     fn apply_snapshot(&mut self, mut next: State) {
@@ -1966,6 +2045,11 @@ impl Client {
         if self.id == 0 || !self.online {
             return;
         }
+        // A lost Wi-Fi link may leave the browser socket open without frames.
+        if self.ticket.is_some() && now() - self.received > 15. {
+            let _ = ws.close();
+            return;
+        }
         let key = |k: &str| self.keys.contains(k) as i32 as f32;
         let u = key("KeyD") - key("KeyA");
         let v = key("KeyS") - key("KeyW");
@@ -2080,6 +2164,7 @@ pub fn start() -> Result<(), JsValue> {
     );
     let socket = WebSocket::new(&url)?;
     socket.set_binary_type(BinaryType::Arraybuffer);
+    let socket = Rc::new(RefCell::new(socket));
     let a = Rc::new(RefCell::new(Client {
         jokes: voice::Jokes::deaths(),
         quips: voice::Jokes::quips(),
@@ -2093,23 +2178,41 @@ pub fn start() -> Result<(), JsValue> {
     }));
     let b = a.clone();
     let ws = socket.clone();
-    bind(&socket, "open", move |_| {
-        b.borrow_mut().online = true;
+    socket.borrow().set_onopen(Some(&handler(move |_| {
+        let mut c = b.borrow_mut();
+        if let Some(ticket) = &c.ticket {
+            // Stay offline until the campaign acknowledges us. The title stream
+            // can contain an arena player with exactly our old ID.
+            let _ = ws.borrow().send_with_str(&format!("resume:{ticket}"));
+            return;
+        }
+        if c.id != 0 {
+            c.id = 0;
+            c.watch(None);
+            c.manual(false);
+        }
+        c.online = true;
         html("net", "");
         ready(true);
         if page().hidden() {
-            let _ = ws.send_with_str("hide");
+            let _ = ws.borrow().send_with_str("hide");
         }
-    });
+    })));
     // The server sends nothing to a title screen that nobody can see.
     let ws = socket.clone();
     bind(&page(), "visibilitychange", move |_| {
-        let _ = ws.send_with_str(if page().hidden() { "hide" } else { "show" });
+        let _ = ws
+            .borrow()
+            .send_with_str(if page().hidden() { "hide" } else { "show" });
     });
     let b = a.clone();
-    bind(&socket, "close", move |_| {
-        // Browsers do not say why a connection was refused.
-        let was_in = std::mem::take(&mut b.borrow_mut().online);
+    let ws = socket.clone();
+    socket.borrow().set_onclose(Some(&handler(move |_| {
+        let mut c = b.borrow_mut();
+        if c.leaving {
+            return;
+        }
+        let was_in = std::mem::take(&mut c.online);
         html(
             "net",
             if was_in {
@@ -2119,27 +2222,39 @@ pub fn start() -> Result<(), JsValue> {
             },
         );
         ready(false);
-        redial(url.clone());
-    });
+        redial(ws.clone());
+    })));
     let b = a.clone();
+    let ws = socket.clone();
     let mut wire = wire::Reader::default();
-    bind(&socket, "message", move |e| {
+    socket.borrow().set_onmessage(Some(&handler(move |e| {
         let data = e.unchecked_into::<MessageEvent>().data();
         if let Some(text) = data.as_string() {
+            if text == "pending" {
+                // The server is still waiting for the old socket to time out.
+                let _ = ws.borrow().close();
+                return;
+            }
             b.borrow_mut().receive(text);
         } else if data.is_instance_of::<js_sys::ArrayBuffer>() {
             let frame = js_sys::Uint8Array::new(&data).to_vec();
-            // A damaged one is skipped. The next whole one repairs it.
             let Some(json) = wire.read(&frame) else {
                 return;
             };
+            if !b.borrow().online {
+                return;
+            }
             match serde_json::from_slice(&json) {
-                Ok(next) => b.borrow_mut().apply_snapshot(next),
-                // Whole, but not a match this page can read.
+                Ok(next) => {
+                    let mut c = b.borrow_mut();
+                    if c.accepts(&next) {
+                        c.apply_snapshot(next);
+                    }
+                }
                 Err(_) => outdated(),
             }
         }
-    });
+    })));
     let b = a.clone();
     let storage = win().local_storage().ok().flatten();
     if let Some(saved) = storage.as_ref().and_then(|s| {
@@ -2228,7 +2343,7 @@ pub fn start() -> Result<(), JsValue> {
                 (_, None) => format!("join:{mode}"),
             }
         };
-        enter(&b, &ws, &prefix);
+        enter(&b, &ws.borrow(), &prefix);
     });
     let c = a.clone();
     bind(&el("back"), "click", move |_| {
@@ -2261,11 +2376,11 @@ pub fn start() -> Result<(), JsValue> {
     let ws = socket.clone();
     bind(&el("camp"), "click", move |e| {
         if within(&e, "#begin").is_some() {
-            let _ = ws.send_with_str("start");
+            let _ = ws.borrow().send_with_str("start");
         } else if let Some(n) =
             within(&e, "[data-stage]").and_then(|t| t.get_attribute("data-stage"))
         {
-            let _ = ws.send_with_str(&format!("stage:{n}"));
+            let _ = ws.borrow().send_with_str(&format!("stage:{n}"));
         }
     });
     // The map between stages. Its buttons are not a place to drag from.
@@ -2324,6 +2439,12 @@ pub fn start() -> Result<(), JsValue> {
         bind(&win(), id, move |e| {
             let e = e.unchecked_into::<KeyboardEvent>();
             let mut a = b.borrow_mut();
+            if pressed
+                && let Some(ctx) = &a.audio
+                && ctx.state() != AudioContextState::Running
+            {
+                attempt(ctx, "resume", &JsValue::UNDEFINED);
+            }
             let code = e.code();
             if code == "Escape" && pressed && !e.repeat() {
                 for id in ["credits", "squad"] {
@@ -2370,7 +2491,7 @@ pub fn start() -> Result<(), JsValue> {
             let camped = |c: &Coop| c.phase == Phase::Gather;
             if code == "Enter" && pressed && a.s.coop.as_ref().is_some_and(camped) {
                 e.prevent_default();
-                let _ = ws.send_with_str("start");
+                let _ = ws.borrow().send_with_str("start");
             }
             if pressed {
                 if code == "Space" {
@@ -2432,13 +2553,13 @@ pub fn start() -> Result<(), JsValue> {
             let e = e.unchecked_into::<PointerEvent>();
             let mut a = b.borrow_mut();
             a.fingers(e.pointer_type() == "touch");
-            if !a.touch.on {
-                return;
-            }
             if let Some(ctx) = &a.audio {
                 if ctx.state() != AudioContextState::Running {
                     attempt(ctx, "resume", &JsValue::UNDEFINED);
                 }
+            }
+            if !a.touch.on {
+                return;
             }
             match id {
                 "jet" if a.id != 0 && !a.manual => a.touch.jet = !a.touch.jet,
@@ -2456,7 +2577,11 @@ pub fn start() -> Result<(), JsValue> {
     let b = a.clone();
     bind(&el("menu"), "click", move |_| b.borrow_mut().manual(true));
     // Closing the connection leaves the match. A fresh page is the title screen.
-    bind(&el("leave"), "click", |_| {
+    let b = a.clone();
+    let ws = socket.clone();
+    bind(&el("leave"), "click", move |_| {
+        b.borrow_mut().leaving = true;
+        let _ = ws.borrow().send_with_str("leave");
         let _ = win().location().set_hash("");
         let _ = win().location().reload();
     });
@@ -2500,7 +2625,7 @@ pub fn start() -> Result<(), JsValue> {
                     }
                     "pointerup" => {
                         if let Some(n) = a.atlas.lift(finger, touch, host, t) {
-                            let _ = ws.send_with_str(&format!("stage:{n}"));
+                            let _ = ws.borrow().send_with_str(&format!("stage:{n}"));
                         }
                     }
                     _ => a.atlas.cancel(finger),
@@ -2544,7 +2669,7 @@ pub fn start() -> Result<(), JsValue> {
         let mut a = a.borrow_mut();
         a.frame(&mut render, &canvas);
         if now() - a.last >= 0.029 || a.click || a.touch.waiting() {
-            a.send(&socket);
+            a.send(&socket.borrow());
             a.last = now();
         }
         let _ =

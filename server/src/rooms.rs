@@ -3,7 +3,8 @@ use crate::game::Game;
 use axum::body::Bytes;
 use axum::extract::ws::Utf8Bytes;
 use rumble_sim::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -93,6 +94,14 @@ impl Room {
 struct Camp {
     room: Arc<Room>,
     empty: Option<Instant>,
+    active: BTreeMap<u32, String>,
+    away: VecDeque<Return>,
+}
+struct Return {
+    ticket: String,
+    player: Player,
+    round: u64,
+    since: Instant,
 }
 pub struct Rooms {
     pub arena: Arc<Room>,
@@ -132,6 +141,8 @@ impl Rooms {
             Camp {
                 room: room.clone(),
                 empty: None,
+                active: BTreeMap::new(),
+                away: VecDeque::new(),
             },
         );
         Some((code, room, id))
@@ -139,11 +150,79 @@ impl Rooms {
     /// Join by code, in any case and with stray spaces.
     pub fn join(&self, code: &str, name: &str) -> Result<(String, Arc<Room>, u32), &'static str> {
         let code = code.trim().to_ascii_uppercase();
-        let camps = self.camps.lock().unwrap();
-        let camp = camps.get(&code).ok_or("nocode")?;
+        let mut camps = self.camps.lock().unwrap();
+        let camp = camps.get_mut(&code).ok_or("nocode")?;
         let id = camp.room.game.lock().unwrap().enlist(name).ok_or("full")?;
+        camp.empty = None;
         Ok((code, camp.room.clone(), id))
     }
+    /// Only the joining socket sees this. Never put it in a frame or invite link.
+    pub fn ticket(&self, code: &str, id: u32) -> Option<String> {
+        let mut bytes = [0; 16];
+        std::fs::File::open("/dev/urandom")
+            .ok()?
+            .read_exact(&mut bytes)
+            .ok()?;
+        let ticket = format!("{:032x}", u128::from_ne_bytes(bytes));
+        let mut camps = self.camps.lock().unwrap();
+        camps.get_mut(code)?.active.insert(id, ticket.clone());
+        Some(ticket)
+    }
+
+    pub fn disconnect(&self, code: &str, id: u32, left: bool, now: Instant) {
+        let mut camps = self.camps.lock().unwrap();
+        let Some(camp) = camps.get_mut(code) else {
+            return;
+        };
+        let mut g = camp.room.game.lock().unwrap();
+        if let Some(ticket) = camp.active.remove(&id)
+            && !left
+            && let Some(p) = g.s.players.iter().find(|p| p.id == id)
+        {
+            // Bound memory even when a public room sees many different visitors.
+            if camp.away.len() == 4 * SQUAD {
+                camp.away.pop_front();
+            }
+            camp.away.push_back(Return {
+                ticket,
+                player: p.clone(),
+                round: g.round,
+                since: now,
+            });
+        }
+        g.leave(id);
+    }
+
+    pub fn resume(
+        &self,
+        code: &str,
+        ticket: &str,
+        now: Instant,
+    ) -> Result<(Arc<Room>, u32), &'static str> {
+        let mut camps = self.camps.lock().unwrap();
+        let camp = camps.get_mut(code).ok_or("gone")?;
+        // The browser may notice a broken connection before the server does.
+        if camp.active.values().any(|key| key == ticket) {
+            return Err("pending");
+        }
+        let index = camp
+            .away
+            .iter()
+            .position(|r| r.ticket == ticket)
+            .ok_or("gone")?;
+        let mut g = camp.room.game.lock().unwrap();
+        if g.s.humans() >= SQUAD {
+            return Err("full");
+        }
+        let saved = camp.away.remove(index).unwrap();
+        let id = saved.player.id;
+        let same_body = g.round == saved.round && now.duration_since(saved.since) < GRACE;
+        g.restore(saved.player, same_body);
+        camp.active.insert(id, saved.ticket);
+        camp.empty = None;
+        Ok((camp.room.clone(), id))
+    }
+
     pub fn tick(&self, now: Instant) {
         self.arena.tick();
         let mut camps = self.camps.lock().unwrap();
@@ -305,6 +384,118 @@ mod tests {
         r.tick(t + GRACE * 4);
         assert_eq!(r.join(&code, "Ann").err(), Some("nocode"));
     }
+    #[test]
+    fn returning_after_a_stage_change_keeps_identity_and_the_new_host() {
+        let r = Rooms::new(Game::with_level(0, Level::Mall));
+        let (code, room, id) = r.open("Fox").unwrap();
+        let ticket = r.ticket(&code, id).unwrap();
+        let (_, _, friend) = r.join(&code, "Fox").unwrap();
+        let now = Instant::now();
+        {
+            let mut g = room.game.lock().unwrap();
+            g.dress(id, LION);
+            g.s.players[0].medkits = 8;
+        }
+        r.disconnect(&code, id, false, now);
+        room.game.lock().unwrap().travel(friend, 1);
+        r.resume(&code, &ticket, now).unwrap();
+        let g = room.game.lock().unwrap();
+        assert_eq!(g.s.coop.as_ref().unwrap().host, friend);
+        assert_eq!(g.s.level, CAMPAIGN[1]);
+        let p = g.s.players.iter().find(|p| p.id == id).unwrap();
+        assert_eq!((p.hero, p.medkits), (LION, 0));
+    }
+
+    #[test]
+    fn a_late_return_gets_a_fresh_body_only_if_the_campaign_survives() {
+        let r = Rooms::new(Game::with_level(0, Level::Mall));
+        let (code, room, id) = r.open("Fox").unwrap();
+        let ticket = r.ticket(&code, id).unwrap();
+        let (_, _, friend) = r.join(&code, "Fox").unwrap();
+        let now = Instant::now();
+        room.game.lock().unwrap().s.players[0].kills = 8;
+        r.disconnect(&code, id, false, now);
+        r.tick(now + GRACE);
+        let (_, back) = r.resume(&code, &ticket, now + GRACE).unwrap();
+        assert_eq!(back, id);
+        assert_eq!(
+            room.game
+                .lock()
+                .unwrap()
+                .s
+                .players
+                .iter()
+                .find(|p| p.id == id)
+                .unwrap()
+                .kills,
+            0
+        );
+        r.disconnect(&code, id, false, now + GRACE);
+        r.disconnect(&code, friend, true, now + GRACE);
+        r.tick(now + GRACE);
+        r.tick(now + GRACE * 2);
+        assert_eq!(
+            r.resume(&code, &ticket, now + GRACE * 2).err(),
+            Some("gone")
+        );
+    }
+
+    #[test]
+    fn a_return_cannot_overfill_a_squad() {
+        let r = Rooms::new(Game::with_level(0, Level::Mall));
+        let (code, room, id) = r.open("Fox").unwrap();
+        let ticket = r.ticket(&code, id).unwrap();
+        let now = Instant::now();
+        r.disconnect(&code, id, false, now);
+        for _ in 0..SQUAD {
+            r.join(&code, "Fox").unwrap();
+        }
+        assert_eq!(r.resume(&code, &ticket, now).err(), Some("full"));
+        assert_eq!(room.game.lock().unwrap().s.humans(), SQUAD);
+    }
+
+    #[test]
+    fn even_a_brief_return_restarts_the_empty_timer() {
+        let r = Rooms::new(Game::with_level(0, Level::Mall));
+        let (code, room, id) = r.open("Ann").unwrap();
+        let t = Instant::now();
+        room.game.lock().unwrap().leave(id);
+        r.tick(t);
+        r.tick(t + GRACE - Duration::from_secs(1));
+        let (_, _, back) = r.join(&code, "Ann").unwrap();
+        room.game.lock().unwrap().leave(back);
+        r.tick(t + GRACE);
+        assert!(r.join(&code, "Ann").is_ok());
+    }
+
+    #[test]
+    fn red_rocks_victory_keeps_the_squad_and_room() {
+        let r = Rooms::new(Game::with_level(0, Level::Mall));
+        let (code, room, host) = r.open("Ann").unwrap();
+        let (_, _, friend) = r.join(&code, "Bob").unwrap();
+        {
+            let mut g = room.game.lock().unwrap();
+            assert_eq!(g.s.level, Level::RedRocks);
+            // First tick with no boss left.
+            g.s.coop.as_mut().unwrap().phase = Phase::Boss;
+            g.tick();
+            assert_eq!(g.s.coop.as_ref().unwrap().phase, Phase::Won);
+            for _ in 0..10 * HZ {
+                g.tick();
+            }
+            let c = g.s.coop.as_ref().unwrap();
+            assert_eq!(
+                (&c.code, c.host, c.phase, c.stage),
+                (&code, host, Phase::Gather, 1)
+            );
+            assert_eq!(g.s.level, CAMPAIGN[1]);
+            assert!(g.s.players.iter().any(|p| p.id == friend));
+        }
+        let (_, same, _) = r.join(&code, "Cat").unwrap();
+        assert!(Arc::ptr_eq(&room, &same));
+        assert_eq!(r.arena.game.lock().unwrap().s.humans(), 0);
+    }
+
     #[test]
     fn the_server_has_a_limit() {
         let r = Rooms::new(Game::with_level(0, Level::Mall));

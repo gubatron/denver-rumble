@@ -39,6 +39,26 @@ impl Game {
             .push(soldier(self.s.level, id, 0, false, name));
         Some(id)
     }
+    pub fn restore(&mut self, mut p: Player, same_body: bool) {
+        // A new stage resets everyone, including players who were away.
+        if !same_body {
+            p = Player {
+                hero: p.hero,
+                ..soldier(self.s.level, p.id, 0, false, p.name)
+            };
+        }
+        p.input = Input {
+            slot: p.slot,
+            ..Default::default()
+        };
+        p.fire_pending = false;
+        let c = self.s.coop.as_mut().unwrap();
+        if c.host == 0 {
+            c.host = p.id;
+        }
+        self.s.players.push(p);
+    }
+
     /// The host leaves with everyone else still playing: the next player takes over.
     pub(super) fn promote(&mut self) {
         let next = self.s.players.iter().find(|p| !p.bot).map_or(0, |p| p.id);
