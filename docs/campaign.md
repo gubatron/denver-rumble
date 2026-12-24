@@ -6,7 +6,7 @@ The woke mind virus has taken over Denver, and a squad of Independent Patriots i
 
 The tone is a tall tale: every conspiracy theory about Denver turns out to be true. Bosses are invented characters, never real people. Local legends are folklore, and they are marked as such below. "Invented" means we found no legend for that place and made one up.
 
-Each stage: three waves with a mini-boss in the last one, one objective, then the boss. The host can pick any stage in the waiting room. Each stage lives in three files of the same name: who is there (`sim/src/stages`), how the boss fights (`server/src/game/stages`) and how it looks (`client/src/render/stages`). More players meet bigger crowds (+25% each) and tougher bosses (+75% each).
+Each stage: three waves with a mini-boss in the last one, one objective, then the boss. Wash Park and City Park send three bosses. The host can pick any stage in the waiting room. Each stage lives in three files of the same name: who is there (`sim/src/stages`), how the boss fights (`server/src/game/stages`) and how it looks (`client/src/render/stages`). More players meet bigger crowds (+25% of the one-player count for each extra player). Soldiers and minions keep their health. Elites, objectives and bosses gain 75% of their one-player health for each extra player.
 
 | # | Stage | Boss | Local lore |
 |---|---|---|---|
@@ -16,7 +16,7 @@ Each stage: three waves with a mini-boss in the last one, one objective, then th
 | 4 | Meow Wolf | The Lived Experience | The exhibit's own story has memory storms and memories used as money. Theirs, so only wink at it [5] |
 | 5 | Confluence Park | The River Czar | True: the 1864 flood swept away City Hall. A safe with the city's first records is said to be lost with it [6] |
 | 6 | Union Station | The People's Conductor | Legend: travellers who died waiting still walk the halls, and the Oxford Hotel nearby has the ghost of room 320 [7] |
-| 7 | Coors Field | The Equalizer | True: dinosaur bones were dug up during construction. Myth: a seven-foot triceratops skull [8]. The dinosaur wakes up |
+| 7 | Coors Field | The Equalizer | True: dinosaur bones were dug up during construction. Myth: a seven-foot triceratops skull [8]. The Equalizer wakes up |
 | 8 | Larimer Street | The Rent Freezer | Rumour: tunnels link the old hotels to the Capitol [9]. True: a famous con man joined the City Hall War nearby [10] |
 | 9 | 16th St Mall | The Free Ride | Invented: the clock tower counts down to something |
 | 10 | Art Museum | The Struggle Sessionist | Legend: the heads of the Espinosa brothers float through the Capitol across the park [11] |
