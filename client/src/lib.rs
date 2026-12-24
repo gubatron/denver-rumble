@@ -633,6 +633,8 @@ struct Client {
     // Only in this tab, even when a friend opens a copy of the invite.
     ticket: Option<String>,
     leaving: bool,
+    /// The connection worked once and then broke.
+    dropped: bool,
     click: bool,
     music: Option<music::Deck>,
     quiet: bool,
@@ -1000,25 +1002,18 @@ impl Client {
             return;
         }
         if self.ticket.is_some() && matches!(data.as_str(), "gone" | "full") {
-            self.ticket = None;
-            self.online = true;
-            self.id = 0;
-            self.s = State::default();
-            self.leave_pick();
-            self.manual(false);
+            let why = if data == "full" {
+                "Your campaign is full. Ask your squad to make room."
+            } else {
+                "Your campaign has ended."
+            };
+            // The server may have been updated, so start over with a fresh page.
+            self.leaving = true;
+            if let Ok(Some(s)) = win().session_storage() {
+                let _ = s.set_item(FAREWELL, why);
+            }
             let _ = win().location().set_hash("");
-            field("code").set_value("");
-            el("squad").set_hidden(false);
-            html("net", "");
-            html(
-                "squadNote",
-                if data == "full" {
-                    "Your campaign is full. Ask your squad to make room."
-                } else {
-                    "Your campaign has closed or your return ticket has expired."
-                },
-            );
-            ready(true);
+            let _ = win().location().reload();
             return;
         }
         if let Some(why) = match data.as_str() {
@@ -2077,6 +2072,8 @@ impl Client {
         self.click = false;
     }
 }
+/// Why the page had to start over, for the next page to say.
+const FAREWELL: &str = "denver-rumble.farewell";
 const CALLSIGN: &str = "denver-rumble.callsign";
 fn field(id: &str) -> HtmlInputElement {
     el(id).unchecked_into()
@@ -2186,10 +2183,11 @@ pub fn start() -> Result<(), JsValue> {
             let _ = ws.borrow().send_with_str(&format!("resume:{ticket}"));
             return;
         }
-        if c.id != 0 {
-            c.id = 0;
-            c.watch(None);
-            c.manual(false);
+        if c.dropped {
+            // A fresh page also brings the current version of the game.
+            c.leaving = true;
+            let _ = win().location().reload();
+            return;
         }
         c.online = true;
         html("net", "");
@@ -2213,6 +2211,7 @@ pub fn start() -> Result<(), JsValue> {
             return;
         }
         let was_in = std::mem::take(&mut c.online);
+        c.dropped |= was_in;
         html(
             "net",
             if was_in {
@@ -2295,6 +2294,13 @@ pub fn start() -> Result<(), JsValue> {
         html("squadNote", "");
         el("squad").set_hidden(false);
     });
+    if let Ok(Some(s)) = win().session_storage()
+        && let Ok(Some(why)) = s.get_item(FAREWELL)
+    {
+        let _ = s.remove_item(FAREWELL);
+        html("squadNote", &why);
+        el("squad").set_hidden(false);
+    }
     // Friends arrive on a link that ends in the code.
     let invited = loc.hash().unwrap_or_default();
     let invited = invited.trim_start_matches('#').to_owned();
