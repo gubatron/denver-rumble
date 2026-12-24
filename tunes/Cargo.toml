@@ -1,0 +1,6 @@
+[package]
+name="rumble-tunes"
+version.workspace = true
+edition="2024"
+publish=false
+description="Renders the soundtrack offline. The game only plays the results in web/music."

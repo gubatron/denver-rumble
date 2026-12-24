@@ -1,5 +1,5 @@
 [workspace]
-members=["sim","server","client"]
+members=["sim","server","client","tunes"]
 resolver="2"
 
 [profile.dev]
