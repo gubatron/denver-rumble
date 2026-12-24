@@ -1,10 +1,12 @@
 // The way through Denver, shown before every stage of the campaign.
+// It can be dragged and zoomed, and the host picks the next stage on it.
 // Traced from docs/campaign-map.png. Map data © OpenStreetMap contributors.
+use crate::{el, html, win};
 use rumble_sim::*;
 use std::fmt::Write;
 
-/// Stages in campaign order, and the side of the dot their name goes on:
-/// right, left, above or below.
+/// Stages in campaign order, and the side of the dot their name goes on if it
+/// fits there: right, left, above or below.
 const STOPS: [(V, u8); CAMPAIGN.len()] = [
     (V(78.0, 735.0), 2),
     (V(442.0, 467.0), 1),
@@ -43,9 +45,19 @@ const AREAS: [(&str, f32, f32); 9] = [
 /// Size of the picture. The camera decides which part of the map fills it.
 const FRAME: V = V(1000., 800.);
 
+/// How far in and out the map goes.
+const ZOOM: (f32, f32) = (0.3, 12.);
+/// The middle of the picture stays inside this part of the map.
+const LAND: (V, V) = (V(0., 40.), V(1560., 790.));
+
 /// Where the camera looks and how close it is.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct View(V, f32);
+impl Default for View {
+    fn default() -> Self {
+        Self::of(&STOPS.map(|s| s.0))
+    }
+}
 impl View {
     /// The closest view with all these places in it.
     fn of(spots: &[V]) -> Self {
@@ -64,56 +76,428 @@ impl View {
         let near = &STOPS[n.saturating_sub(1)..(n + 2).min(STOPS.len())];
         Self::of(&near.iter().map(|s| s.0).collect::<Vec<_>>())
     }
+    /// Where a place on the map is in the picture, and the other way round.
+    fn project(self, p: V) -> V {
+        FRAME * 0.5 + (p - self.0) * self.1
+    }
+    fn place(self, at: V) -> V {
+        self.0 + (at - FRAME * 0.5) * (1. / self.1)
+    }
+    fn held(self) -> Self {
+        let (low, high) = LAND;
+        Self(
+            V(self.0.0.clamp(low.0, high.0), self.0.1.clamp(low.1, high.1)),
+            self.1,
+        )
+    }
+    /// Closer by `k`, while the place at `at` stays under the pointer.
+    fn zoomed(self, at: V, k: f32) -> Self {
+        let zoom = (self.1 * k).clamp(ZOOM.0, ZOOM.1);
+        Self(self.place(at) - (at - FRAME * 0.5) * (1. / zoom), zoom).held()
+    }
+    fn dragged(self, by: V) -> Self {
+        Self(self.0 - by * (1. / self.1), self.1).held()
+    }
+    fn toward(self, b: Self, k: f32) -> Self {
+        let k = k.clamp(0., 1.);
+        let k = k * k * (3. - 2. * k);
+        let zoom = self.1 + (b.1 - self.1) * k;
+        let origin = |v: Self| v.0 * v.1;
+        let at = origin(self) + (origin(b) - origin(self)) * k;
+        Self(at * (1. / zoom), zoom)
+    }
     fn css(self) -> String {
         let at = FRAME * 0.5 - self.0 * self.1;
+        // Dots, lines and names divide by the zoom, so they keep their size.
         format!(
-            "translate({:.1}px,{:.1}px) scale({:.3})",
-            at.0, at.1, self.1
+            "--u:{:.5};transform:translate({:.2}px,{:.2}px) scale({:.4})",
+            1. / self.1,
+            at.0,
+            at.1,
+            self.1
         )
     }
 }
-/// The map on the way from one stage to another. Without a move it zooms in on the stage.
-pub fn draw(from: usize, to: usize) -> String {
-    let (a, b) = (STOPS[from].0, STOPS[to].0);
-    let end = View::around(to);
-    let (start, middle) = if from == to {
-        let all = View::of(&STOPS.map(|s| s.0));
-        (all, all)
-    } else {
-        (View::around(from), View::of(&[a, b]))
+/// A camera move: the long way past both stages, or a quick glide.
+#[derive(Clone, Copy)]
+enum Flight {
+    March([View; 3], f32),
+    Glide(View, View, f32),
+}
+impl Flight {
+    fn at(self, t: f32) -> View {
+        match self {
+            Self::March([a, m, b], start) => {
+                let k = (t - start - 0.5) / 4.;
+                if k < 0.35 {
+                    a.toward(m, k / 0.35)
+                } else {
+                    m.toward(b, (k - 0.6) / 0.4)
+                }
+            }
+            Self::Glide(a, b, start) => a.toward(b, (t - start) / 0.25),
+        }
+    }
+    fn over(self, t: f32) -> bool {
+        match self {
+            Self::March(_, start) => t - start > 4.5,
+            Self::Glide(_, _, start) => t - start > 0.25,
+        }
+    }
+}
+/// How much of a stage there is room for: a dot, its number, or its name on one side.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Look {
+    Dot,
+    Number,
+    Name(u8),
+}
+type Box4 = (V, V);
+fn clash(a: Box4, b: Box4) -> bool {
+    a.0.0 < b.1.0 && b.0.0 < a.1.0 && a.0.1 < b.1.1 && b.0.1 < a.1.1
+}
+/// Room for a stage's name beside its dot.
+fn plate(at: V, n: usize, side: u8, here: bool) -> Box4 {
+    let size = if here { 44. } else { 32. };
+    let wide = CAMPAIGN[n].name().chars().count() as f32 * size * 0.5;
+    let (x, y) = match side {
+        0 => (at.0 + 30., at.1 + 10.),
+        1 => (at.0 - 30. - wide, at.1 + 10.),
+        2 => (at.0 - wide * 0.5, at.1 - 34.),
+        _ => (at.0 - wide * 0.5, at.1 + 56.),
     };
-    // Dots, lines and names keep their size on screen, however close the camera ends up.
-    let u = 1. / end.1;
+    (V(x, y - size * 0.85), V(x + wide, y + size * 0.15))
+}
+/// What to show of every stage at this zoom without covering another one.
+/// The stage the squad is at comes first, then its neighbours.
+fn looks(zoom: f32, to: usize) -> [Look; STOPS.len()] {
+    let at = STOPS.map(|s| s.0 * zoom);
+    let round = |n: usize, r: f32| (at[n] - V(r, r), at[n] + V(r, r));
+    let mut order: Vec<usize> = (0..STOPS.len()).collect();
+    order.sort_by_key(|n| n.abs_diff(to));
+    let mut out = [Look::Dot; STOPS.len()];
+    // The squad's pin stands on its stage.
+    let mut taken = vec![(at[to] - V(29., 98.), at[to] + V(29., 0.))];
+    let mut dots: Vec<Box4> = Vec::new();
+    for &n in &order {
+        let big = round(n, 24.);
+        if n == to || !dots.iter().chain(&taken).any(|b| clash(*b, big)) {
+            out[n] = Look::Number;
+            dots.push(big);
+        }
+    }
+    dots.extend(
+        (0..out.len())
+            .filter(|&n| out[n] == Look::Dot)
+            .map(|n| round(n, 11.)),
+    );
+    taken.extend(dots);
+    for &n in &order {
+        if out[n] == Look::Dot {
+            continue;
+        }
+        let first = STOPS[n].1;
+        let fits = [first, 0, 1, 3, 2].into_iter().find(|&side| {
+            let name = plate(at[n], n, side, n == to);
+            !taken.iter().any(|b| clash(*b, name))
+        });
+        if let Some(side) = fits.or((n == to).then_some(first)) {
+            out[n] = Look::Name(side);
+            taken.push(plate(at[n], n, side, n == to));
+        }
+    }
+    out
+}
+/// What letting go of the map asks for.
+#[derive(Debug, PartialEq)]
+enum Tap {
+    Nothing,
+    /// Zoom in this much to tell them apart.
+    Closer(f32),
+    Stage(usize),
+}
+/// The stage under a tap. `near` is the reach in the picture. A finger that
+/// covers two of them zooms in first.
+fn tapped(view: View, at: V, near: f32, finger: bool) -> Tap {
+    let mut close: Vec<_> = STOPS
+        .iter()
+        .enumerate()
+        .map(|(n, s)| ((view.project(s.0) - at).len(), n))
+        .filter(|s| s.0 < near)
+        .collect();
+    close.sort_by(|a, b| a.0.total_cmp(&b.0));
+    match close[..] {
+        [] => Tap::Nothing,
+        [_, _, ..] if finger && view.1 < ZOOM.1 * 0.99 => {
+            let next = |a: &(f32, usize)| {
+                let apart = STOPS.iter().enumerate().filter(|s| s.0 != a.1);
+                apart
+                    .map(|s| (s.1.0 - STOPS[a.1].0).len())
+                    .fold(f32::MAX, f32::min)
+            };
+            Tap::Closer((near * 1.3 / (next(&close[0]) * view.1)).max(1.5))
+        }
+        [(_, n), ..] => Tap::Stage(n),
+    }
+}
+/// The stage whose name is under `at`.
+fn named(view: View, looks: &[Look], to: usize, at: V) -> Option<usize> {
+    looks.iter().enumerate().find_map(|(n, look)| {
+        let Look::Name(side) = *look else { return None };
+        let (low, high) = plate(view.project(STOPS[n].0), n, side, n == to);
+        let inside = (low.0..=high.0).contains(&at.0) && (low.1..=high.1).contains(&at.1);
+        inside.then_some(n)
+    })
+}
+/// The open map: its camera and the fingers on it.
+#[derive(Default)]
+pub struct Atlas {
+    view: View,
+    flight: Option<Flight>,
+    to: usize,
+    /// The player has moved the camera, so it no longer follows the squad.
+    moved: bool,
+    /// The stage this player asked for.
+    asked: Option<usize>,
+    fingers: Vec<(i32, V)>,
+    /// How far the pointer went since it came down, and whether there were ever two.
+    strayed: f32,
+    over: Option<usize>,
+    shown: Option<View>,
+    looks: Vec<Look>,
+    hint: String,
+}
+impl Atlas {
+    /// Shows the way from one stage to another. `again`: the map was open already.
+    pub fn open(&mut self, from: usize, to: usize, again: bool, t: f32) {
+        let seen = |v: View| {
+            let p = v.project(STOPS[to].0);
+            (60. ..FRAME.0 - 60.).contains(&p.0) && (110. ..FRAME.1 - 60.).contains(&p.1)
+        };
+        if !again {
+            self.moved = false;
+            self.fingers.clear();
+        }
+        let stay = again && self.moved && (self.asked == Some(to) || seen(self.view));
+        if !stay {
+            let (a, b) = (STOPS[from].0, STOPS[to].0);
+            let end = View::around(to);
+            let (start, middle) = if from == to {
+                (View::default(), View::default())
+            } else {
+                (View::around(from), View::of(&[a, b]))
+            };
+            let start = if again { self.view } else { start };
+            let still = win()
+                .match_media("(prefers-reduced-motion: reduce)")
+                .ok()
+                .flatten()
+                .is_some_and(|m| m.matches());
+            self.moved = false;
+            self.view = if still { end } else { start };
+            self.flight = (!still).then_some(Flight::March([start, middle, end], t));
+        }
+        self.to = to;
+        self.asked = None;
+        self.over = None;
+        self.shown = None;
+        self.looks.clear();
+        self.hint.clear();
+        html("route", &draw(from, to));
+    }
+    pub fn close(&mut self) {
+        self.fingers.clear();
+    }
+    /// Moves the camera and shows what there is room for.
+    pub fn step(&mut self, t: f32, hint: String) {
+        if let Some(f) = self.flight {
+            self.view = f.at(t);
+            if f.over(t) {
+                self.flight = None;
+            }
+        }
+        if self.shown != Some(self.view) {
+            let _ = el("cam").set_attribute("style", &self.view.css());
+            let looks = looks(self.view.1, self.to);
+            for (n, look) in looks.iter().enumerate() {
+                if self.looks.get(n) != Some(look) {
+                    let class = match look {
+                        Look::Dot => "at stop".into(),
+                        Look::Number => "at stop num".into(),
+                        Look::Name(side) => format!("at stop num name s{side}"),
+                    };
+                    let _ = el(&format!("stop{n}")).set_attribute("class", &class);
+                }
+            }
+            self.looks = looks.to_vec();
+            self.shown = Some(self.view);
+        }
+        if self.hint != hint {
+            html("hint", &hint);
+            self.hint = hint;
+        }
+    }
+    /// A point on the screen in the picture, and how many pixels one unit of it is.
+    fn picture(at: V) -> (V, f32) {
+        let r = el("chart").get_bounding_client_rect();
+        let size = V(r.width() as f32, r.height() as f32);
+        let k = (size.0 / FRAME.0).min(size.1 / FRAME.1).max(0.01);
+        let corner = V(r.left() as f32, r.top() as f32) + (size - FRAME * k) * 0.5;
+        ((at - corner) * (1. / k), k)
+    }
+    fn grab(&mut self) {
+        self.flight = None;
+        self.moved = true;
+    }
+    pub fn press(&mut self, finger: i32, at: V) {
+        self.fingers.retain(|f| f.0 != finger);
+        if self.fingers.is_empty() {
+            self.strayed = 0.;
+        } else {
+            // Two fingers pinch. Letting go of them picks nothing.
+            self.strayed = f32::MAX;
+        }
+        self.fingers.push((finger, at));
+        self.hover(None);
+    }
+    /// A finger or the mouse moved. Returns false if it is not holding the map.
+    pub fn drag(&mut self, finger: i32, to: V) -> bool {
+        let Some(i) = self.fingers.iter().position(|f| f.0 == finger) else {
+            return false;
+        };
+        let from = self.fingers[i].1;
+        self.strayed += (to - from).len();
+        // A tap is never perfectly still.
+        if self.strayed < 8. {
+            return true;
+        }
+        self.fingers[i].1 = to;
+        self.grab();
+        let other = self.fingers.iter().find(|f| f.0 != finger).map(|f| f.1);
+        let ((a, _), (b, _)) = (Self::picture(from), Self::picture(to));
+        self.view = match other.map(|o| Self::picture(o).0) {
+            Some(o) => {
+                let k = (b - o).len() / (a - o).len().max(1.);
+                self.view.zoomed((a + o) * 0.5, k).dragged((b - a) * 0.5)
+            }
+            None => self.view.dragged(b - a),
+        };
+        true
+    }
+    /// The stage to go to, if this was a tap on one.
+    pub fn lift(&mut self, finger: i32, touch: bool, host: bool, t: f32) -> Option<usize> {
+        let i = self.fingers.iter().position(|f| f.0 == finger)?;
+        let at = self.fingers.remove(i).1;
+        if self.strayed >= 8. {
+            return None;
+        }
+        let (at, k) = Self::picture(at);
+        let tap = match tapped(self.view, at, if touch { 26. } else { 22. } / k, touch) {
+            Tap::Nothing => {
+                named(self.view, &self.looks, self.to, at).map_or(Tap::Nothing, Tap::Stage)
+            }
+            tap => tap,
+        };
+        match tap {
+            Tap::Closer(k) => {
+                self.grab();
+                self.glide(self.view.zoomed(at, k), t);
+                None
+            }
+            Tap::Stage(n) if host && n != self.to => {
+                self.grab();
+                self.asked = Some(n);
+                Some(n)
+            }
+            _ => None,
+        }
+    }
+    pub fn cancel(&mut self, finger: i32) {
+        self.fingers.retain(|f| f.0 != finger);
+    }
+    fn glide(&mut self, to: View, t: f32) {
+        self.flight = Some(Flight::Glide(self.view, to, t));
+    }
+    /// The wheel, around the pointer.
+    pub fn wheel(&mut self, at: V, by: f32) {
+        self.grab();
+        self.view = self.view.zoomed(Self::picture(at).0, (-by * 0.002).exp());
+    }
+    /// The buttons and keys: closer, further, or all of Denver for 0.
+    pub fn button(&mut self, k: f32, t: f32) {
+        // Quick presses add up.
+        let from = match self.flight {
+            Some(Flight::Glide(_, end, _)) => end,
+            _ => self.view,
+        };
+        self.grab();
+        let to = if k == 0. {
+            View::default()
+        } else {
+            from.zoomed(FRAME * 0.5, k)
+        };
+        self.glide(to, t);
+    }
+    /// The mouse rests here: names the stage under it, however crowded the map is.
+    pub fn hover(&mut self, at: Option<V>) {
+        let over = at.and_then(|at| {
+            let (at, k) = Self::picture(at);
+            match tapped(self.view, at, 22. / k, false) {
+                Tap::Stage(n) => Some(n),
+                _ => named(self.view, &self.looks, self.to, at),
+            }
+        });
+        if self.over == over {
+            return;
+        }
+        // The tip stands in for the stage's own dot and name.
+        if let Some(n) = self.over.filter(|&n| n != self.to) {
+            let _ = el(&format!("stop{n}")).remove_attribute("opacity");
+        }
+        if let Some(n) = over.filter(|&n| n != self.to) {
+            let _ = el(&format!("stop{n}")).set_attribute("opacity", "0");
+        }
+        self.over = over;
+        let _ = el("route")
+            .class_list()
+            .toggle_with_force("hot", over.is_some());
+        let tip = over.filter(|&n| n != self.to).map(|n| {
+            format!(
+                "<g class=at style='{}'><circle r=24 fill=#fff stroke=#091119 stroke-width=4 /><text y=8 text-anchor=middle font-size=22 fill=#101d28>{}</text><text class='place over' y=-38 text-anchor=middle>{}</text></g>",
+                spot(STOPS[n].0),
+                n + 1,
+                CAMPAIGN[n].name()
+            )
+        });
+        html("tip", &tip.unwrap_or_default());
+    }
+}
+fn spot(p: V) -> String {
+    format!("--x:{:.1}px;--y:{:.1}px", p.0, p.1)
+}
+/// The map with the squad on its way from one stage to another.
+fn draw(from: usize, to: usize) -> String {
+    let (a, b) = (STOPS[from].0, STOPS[to].0);
     let mut out = format!(
-        "<svg viewBox='0 0 {} {}' role=img aria-label='Map of Denver: stage {} of {}, {}'>\
-         <g class=cam style='--a:{};--m:{};--b:{}'>\
+        "<svg id=chart viewBox='0 0 {} {}' role=img aria-label='Map of Denver: stage {} of {}, {}'>\
+         <g id=cam>\
          <g fill=none stroke-linejoin=round stroke-linecap=round>\
-         <path d='{ROADS}' stroke=#5d6b76 stroke-width={:.2} />\
-         <path d='{COLFAX}' stroke=#a8812f stroke-width={:.2} />\
-         <path d='{CREEK}' stroke=#3f8fb8 stroke-width={:.2} />\
-         <path d='{PLATTE}' stroke=#3f8fb8 stroke-width={:.2} />",
+         <path d='{ROADS}' stroke=#5d6b76 style='--w:4px' />\
+         <path d='{COLFAX}' stroke=#a8812f style='--w:4px' />\
+         <path d='{CREEK}' stroke=#3f8fb8 style='--w:3.5px' />\
+         <path d='{PLATTE}' stroke=#3f8fb8 style='--w:8px' />",
         FRAME.0,
         FRAME.1,
         to + 1,
         STOPS.len(),
         CAMPAIGN[to].name(),
-        start.css(),
-        middle.css(),
-        end.css(),
-        4. * u,
-        4. * u,
-        3.5 * u,
-        8. * u,
     );
     for n in 1..STOPS.len() {
         let (p, q) = (STOPS[n - 1].0, STOPS[n].0);
         let line = format!("M{:.1} {:.1} {:.1} {:.1}", p.0, p.1, q.0, q.1);
         let _ = write!(
             out,
-            "<path d='{line}' stroke=#ff6a3c stroke-opacity=.55 stroke-width={:.2} stroke-dasharray='{:.2} {:.2}' />",
-            4. * u,
-            9. * u,
-            11. * u
+            "<path class=ahead d='{line}' stroke=#ff6a3c stroke-opacity=.55 style='--w:4px' />"
         );
         if n <= to {
             let fresh = if n == to && from + 1 == to {
@@ -123,8 +507,7 @@ pub fn draw(from: usize, to: usize) -> String {
             };
             let _ = write!(
                 out,
-                "<path{fresh} d='{line}' pathLength=1 stroke=#d2ff34 stroke-width={:.2} />",
-                7. * u
+                "<path{fresh} d='{line}' pathLength=1 stroke=#d2ff34 style='--w:7px' />"
             );
         }
     }
@@ -132,46 +515,33 @@ pub fn draw(from: usize, to: usize) -> String {
     for (name, x, y) in AREAS {
         let _ = write!(
             out,
-            "<text class=area transform='translate({x} {y}) scale({u:.4})' text-anchor=middle>{name}</text>"
+            "<text class='at area' style='{}' text-anchor=middle>{name}</text>",
+            spot(V(x, y))
         );
     }
-    for (n, &(p, side)) in STOPS.iter().enumerate() {
-        let near = n.abs_diff(to) < 2;
+    for (n, &(p, _)) in STOPS.iter().enumerate() {
         let (fill, ink) = match n {
             _ if n < to => ("#d2ff34", "#101d28"),
             _ if n == to => ("#ff4d59", "#fff"),
             _ => ("#22323e", "#dfe9ee"),
         };
-        let r = if near { 21. } else { 9. };
         let _ = write!(
             out,
-            "<g transform='translate({:.1} {:.1}) scale({u:.4})'><circle r={r} fill={fill} stroke=#091119 stroke-width=4 />",
-            p.0, p.1
+            "<g id=stop{n} class='at stop' style='{}' fill={fill}><circle class=dot r=9 /><circle class=disc r=21 /><text class=n y=8 fill={ink}>{}</text><text class='place{}'>{}</text></g>",
+            spot(p),
+            n + 1,
+            if n == to { " here" } else { "" },
+            CAMPAIGN[n].name()
         );
-        if near {
-            let (x, y, anchor) = match side {
-                0 => (32, 10, "start"),
-                1 => (-32, 10, "end"),
-                // The squad's pin stands above its own stage.
-                2 if n != to => (0, -34, "middle"),
-                _ => (0, 56, "middle"),
-            };
-            let _ = write!(
-                out,
-                "<text y=8 text-anchor=middle font-size=22 fill={ink}>{}</text><text class='place{}' x={x} y={y} text-anchor={anchor}>{}</text>",
-                n + 1,
-                if n == to { " here" } else { "" },
-                CAMPAIGN[n].name()
-            );
-        }
-        out.push_str("</g>");
     }
-    let spot = |p: V| format!("translate({:.1}px,{:.1}px) scale({u:.4})", p.0, p.1);
     let _ = write!(
         out,
-        "<g class=squad style='--a:{};--b:{}'><circle class=ping r=24 /><path d='M0 -24C-34 -62 -24 -96 0 -96S34 -62 0 -24Z' fill=#fff stroke=#091119 stroke-width=4 /><path d='M0 -84l5 11 12 1-9 8 3 12-11-6-11 6 3-12-9-8 12-1z' fill=#ff4d59 /></g>\
-         </g></svg><h3>Denver<b>{to} of {} taken back</b></h3><small>Map data © OpenStreetMap contributors</small>",
-        spot(a),
+        "<g class=squad style='--ax:{:.1}px;--ay:{:.1}px;{}'><circle class=ping r=24 /><path d='M0 -24C-34 -62 -24 -96 0 -96S34 -62 0 -24Z' fill=#fff stroke=#091119 stroke-width=4 /><path d='M0 -84l5 11 12 1-9 8 3 12-11-6-11 6 3-12-9-8 12-1z' fill=#ff4d59 /></g><g id=tip></g>\
+         </g></svg><h3>Denver<b>{to} of {} taken back</b><span id=hint></span></h3>\
+         <div class=lens><button type=button data-zoom=1.6 aria-label='Zoom in'>+</button><button type=button data-zoom=0.625 aria-label='Zoom out'>−</button><button type=button data-zoom=0 class=all>All</button></div>\
+         <small>Map data © OpenStreetMap contributors</small>",
+        a.0,
+        a.1,
         spot(b),
         STOPS.len()
     );
@@ -180,7 +550,7 @@ pub fn draw(from: usize, to: usize) -> String {
 #[test]
 fn every_leg_of_the_route_keeps_both_ends_in_view() {
     let inside = |v: View, p: V| {
-        let q = FRAME * 0.5 + (p - v.0) * v.1;
+        let q = v.project(p);
         (0. ..=FRAME.0).contains(&q.0) && (100. ..=FRAME.1).contains(&q.1)
     };
     for to in 0..STOPS.len() {
@@ -190,11 +560,78 @@ fn every_leg_of_the_route_keeps_both_ends_in_view() {
             if from != to {
                 let v = View::of(&[a, b]);
                 assert!(inside(v, a) && inside(v, b), "{from} to {to}");
+                let trip = Flight::March([View::around(from), v, View::around(to)], 0.);
+                assert!(inside(trip.at(0.), a) && inside(trip.at(9.), b));
             }
             let svg = draw(from, to);
             assert!(!svg.contains("NaN") && !svg.contains("inf"));
             assert!(svg.contains(CAMPAIGN[to].name()));
             assert_eq!(svg.contains("class=fresh"), from + 1 == to);
         }
+    }
+}
+#[test]
+fn the_map_zooms_around_the_pointer_and_stays_on_denver() {
+    let (v, at) = (View::around(4), V(300., 620.));
+    let near = |a: V, b: V| (a - b).len() < 0.5;
+    assert!(near(v.place(at), v.zoomed(at, 1.7).place(at)));
+    assert!(near(v.project(v.place(at)), at));
+    let moved = v.dragged(V(50., -30.));
+    assert!(near(moved.project(v.place(at)), at + V(50., -30.)));
+    let lost = v.dragged(V(1e6, 1e6));
+    assert_eq!(lost.0, LAND.0);
+    assert_eq!(v.zoomed(at, 1e6).1, ZOOM.1);
+    assert_eq!(v.zoomed(at, 1e-6).1, ZOOM.0);
+}
+#[test]
+fn every_stage_can_be_picked_on_the_map() {
+    for (n, s) in STOPS.iter().enumerate() {
+        // The mouse picks the nearest one even with all of Denver in view.
+        let all = View::default();
+        assert_eq!(tapped(all, all.project(s.0), 22., false), Tap::Stage(n));
+        // A finger zooms in until it covers only one, also on a small phone.
+        let (mut v, mut taps) = (all, 0);
+        while let Tap::Closer(k) = tapped(v, v.project(s.0), 65., true) {
+            v = v.zoomed(v.project(s.0), k);
+            taps += 1;
+        }
+        assert_eq!(tapped(v, v.project(s.0), 65., true), Tap::Stage(n));
+        assert!(taps < 2, "{n} takes {taps}");
+    }
+    assert_eq!(tapped(View::around(0), V(5., 5.), 22., false), Tap::Nothing);
+}
+#[test]
+fn a_stage_can_be_picked_by_its_name() {
+    let (view, to) = (View::around(9), 9);
+    let all = looks(view.1, to);
+    let mut picked = 0;
+    for (n, look) in all.iter().enumerate() {
+        if let Look::Name(side) = *look {
+            let (low, high) = plate(view.project(STOPS[n].0), n, side, n == to);
+            assert_eq!(named(view, &all, to, (low + high) * 0.5), Some(n));
+            picked += 1;
+        }
+    }
+    assert!(picked > 5);
+    assert_eq!(named(view, &all, to, V(-1e5, 0.)), None);
+}
+#[test]
+fn names_never_cover_each_other() {
+    for to in 0..STOPS.len() {
+        for step in 0..40 {
+            let zoom = ZOOM.0 * (ZOOM.1 / ZOOM.0).powf(step as f32 / 39.);
+            let all = looks(zoom, to);
+            assert!(matches!(all[to], Look::Name(_)));
+            let names: Vec<_> = (0..all.len())
+                .filter_map(|n| match all[n] {
+                    Look::Name(side) if n != to => Some(plate(STOPS[n].0 * zoom, n, side, false)),
+                    _ => None,
+                })
+                .collect();
+            for (i, a) in names.iter().enumerate() {
+                assert!(!names[..i].iter().any(|b| clash(*a, *b)), "{to} at {zoom}");
+            }
+        }
+        assert!(looks(ZOOM.1, to).iter().all(|l| matches!(l, Look::Name(_))));
     }
 }

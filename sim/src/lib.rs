@@ -126,7 +126,7 @@ pub const LOOT: [&str; 12] = [
 /// The chainsaw never runs out, so its one round is never spent.
 pub const MAGS: [u8; 9] = [0, 0, 45, 6, 1, 2, 0, 60, 1];
 pub const TEAMS: [&str; 2] = ["Cobalt", "Amber"];
-#[derive(Default, Clone, Copy, Debug, Deserialize)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Deserialize)]
 pub struct V(pub f32, pub f32);
 /// Browsers get lengths to the centimetre. The digits beyond that cannot be seen, and they
 /// are random, so they would be a third of all data sent.

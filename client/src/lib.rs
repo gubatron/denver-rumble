@@ -317,6 +317,20 @@ fn bind(t: &EventTarget, k: &str, mut cb: impl FnMut(Event) + 'static) {
         .unwrap();
     f.forget();
 }
+/// The element around an event's target that matches.
+fn within(e: &Event, what: &str) -> Option<Element> {
+    let on = e.target()?.dyn_into::<Element>().ok()?;
+    on.closest(what).ok().flatten()
+}
+/// How far the wheel turned, in pixels.
+fn notch(e: &WheelEvent) -> f32 {
+    let unit = match e.delta_mode() {
+        1 => 16.,
+        2 => 600.,
+        _ => 1.,
+    };
+    e.delta_y() as f32 * unit
+}
 fn show_mode(hill: bool) {
     let label = if hill {
         "KING OF THE HILL"
@@ -641,6 +655,7 @@ struct Client {
     /// The stage on the open map, and the one the squad was at a moment ago.
     stop: Option<usize>,
     was_at: Option<usize>,
+    atlas: route::Atlas,
     /// Where friends can open this campaign.
     link: String,
 }
@@ -1302,10 +1317,28 @@ impl Client {
             .map(|c| c.stage % CAMPAIGN.len());
         if self.stop != stop {
             if let Some(to) = stop {
-                html("route", &route::draw(self.was_at.unwrap_or(to), to));
+                let from = self.was_at.unwrap_or(to);
+                self.atlas.open(from, to, self.stop.is_some(), t);
+            } else {
+                self.atlas.close();
             }
             el("route").set_hidden(stop.is_none());
             self.stop = stop;
+        }
+        if let (Some(_), Some(c)) = (stop, waiting) {
+            let move_it = if self.touch.on {
+                "drag to move, pinch to zoom"
+            } else {
+                "drag to move, wheel to zoom"
+            };
+            self.atlas.step(
+                t,
+                if c.host == self.id {
+                    format!("Pick any stage · {move_it}")
+                } else {
+                    format!("The host picks the stage · {move_it}")
+                },
+            );
         }
         self.was_at = s.coop.as_ref().map(|c| c.stage % CAMPAIGN.len());
         if self.last_camp != panel {
@@ -2157,13 +2190,40 @@ pub fn start() -> Result<(), JsValue> {
     });
     let ws = socket.clone();
     bind(&el("camp"), "click", move |e| {
-        let on = e.target().and_then(|t| t.dyn_into::<Element>().ok());
-        let near = |what: &str| on.as_ref().and_then(|t| t.closest(what).ok().flatten());
-        if near("#begin").is_some() {
+        if within(&e, "#begin").is_some() {
             let _ = ws.send_with_str("start");
-        } else if let Some(n) = near("[data-stage]").and_then(|t| t.get_attribute("data-stage")) {
+        } else if let Some(n) =
+            within(&e, "[data-stage]").and_then(|t| t.get_attribute("data-stage"))
+        {
             let _ = ws.send_with_str(&format!("stage:{n}"));
         }
+    });
+    // The map between stages. Its buttons are not a place to drag from.
+    let b = a.clone();
+    bind(&el("route"), "pointerdown", move |e| {
+        let e = e.unchecked_into::<PointerEvent>();
+        let mut a = b.borrow_mut();
+        a.fingers(e.pointer_type() == "touch");
+        if within(&e, "[data-zoom]").is_none() && e.button() == 0 {
+            let at = V(e.client_x() as f32, e.client_y() as f32);
+            a.atlas.press(e.pointer_id(), at);
+        }
+    });
+    let b = a.clone();
+    bind(&el("route"), "click", move |e| {
+        let k = within(&e, "[data-zoom]").and_then(|t| t.get_attribute("data-zoom"));
+        if let Some(k) = k.and_then(|k| k.parse().ok()) {
+            b.borrow_mut().atlas.button(k, now());
+        }
+    });
+    let b = a.clone();
+    bind(&el("route"), "wheel", move |e| {
+        // Pinching a trackpad would zoom the whole page.
+        e.prevent_default();
+        let e = e.unchecked_into::<WheelEvent>();
+        let at = V(e.client_x() as f32, e.client_y() as f32);
+        let by = notch(&e) * if e.ctrl_key() { 5. } else { 1. };
+        b.borrow_mut().atlas.wheel(at, by);
     });
     let b = a.clone();
     bind(&el("switchMode"), "click", move |_| {
@@ -2199,13 +2259,8 @@ pub fn start() -> Result<(), JsValue> {
     bind(&win(), "wheel", move |e| {
         let e = e.unchecked_into::<WheelEvent>();
         let mut c = b.borrow_mut();
-        if c.id != 0 && !c.manual && !e.ctrl_key() {
-            let unit = match e.delta_mode() {
-                1 => 16.,
-                2 => 600.,
-                _ => 1.,
-            };
-            c.scroll(e.delta_y() as f32 * unit);
+        if c.id != 0 && !c.manual && c.stop.is_none() && !e.ctrl_key() {
+            c.scroll(notch(&e));
         }
     });
     for (id, pressed) in [("keydown", true), ("keyup", false)] {
@@ -2255,6 +2310,8 @@ pub fn start() -> Result<(), JsValue> {
                     e.prevent_default();
                 }
                 match code.as_str() {
+                    "Equal" | "NumpadAdd" if a.stop.is_some() => a.atlas.button(1.25, now()),
+                    "Minus" | "NumpadSubtract" if a.stop.is_some() => a.atlas.button(0.8, now()),
                     "Equal" | "NumpadAdd" => a.zoom_by(1.1),
                     "Minus" | "NumpadSubtract" => a.zoom_by(1. / 1.1),
                     _ => {}
@@ -2350,10 +2407,29 @@ pub fn start() -> Result<(), JsValue> {
     }
     for k in ["pointermove", "pointerup", "pointercancel"] {
         let b = a.clone();
+        let ws = socket.clone();
         bind(&win(), k, move |e| {
             let e = e.unchecked_into::<PointerEvent>();
             let mut a = b.borrow_mut();
             let finger = e.pointer_id();
+            if a.stop.is_some() {
+                let at = V(e.client_x() as f32, e.client_y() as f32);
+                let (touch, me, t) = (a.touch.on, a.id, now());
+                let host = a.s.coop.as_ref().is_some_and(|c| c.host == me);
+                match k {
+                    "pointermove" => {
+                        if !a.atlas.drag(finger, at) && !touch {
+                            a.atlas.hover(within(&e, "#route").map(|_| at));
+                        }
+                    }
+                    "pointerup" => {
+                        if let Some(n) = a.atlas.lift(finger, touch, host, t) {
+                            let _ = ws.send_with_str(&format!("stage:{n}"));
+                        }
+                    }
+                    _ => a.atlas.cancel(finger),
+                }
+            }
             if k == "pointermove" {
                 let travel = a.travel();
                 let to = V(e.client_x() as f32, e.client_y() as f32);
@@ -2378,7 +2454,7 @@ pub fn start() -> Result<(), JsValue> {
             if a.id == 0 || a.manual || e.button() != 0 {
                 return;
             }
-            if k == "mousedown" {
+            if k == "mousedown" && a.stop.is_none() {
                 a.fire = true;
                 a.click = true;
             } else if k == "mouseup" {
