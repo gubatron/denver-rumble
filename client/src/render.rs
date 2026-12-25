@@ -305,6 +305,7 @@ pub use heroes::Star as Champion;
 use heroes::Star;
 mod mall;
 mod models;
+mod moves;
 mod red_rocks;
 mod stages;
 mod wash_park;
@@ -791,6 +792,13 @@ impl Render {
             (stages::show(s.level).scene)(m, puffs, s, t);
         }
         for b in &s.shots {
+            if signature(b.kind).is_some() {
+                if visible(b.p, 14.) || visible(b.end, 14.) {
+                    let by = s.players.iter().find(|p| p.id == b.owner);
+                    moves::draw(m, puffs, b, by, sub_tick, t);
+                }
+                continue;
+            }
             // Rings and lanes can cross the screen from far outside it.
             if !matches!(b.kind, SHOCKWAVE | BEAM)
                 && !visible(b.end, RAID_RADIUS)

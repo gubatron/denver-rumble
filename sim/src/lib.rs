@@ -2,9 +2,11 @@ pub mod wire;
 use serde::{Deserialize, Serialize};
 mod arenas;
 mod coop;
+mod moves;
 mod stages;
 mod wreck;
 pub use coop::*;
+pub use moves::*;
 pub use stages::*;
 pub use wreck::*;
 pub const HZ: u32 = 30;
@@ -96,7 +98,7 @@ pub const HEROES: [&str; 6] = [
 pub const LION: u8 = 6;
 /// Whether a hit throws the body apart.
 pub fn explosive(weapon: u8) -> bool {
-    (4..FLAME).contains(&weapon)
+    (4..FLAME).contains(&weapon) || weapon == ROCKET
 }
 /// Seven and a half seconds of sprinting, or ten of getting it back.
 pub const STAMINA: u32 = 30 * HZ;
@@ -515,6 +517,9 @@ pub struct Input {
     pub sprint: bool,
     #[serde(default)]
     pub thrust: bool,
+    /// Use the signature move.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub special: bool,
     pub slot: u8,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -535,6 +540,16 @@ pub struct Player {
     /// A look from `HEROES`, counted from one.
     #[serde(default)]
     pub hero: u8,
+    /// How ready the signature move is, up to `READY`, and ticks left of the one going on.
+    #[serde(default, skip_serializing_if = "zero")]
+    pub charge: u8,
+    #[serde(default, skip_serializing_if = "none")]
+    pub act: u32,
+    /// The exact charge in ticks. Only the percentage goes over the wire.
+    #[serde(skip)]
+    pub energy: u32,
+    #[serde(skip)]
+    pub special_pending: bool,
     /// Ticks left on fire, and who lit it.
     #[serde(default, skip_serializing_if = "none")]
     pub burn: u32,
@@ -728,6 +743,9 @@ pub struct Shot {
 }
 fn nothing(x: &f32) -> bool {
     *x == 0.
+}
+fn zero(x: &u8) -> bool {
+    *x == 0
 }
 fn none(x: &u32) -> bool {
     *x == 0

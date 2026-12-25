@@ -2255,6 +2255,7 @@ impl Client {
         let input = Input {
             aim,
             mv: unproject(V(u, v) + touch.stride()),
+            special: false,
             fire: (self.fire || self.click || touch.firing(self.slot, now())) && !self.manual,
             slot: self.slot,
             thrust: self.keys.contains("Space") || touch.jet,

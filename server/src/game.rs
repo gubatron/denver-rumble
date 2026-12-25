@@ -1,6 +1,7 @@
 use rumble_sim::*;
 use std::sync::Arc;
 mod coop;
+mod moves;
 mod stages;
 pub struct Game {
     pub s: State,
@@ -1208,6 +1209,7 @@ impl Game {
         Input {
             sprint: false,
             thrust: false,
+            special: false,
             mv,
             aim: aim + V(phase.sin(), (phase * 2.).cos()) * 1.23,
             fire,

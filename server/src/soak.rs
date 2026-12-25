@@ -129,6 +129,7 @@ fn play(mut g: Game, ids: &[u32], ticks: u32) {
                     aim: rng.vector() * (X * g.s.scale()),
                     sprint: rng.next() % 2 == 0,
                     thrust: rng.next() % 5 == 0,
+                    special: false,
                     fire: rng.next() % 4 != 0,
                     slot: 2 + (rng.next() % 7) as u8,
                 };
