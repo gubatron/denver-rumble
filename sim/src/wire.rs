@@ -25,24 +25,39 @@ pub fn key(json: &[u8], number: u8) -> Vec<u8> {
     [&[KEY, number], compress(json).as_slice()].concat()
 }
 
-/// What `json` adds to the key both sides know.
-pub fn diff(json: &[u8], key: &[u8], number: u8) -> Vec<u8> {
-    let flags = deflate::create_comp_flags_from_zip_params(LEVEL.into(), 0, 0);
-    let mut c = CompressorOxide::new(flags);
-    let mut run = |data: &[u8], flush, out: &mut Vec<u8>| {
-        deflate::compress_to_output(&mut c, data, flush, |bytes| {
-            out.extend_from_slice(bytes);
-            true
-        });
-    };
-    // Squeeze the key first and throw that away: now the compressor can point back at it.
-    let mut out = Vec::with_capacity(key.len() / 2);
-    run(key, TDEFLFlush::Sync, &mut out);
-    out.clear();
-    out.extend([DIFF, number]);
-    out.extend((json.len() as u32).to_le_bytes());
-    run(json, TDEFLFlush::Finish, &mut out);
-    out
+/// Says what later snapshots add to a key that both sides know.
+pub struct Writer {
+    /// Has read the key already, so it can point back at it. Each difference starts from
+    /// a copy: reading the key again would take as long as the difference itself.
+    primed: CompressorOxide,
+    number: u8,
+    room: usize,
+}
+impl Writer {
+    pub fn new(key: &[u8], number: u8) -> Self {
+        let flags = deflate::create_comp_flags_from_zip_params(LEVEL.into(), 0, 0);
+        let mut primed = CompressorOxide::new(flags);
+        // What comes out is thrown away.
+        squeeze(&mut primed, key, TDEFLFlush::Sync, &mut Vec::new());
+        Self {
+            primed,
+            number,
+            room: key.len() / 8,
+        }
+    }
+    pub fn diff(&self, json: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(HEAD + self.room);
+        out.extend([DIFF, self.number]);
+        out.extend((json.len() as u32).to_le_bytes());
+        squeeze(&mut self.primed.clone(), json, TDEFLFlush::Finish, &mut out);
+        out
+    }
+}
+fn squeeze(c: &mut CompressorOxide, data: &[u8], flush: TDEFLFlush, out: &mut Vec<u8>) {
+    deflate::compress_to_output(c, data, flush, |bytes| {
+        out.extend_from_slice(bytes);
+        true
+    });
 }
 
 /// The browser's side: remembers the latest key.
@@ -102,7 +117,11 @@ mod tests {
             new.extend(b"more");
             let mut r = Reader::default();
             assert_eq!(r.read(&key(&old, 68)).unwrap(), old);
-            let d = diff(&new, &old, 68);
+            let d = Writer::new(&old, 68).diff(&new);
+            // Earlier differences leave no trace in later ones.
+            let w = Writer::new(&old, 68);
+            w.diff(b"something else");
+            assert_eq!(w.diff(&new), d);
             // Skipped and repeated ones do not matter.
             assert_eq!(r.read(&d).unwrap(), new);
             assert_eq!(r.read(&d).unwrap(), new);
@@ -115,7 +134,7 @@ mod tests {
     #[test]
     fn rejects_what_it_cannot_read() {
         let mut r = Reader::default();
-        let d = diff(b"snapshot two", b"snapshot one", 3);
+        let d = Writer::new(b"snapshot one", 3).diff(b"snapshot two");
         assert!(r.read(&d).is_none(), "no key yet");
         r.read(&key(b"snapshot one", 3)).unwrap();
         assert!(r.read(&d).is_some());
@@ -123,7 +142,8 @@ mod tests {
             assert!(r.read(&d[..n]).is_none(), "cut at {n}");
         }
         assert!(
-            r.read(&diff(b"x", b"snapshot one", 4)).is_none(),
+            r.read(&Writer::new(b"snapshot one", 4).diff(b"x"))
+                .is_none(),
             "other key"
         );
         let mut huge = d.clone();

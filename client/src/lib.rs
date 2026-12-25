@@ -579,8 +579,15 @@ fn the_invincibility_countdown_ends_at_one_and_warns_first() {
 // Reuse labels. Only their transforms need to change between snapshots.
 #[derive(Default)]
 struct Labels {
-    nodes: Vec<(HtmlElement, String, u32)>,
+    nodes: Vec<Label>,
     used: usize,
+}
+struct Label {
+    node: HtmlElement,
+    text: String,
+    color: u32,
+    /// Tenths of a pixel. None while out of sight.
+    at: Option<(i32, i32)>,
 }
 impl Labels {
     fn show(&mut self, q: V, color: u32, name: &str, vitals: Option<(i32, i32)>) {
@@ -593,21 +600,30 @@ impl Labels {
                 .unchecked_into();
             node.set_class_name("mark");
             el("markers").append_child(&node).unwrap();
-            self.nodes.push((node, String::new(), 0));
+            self.nodes.push(Label {
+                node,
+                text: String::new(),
+                color: 0,
+                at: None,
+            });
         }
-        let (node, prev, col) = &mut self.nodes[self.used];
+        let label = &mut self.nodes[self.used];
         self.used += 1;
-        let style = node.style();
-        let _ = style.set_property(
-            "transform",
-            &format!(
-                "translate3d({:.1}px,{:.1}px,0) translate(-50%,-100%)",
-                q.0, q.1
-            ),
-        );
-        if *col != color {
-            let _ = style.set_property("color", &rgb(color));
-            *col = color
+        // Every call into the page costs more than all the arithmetic here.
+        let at = ((q.0 * 10.).round() as i32, (q.1 * 10.).round() as i32);
+        if label.at != Some(at) {
+            let _ = label.node.style().set_property(
+                "transform",
+                &format!(
+                    "translate3d({:.1}px,{:.1}px,0) translate(-50%,-100%)",
+                    q.0, q.1
+                ),
+            );
+            label.at = Some(at);
+        }
+        if label.color != color {
+            let _ = label.node.style().set_property("color", &rgb(color));
+            label.color = color
         }
         let text = if let Some((armor, hp)) = vitals {
             let shield = if armor > 0 {
@@ -622,14 +638,19 @@ impl Labels {
         } else {
             name.to_string()
         };
-        if *prev != text {
-            node.set_inner_html(&text);
-            *prev = text
+        if label.text != text {
+            label.node.set_inner_html(&text);
+            label.text = text
         }
     }
     fn finish(&mut self) {
-        for (node, _, _) in &self.nodes[self.used..] {
-            let _ = node.style().set_property("transform", "translateX(-500px)");
+        for label in &mut self.nodes[self.used..] {
+            if label.at.take().is_some() {
+                let _ = label
+                    .node
+                    .style()
+                    .set_property("transform", "translateX(-500px)");
+            }
         }
         self.used = 0;
     }
@@ -803,7 +824,7 @@ fn snapshots_survive_the_wire() {
     let mut read =
         |frame: Vec<u8>| -> State { serde_json::from_slice(&wire.read(&frame).unwrap()).unwrap() };
     assert_eq!(read(wire::key(&first, 1)).tick, 42);
-    let next = read(wire::diff(&second, &first, 1));
+    let next = read(wire::Writer::new(&first, 1).diff(&second));
     assert_eq!(next.tick, 44);
     let p = next.players[0].p;
     assert_eq!((p.0, p.1), (-3.55, 21.96));

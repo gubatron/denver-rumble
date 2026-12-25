@@ -37,8 +37,10 @@ pub struct Frame {
 /// The whole snapshot that the current differences refer to.
 #[derive(Default)]
 struct Key {
-    json: Vec<u8>,
+    writer: Option<wire::Writer>,
     sent: Bytes,
+    /// Length of the latest snapshot, a good guess for the next.
+    size: usize,
     number: u64,
     age: u32,
     round: u64,
@@ -68,18 +70,22 @@ impl Room {
         if self.frames.receiver_count() == 0 {
             return;
         }
-        let json = serde_json::to_vec(&g.s).unwrap();
+        let mut json = Vec::with_capacity(key.size + key.size / 4);
+        serde_json::to_writer(&mut json, &g.s).unwrap();
+        key.size = json.len();
         let (round, stains, expired) = (g.round, g.stains.clone(), g.expired);
         // Squeezing takes the longest and needs no game, so players' input can go on.
         drop(g);
-        let state = if key.json.is_empty() || key.age >= KEY_EVERY || key.round != round {
-            key.number += 1;
-            (key.age, key.round) = (0, round);
-            key.sent = wire::key(&json, key.number as u8).into();
-            key.json = json;
-            Bytes::new()
-        } else {
-            wire::diff(&json, &key.json, key.number as u8).into()
+        let stale = key.age >= KEY_EVERY || key.round != round;
+        let state = match &key.writer {
+            Some(w) if !stale => w.diff(&json).into(),
+            _ => {
+                key.number += 1;
+                (key.age, key.round) = (0, round);
+                key.sent = wire::key(&json, key.number as u8).into();
+                key.writer = Some(wire::Writer::new(&json, key.number as u8));
+                Bytes::new()
+            }
         };
         self.frames.send_replace(Frame {
             key: key.sent.clone(),

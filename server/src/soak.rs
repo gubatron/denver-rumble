@@ -304,3 +304,98 @@ fn malformed_text() {
     assert!(!g.s.players[0].fire_pending);
     assert_eq!(g.s.players[0].input.mv.len(), 0.);
 }
+
+/// What one room costs, in microseconds. Only means something in a release build:
+/// cargo test --release -p rumble-server costs -- --ignored --nocapture
+#[test]
+#[ignore = "a measurement"]
+fn costs() {
+    use std::{hint::black_box, time::Instant};
+    let campaign = |level: Level| {
+        let mut g = Game::campaign("COST");
+        let ids: Vec<_> = ["A", "B", "C", "D"]
+            .map(|name| g.enlist(name).unwrap())
+            .into();
+        let n = CAMPAIGN.iter().position(|l| *l == level).unwrap();
+        g.travel(ids[0], n);
+        g.begin(ids[0]);
+        (g, ids)
+    };
+    let arena = |hill: &str| {
+        let mut g = Game::with_level(50, Level::Mall);
+        let ids = vec![g.join(hill).unwrap()];
+        (g, ids)
+    };
+    let mut hash = 0u64;
+    for (name, (mut g, ids)) in [
+        ("deathmatch", arena("A")),
+        ("king of the hill", arena("hill:A")),
+        ("campaign mall", campaign(Level::Mall)),
+        ("campaign underground", campaign(Level::Underground)),
+    ] {
+        let mut rng = Dice(0x5eed);
+        let [mut rules, mut text, mut keys, mut diffs] = [0.; 4];
+        let (mut bytes, mut wire, mut frames, mut whole) = (0, 0, 0, 0);
+        let mut writer = None;
+        let ticks = 90 * HZ;
+        for tick in 0..ticks {
+            for &id in &ids {
+                // Nobody dies for good, so the work stays the same.
+                if let Some(p) = g.s.players.iter_mut().find(|p| p.id == id && p.dead == 0) {
+                    (p.hp, p.down) = (p.max.max(100), 0);
+                }
+                if tick % 15 == 0 {
+                    g.input(
+                        id,
+                        Input {
+                            mv: rng.vector(),
+                            aim: rng.vector() * 12.,
+                            fire: rng.next() % 3 != 0,
+                            slot: 2,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            let start = Instant::now();
+            g.tick();
+            rules += start.elapsed().as_secs_f64();
+            if tick % 2 == 1 {
+                continue;
+            }
+            // The tune is picked by the clock.
+            g.s.track = 0;
+            let start = Instant::now();
+            let json = serde_json::to_vec(&g.s).unwrap();
+            text += start.elapsed().as_secs_f64();
+            for b in &json {
+                hash = (hash ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3);
+            }
+            bytes += json.len();
+            frames += 1;
+            let start = Instant::now();
+            if frames % 30 == 1 {
+                wire += black_box(wire::key(&json, 1)).len();
+                writer = Some(wire::Writer::new(&json, 1));
+                keys += start.elapsed().as_secs_f64();
+                whole += 1;
+            } else {
+                wire += black_box(writer.as_ref().unwrap().diff(&json)).len();
+                diffs += start.elapsed().as_secs_f64();
+            }
+        }
+        let us = |t: f64, n: u32| t * 1e6 / f64::from(n);
+        println!(
+            "{name:>21}: rules {:5.1} a tick, text {:5.1}, key {:6.1}, difference {:6.1} | {} players, JSON {} B, wire {} B | {:.2}% of a core",
+            us(rules, ticks),
+            us(text, frames),
+            us(keys, whole),
+            us(diffs, frames - whole),
+            g.s.players.len(),
+            bytes / frames as usize,
+            wire / frames as usize,
+            (rules + text + keys + diffs) / f64::from(ticks / HZ) * 100.
+        );
+    }
+    println!("states {hash:016x}");
+}
