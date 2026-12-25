@@ -203,7 +203,8 @@ impl Game {
             .unwrap_or_default()
             .subsec_nanos() as usize
             / 1000;
-        let track = (self.s.track + 1 + random % (TRACKS.len() - 1)) % TRACKS.len();
+        let next = (self.s.track + 1 + random % (ROTATION - 1)) % ROTATION;
+        let track = self.s.level.song().unwrap_or(next);
         let coop = self.s.coop.take().map(|c| Coop {
             code: c.code,
             host: c.host,
@@ -2504,6 +2505,20 @@ mod tests {
         assert_ne!(track, g.s.track);
         assert_eq!(g.s.left, ROUND);
         assert_eq!(g.s.winner(), None);
+    }
+    #[test]
+    fn casa_bonita_has_a_song_of_its_own() {
+        let mut g = Game::with_level(0, Level::CasaBonita);
+        g.reset();
+        assert_eq!(TRACKS[g.s.track], "Sopapilla Stomp");
+        for level in Level::ALL {
+            let theirs = level == Level::CasaBonita;
+            for _ in 0..20 {
+                g.s.level = level;
+                g.reset();
+                assert_eq!(g.s.track >= ROTATION, theirs, "{level:?}");
+            }
+        }
     }
     #[test]
     fn armor_cover_and_supplies() {

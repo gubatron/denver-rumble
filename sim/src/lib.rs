@@ -30,7 +30,8 @@ pub const RAID_RADIUS: f32 = 12.;
 /// Blood marks fade out and disappear this long after they land.
 pub const BLOOD: u32 = 90 * HZ;
 /// Songs in web/music, in the order of their file names.
-pub const TRACKS: [&str; 8] = [
+/// The songs. Those after the first `ROTATION` belong to one arena, see `Level::song`.
+pub const TRACKS: [&str; 9] = [
     "Voltage Run",
     "Freight Train",
     "Night Shift",
@@ -39,7 +40,9 @@ pub const TRACKS: [&str; 8] = [
     "Neon Canyon",
     "Black Ice",
     "Front Range",
+    "Sopapilla Stomp",
 ];
+pub const ROTATION: usize = 8;
 pub fn radius(kind: u8) -> f32 {
     match kind {
         4 => 5.,
@@ -354,6 +357,10 @@ impl Level {
     pub fn next(self) -> Self {
         let i = Self::ALL.iter().position(|&l| l == self);
         Self::ALL[i.map_or(0, |i| i + 1) % Self::ALL.len()]
+    }
+    /// The song that always plays here.
+    pub fn song(self) -> Option<usize> {
+        (self == Self::CasaBonita).then_some(8)
     }
     pub fn cover(self) -> Vec<Cover> {
         self.layout()

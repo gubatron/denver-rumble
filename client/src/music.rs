@@ -26,6 +26,7 @@ const SONGS: [Song; TRACKS.len()] = [
     song(108., 4., 64.),
     song(124., 4., 72.),
     song(124., 4., 72.),
+    song(132., 4., 64.),
 ];
 /// After the loop each file repeats this many seconds of its start. The jump back happens
 /// in the middle of that, so the padding a decoder adds cannot be heard.
