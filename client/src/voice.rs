@@ -3,7 +3,9 @@ use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioNode, Response};
 /// Lines for 2 to 10 kills in a row, then the extras, the quick kills and the deaths.
-const LINES: usize = PAPERS + crate::ending::PAGES;
+const LINES: usize = CASTS + rumble_sim::MOVES.len();
+/// The names of the signature moves, in the order of `MOVES`.
+const CASTS: usize = PAPERS + crate::ending::PAGES;
 /// The front pages at the end of the campaign.
 pub const PAPERS: usize = DEATHS + 28;
 const DEATHS: usize = QUIPS + 6;
@@ -32,12 +34,17 @@ pub fn line(streak: u32) -> Option<usize> {
         _ => Some(UNSTOPPABLE),
     }
 }
+/// The line for the move of a champion, counted from one.
+pub fn cast(hero: u8) -> usize {
+    CASTS + usize::from(hero.max(1)) - 1
+}
 fn file(line: usize) -> String {
     match line {
         UNSTOPPABLE => "voice/unstoppable.mp3".into(),
         INVINCIBLE => "voice/invincible.mp3".into(),
         BURNED => "voice/burn.mp3".into(),
         FAAAH => "voice/faaah.mp3".into(),
+        n if n >= CASTS => format!("voice/move{}.mp3", n - CASTS + 1),
         n if n >= PAPERS => format!("voice/paper{}.mp3", n - PAPERS + 1),
         n if n >= DEATHS => format!("voice/death{}.mp3", n - DEATHS + 1),
         n if n >= QUIPS => format!("voice/quick{}.mp3", n - QUIPS + 1),

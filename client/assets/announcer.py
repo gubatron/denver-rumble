@@ -48,6 +48,13 @@ LINES = {
     "unstoppable": (1, "UNSTOPPABLE! Ha ha haaa!"),
     "invincible": (6, "INVINCIBLLLE!"),
     "burn": (5, "BURRRRRRRRN!"),
+    # The signature moves, in the order of MOVES in sim/src/moves.rs.
+    "move1": (5, "Rapid! Unscheduled! DISASSEMBLYYY!"),
+    "move2": (12, "Brain parasites! Ewwww!"),
+    "move3": (2, "Threeee hour KETTLEBELLLL!"),
+    "move4": (5, "FACTS! DON'T! CARE!"),
+    "move5": (1, "Lobsters! ATTAAACK!"),
+    "move6": (11, "¡AFUERA!"),
 }
 # One joke per line, also shown on the death banner. SEEDS picks the take of each, in order.
 SEEDS = [1, 3, 3, 4, 1, 5, 2, 4, 6, 4, 1, 2, 4, 3, 3, 1, 3, 3, 2, 3, 2, 1, 3, 3, 9, 6, 10, 6]

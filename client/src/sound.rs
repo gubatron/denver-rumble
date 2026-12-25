@@ -1,4 +1,5 @@
 // Procedural one-shots. Build once after a user gesture, then reuse the PCM.
+mod moves;
 use rumble_sim::*;
 use std::cell::Cell;
 use web_sys::{AudioBuffer, AudioContext, AudioContextState, AudioNode};
@@ -361,7 +362,9 @@ impl Bank {
         };
         Some(Self {
             samples: (2..=10)
-                .map(|k| store(waveform(k, rate)))
+                .map(|k| waveform(k, rate))
+                .chain((0..MOVES.len()).map(|n| moves::theme(n, rate)))
+                .map(store)
                 .collect::<Option<_>>()?,
             cues: Cue::ALL
                 .iter()
@@ -402,7 +405,10 @@ impl Bank {
         // Prioritize local fire, then mix up to four other nearby sources.
         for local in [true, false] {
             for shot in &s.shots {
-                if (shot.owner == me.id) != local || heard.contains(&(shot.owner, shot.kind)) {
+                // The steel rocket is heard twice: on its way down, and when it lands.
+                let landed = shot.kind == ROCKET && shot.time <= shot.after;
+                let name = (shot.owner, shot.kind + u8::from(landed) * 100);
+                if (shot.owner == me.id) != local || heard.contains(&name) {
                     continue;
                 }
                 let duration = match shot.kind {
@@ -411,6 +417,8 @@ impl Bank {
                     4 => ((shot.p - shot.end).len() * 1.4) as u32 + 2,
                     5 => GRENADE,
                     LOB | STRIKE | BEAM => shot.span,
+                    ROCKET if landed => shot.after,
+                    k if signature(k).is_some() => shot.span,
                     SHOCKWAVE => SHOCKWAVE_TICKS,
                     6 => RAID_TICKS,
                     _ => 14,
@@ -418,7 +426,7 @@ impl Bank {
                 if duration.saturating_sub(shot.time) >= elapsed {
                     continue;
                 }
-                let pos = if shot.kind == 7 || shot.kind == 6 {
+                let pos = if matches!(shot.kind, 6 | 7 | ROCKET) {
                     shot.end
                 } else {
                     shot.p
@@ -426,7 +434,8 @@ impl Bank {
                 let delta = pos - me.p;
                 let d = delta.len();
                 // A shockwave leaves with the same boom as an air raid.
-                let raid = shot.kind == SHOCKWAVE || shot.kind == 7 && shot.p.0 >= RAID_RADIUS;
+                let raid =
+                    shot.kind == SHOCKWAVE || landed || shot.kind == 7 && shot.p.0 >= RAID_RADIUS;
                 if d > 30. && !raid {
                     continue;
                 }
@@ -439,6 +448,7 @@ impl Bank {
                         LOB | STRIKE | BEAM => 3,
                         FLAME => 7,
                         SAW => 8,
+                        k if k > MOVE => 8 + usize::from(k - MOVE),
                         k => k as usize - 2,
                     }],
                 ));
@@ -453,7 +463,12 @@ impl Bank {
                 let Ok(gain) = ctx.create_gain() else { return };
                 pan.pan()
                     .set_value(((delta.0 * 0.8 + delta.1 * 0.6) / 14.).clamp(-0.85, 0.85));
-                let volume = if local { 0.63 } else { 0.32 };
+                let volume = match shot.kind {
+                    // A move is a warning to everybody, but a stream of words adds up.
+                    k if k > MOVE && k != FACT => 0.7,
+                    _ if local => 0.63,
+                    _ => 0.32,
+                };
                 gain.gain().set_value(if raid {
                     0.78 / (1. + d * 0.036)
                 } else {
@@ -463,7 +478,7 @@ impl Bank {
                 let _ = pan.connect_with_audio_node(&gain);
                 let _ = gain.connect_with_audio_node(to);
                 let _ = src.start();
-                heard.push((shot.owner, shot.kind));
+                heard.push(name);
                 if heard.len() >= 5 {
                     return;
                 }
