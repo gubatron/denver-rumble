@@ -29,6 +29,11 @@ fn check(g: &Game, walls: &[Cover], idle: &mut HashMap<u32, (V, u32)>) {
         s.shots.len() < 512 && s.drops.len() < 512 && g.stains.len() < 20000 && s.feed.len() <= 4
     );
     for a in &s.players {
+        assert!(a.energy <= CHARGE);
+        assert_eq!(a.charge as u32, a.energy * READY as u32 / CHARGE);
+        if a.hero == 0 || (a.bot && s.coop.is_some()) {
+            assert_eq!(a.energy, 0);
+        }
         kills[a.team] += a.kills;
         let p = a.p;
         assert!(p.len().is_finite() && a.height.is_finite() && a.dir.len().is_finite());
@@ -115,6 +120,9 @@ fn check(g: &Game, walls: &[Cover], idle: &mut HashMap<u32, (V, u32)>) {
 }
 
 fn play(mut g: Game, ids: &[u32], ticks: u32) {
+    for &id in ids {
+        g.dress(id, 1 + (id % HEROES.len() as u32) as u8);
+    }
     let mut walls = g.s.walls();
     let mut fell = 0;
     let mut rng = Dice(0x5eed);
@@ -129,7 +137,7 @@ fn play(mut g: Game, ids: &[u32], ticks: u32) {
                     aim: rng.vector() * (X * g.s.scale()),
                     sprint: rng.next() % 2 == 0,
                     thrust: rng.next() % 5 == 0,
-                    special: false,
+                    special: tick % 90 == 0,
                     fire: rng.next() % 4 != 0,
                     slot: 2 + (rng.next() % 7) as u8,
                 };

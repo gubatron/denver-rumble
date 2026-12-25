@@ -8,6 +8,7 @@ pub struct Game {
     pub stains: Arc<Vec<Stain>>,
     /// Marks already expired this round. Offsets the indices sessions have sent.
     pub expired: usize,
+    casts: Vec<moves::Cast>,
     wet: std::collections::VecDeque<(u32, V, f32)>,
     pub round: u64,
     walls: Vec<Cover>,
@@ -169,6 +170,7 @@ impl Game {
             },
             stains: Arc::default(),
             expired: 0,
+            casts: Vec::new(),
             wet: Default::default(),
             round: 0,
             walls: level.cover(),
@@ -188,6 +190,7 @@ impl Game {
         self.stains = Arc::default();
         self.expired = 0;
         self.wet.clear();
+        self.casts.clear();
         self.round += 1;
         self.last_human_alive = (self.s.hill && self.s.humans() > 0).then_some(0);
         let mut players = std::mem::take(&mut self.s.players);
@@ -198,6 +201,7 @@ impl Game {
                 lap: p.lap,
                 ..soldier(self.s.level, p.id, p.team, p.bot, p.name.clone())
             };
+            moves::start(p);
         }
         let random = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -387,6 +391,7 @@ impl Game {
                 }
                 b.safe = 0;
                 b.hero = 1 + (id % HEROES.len() as u32) as u8;
+                moves::start(&mut b);
                 self.s.players.push(b);
             }
         }
@@ -475,6 +480,8 @@ impl Game {
                     saves: 0,
                     deaths: 0,
                     input: recruit.input,
+                    act: 0,
+                    special_pending: false,
                     ..bot
                 };
             } else {
@@ -497,13 +504,17 @@ impl Game {
     }
     /// Wear one of the looks in `HEROES`, counted from one.
     pub fn dress(&mut self, id: u32, hero: u8) {
-        if hero as usize <= HEROES.len() {
-            if let Some(p) = self.s.players.iter_mut().find(|p| p.id == id) {
-                p.hero = hero;
-                if hero == LION {
-                    p.slot = CHAINSAW;
-                    p.input.slot = CHAINSAW;
-                }
+        if hero as usize <= HEROES.len()
+            && let Some(p) = self.s.players.iter_mut().find(|p| p.id == id)
+        {
+            let fresh = p.hero == 0 || hero == 0;
+            p.hero = hero;
+            if fresh {
+                moves::start(p);
+            }
+            if hero == LION {
+                p.slot = CHAINSAW;
+                p.input.slot = CHAINSAW;
             }
         }
     }
@@ -533,6 +544,7 @@ impl Game {
                 p.fire_pending = false;
             }
             p.fire_pending |= input.fire;
+            p.special_pending |= input.special;
             p.input = input;
             p.last = self.s.tick;
         }
@@ -544,6 +556,8 @@ impl Game {
     fn kill(&mut self, i: usize, by: u32) {
         let mut earned = false;
         let v = &mut self.s.players[i];
+        let fate = signature(v.hit_weapon);
+        v.act = 0;
         let spot = v.p;
         v.streak = 0;
         v.power = 0;
@@ -597,6 +611,10 @@ impl Game {
         let mut who = if self.s.hill { "GONE" } else { TEAMS[team] }.to_owned();
         if let Some(a) = self.s.players.iter_mut().find(|p| p.id == by) {
             a.kills += 1;
+            if fate.is_none() && moves::eligible(a, self.s.coop.as_ref()) {
+                let share = if a.bot { moves::BOT_KILLS } else { 1 };
+                moves::gain(a, KILL_CHARGE / share);
+            }
             who = a.name.clone();
             // A trade kill after your own death does not start the next streak.
             if a.dead == 0 {
@@ -614,7 +632,12 @@ impl Game {
                 }
             }
         }
-        self.news(format!("{who}  ×  {name}"));
+        let mut line = format!("{who}  ×  {name}");
+        if let Some(m) = fate {
+            line.push_str("  ·  ");
+            line.push_str(m.fate);
+        }
+        self.news(line);
         if earned {
             self.star(by, spot);
         }
@@ -712,13 +735,14 @@ impl Game {
         } else {
             p.dir * (-1.)
         };
-        if weapon == SAW && !p.tough() {
-            // No armor stops the chain, and nobody crawls away from it.
+        let special = signature(weapon).is_some();
+        if (weapon == SAW || special) && !p.tough() {
+            // Neither armor nor a last stand can save them.
             self.kill(i, by);
             return;
         }
-        // Armor is a second layer of health: all of it goes before any health does.
-        let used = p.armor.min(amount);
+        // Ordinary weapons must get through all the armor before doing damage.
+        let used = if special { 0 } else { p.armor.min(amount) };
         p.armor -= used;
         p.hp -= amount - used;
         // In the campaign players always go down first, and enemies never do.
@@ -929,6 +953,9 @@ impl Game {
     fn fire(&mut self, i: usize) {
         let a = &mut self.s.players[i];
         let k = a.slot as usize;
+        if a.act > 0 && MOVE + a.hero == KETTLEBELL {
+            return;
+        }
         if (a.cooldown > 0 && a.rapid == 0) || a.load > 0 || a.dead > 0 {
             return;
         }
@@ -1220,6 +1247,12 @@ impl Game {
         let s = &mut self.s;
         let (plane, dir) = s.flight();
         let a = &mut s.players[i];
+        let special = std::mem::take(&mut a.special_pending) || a.input.special;
+        a.act = a.act.saturating_sub(1);
+        let eligible = moves::eligible(a, s.coop.as_ref());
+        if eligible && (!a.bot || s.tick % moves::BOT_PACE == a.id % moves::BOT_PACE) {
+            moves::gain(a, 1);
+        }
         if a.aboard {
             a.p = plane;
             let jump = if a.bot {
@@ -1297,6 +1330,8 @@ impl Game {
                     p,
                     height,
                     hero: a.hero,
+                    energy: a.energy,
+                    charge: a.charge,
                     deaths: a.deaths,
                     kills: a.kills,
                     saves: a.saves,
@@ -1561,6 +1596,15 @@ impl Game {
         if !helping {
             self.s.players[i].rescue = 0;
         }
+        if eligible && self.s.players[i].charge == READY && self.s.players[i].act == 0 {
+            if self.s.players[i].bot {
+                if let Some(aim) = self.bot_move(i) {
+                    self.cast(i, aim);
+                }
+            } else if special {
+                self.cast(i, cmd.aim);
+            }
+        }
         if cmd.fire {
             self.fire(i);
         }
@@ -1601,6 +1645,10 @@ impl Game {
         }
         let mut blasts = vec![];
         self.s.shots.retain_mut(|x| {
+            // Casts republish their live pieces after movement.
+            if signature(x.kind).is_some() {
+                return false;
+            }
             x.time -= 1;
             // Campaign attacks may stay in sight for a moment after they strike.
             if matches!(x.kind, LOB | STRIKE | BEAM) && x.time == x.after
@@ -1611,7 +1659,7 @@ impl Game {
             x.time > 0
         });
         for shot in blasts {
-            if shot.kind >= LOB {
+            if matches!(shot.kind, LOB | STRIKE | BEAM) {
                 self.strike(shot)
             } else {
                 self.blast(shot)
@@ -1629,6 +1677,7 @@ impl Game {
             }
             self.update(i);
         }
+        self.advance_moves();
         if self.s.coop.is_some() {
             self.direct();
             return;
@@ -1657,6 +1706,7 @@ impl Game {
             && self.s.humans() > 0;
         if self.s.left == 0 || elimination || spectating {
             self.s.shots.clear();
+            self.casts.clear();
             self.s.pause = if self.s.hill {
                 HILL_INTERMISSION
             } else {

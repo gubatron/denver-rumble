@@ -52,7 +52,10 @@ impl Game {
                 joined: self.s.tick,
                 ..soldier(self.s.level, p.id, 0, false, p.name)
             };
+            moves::start(&mut p);
         }
+        p.act = 0;
+        p.special_pending = false;
         p.input = Input {
             slot: p.slot,
             ..Default::default()
@@ -885,10 +888,9 @@ mod tests {
                     }
                     Phase::Boss => {
                         // The busiest moments, a few seconds apart.
-                        let busy =
-                            g.s.shots
-                                .iter()
-                                .filter(|b| b.team == 1 && b.kind >= SHOCKWAVE);
+                        let busy = g.s.shots.iter().filter(|b| {
+                            b.team == 1 && matches!(b.kind, SHOCKWAVE | LOB | STRIKE | BEAM)
+                        });
                         if met > (4 + shots * 5) * HZ && busy.count() > 0 && shots < 5 {
                             shots += 1;
                             if shots == 4 {
