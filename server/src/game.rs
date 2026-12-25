@@ -69,7 +69,8 @@ fn spawn(level: Level, team: usize, id: u32) -> V {
         ((id * 7 % 25) as f32 - 12.) * 1.55 * k,
     ) * SCALE
 }
-const RELOAD: [u32; 9] = [0, 0, 57, 50, 85, 65, 0, 60, 0];
+/// Ticks to put in a new magazine. A rocket is in before the pause after a shot is over.
+const RELOAD: [u32; 9] = [0, 0, 57, 50, 28, 65, 0, 60, 0];
 /// What the saw does each time it bites something too big to cut in half.
 const SAW_BITE: i32 = 22;
 const KICK_TICKS: u32 = HZ / 3;
@@ -2716,6 +2717,20 @@ mod tests {
             g.tick();
             assert_eq!(g.s.players[0].load, RELOAD[k]);
         }
+    }
+    #[test]
+    fn a_rocket_leaves_every_second() {
+        let mut g = facing(4, 20.);
+        g.s.players[1].power = MINUTE;
+        g.s.players[0].reserve[4] = 9;
+        let shots = (0..5 * HZ).filter(|_| {
+            let before = g.s.players[0].reserve[4];
+            // The finger stays on the trigger.
+            g.s.players[0].last = g.s.tick;
+            g.tick();
+            g.s.players[0].reserve[4] < before
+        });
+        assert_eq!(shots.count(), 5);
     }
     #[test]
     fn crawl_to_medkit() {
