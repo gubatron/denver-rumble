@@ -34,11 +34,12 @@ fn shout(text: &str, streak: u32) {
 }
 /// Who got `me`, with what, and the place it leaves them in when nobody respawns.
 fn verdict(s: &State, me: &Player) -> String {
-    let weapon = match me.hit_weapon {
-        n @ 2..=6 => WEAPONS[n as usize - 2],
-        FLAME => WEAPONS[5],
-        SAW => WEAPONS[6],
-        n if explosive(n) => "Explosion",
+    let weapon = match (me.hit_weapon, signature(me.hit_weapon)) {
+        (_, Some(m)) => m.name,
+        (n @ 2..=6, _) => WEAPONS[n as usize - 2],
+        (FLAME, _) => WEAPONS[5],
+        (SAW, _) => WEAPONS[6],
+        (n, _) if explosive(n) => "Explosion",
         _ => "",
     };
     let by = me
@@ -82,6 +83,14 @@ fn the_verdict_names_the_killer_and_the_place() {
     assert_eq!(verdict(&s, &me), "Caught outside the zone · Place 3 of 3");
     (me.killer_id, me.hit_weapon, s.hill) = (None, SAW, false);
     assert_eq!(verdict(&s, &me), "Chainsaw");
+    me.killer_id = Some(2);
+    for kind in [ROCKET, BRAIN] {
+        me.hit_weapon = kind;
+        assert_eq!(
+            verdict(&s, &me),
+            format!("By P2 · {}", signature(kind).unwrap().name)
+        );
+    }
 }
 /// Flash the edge of the screen, and an arc on the side that the hit came from.
 fn wince(from: Option<V>) {
@@ -184,9 +193,6 @@ fn chart(s: &State) -> String {
 }
 /// A line of the kill feed with each name in the color of its side.
 fn tinted(line: &str, s: &State, focus: u32) -> String {
-    let Some((by, whom)) = line.split_once("  ×  ") else {
-        return line.to_owned();
-    };
     let paint = |name: &str| match s.players.iter().find(|p| p.name == name) {
         Some(p) => {
             let k = if p.id == focus { SELF } else { tone(p.team) };
@@ -194,7 +200,14 @@ fn tinted(line: &str, s: &State, focus: u32) -> String {
         }
         None => name.to_owned(),
     };
-    format!("{} × {}", paint(by), paint(whom))
+    if let Some((by, rest)) = line.split_once("  ×  ") {
+        let whom = rest.split("  ·  ").next().unwrap();
+        format!("{} × {}{}", paint(by), paint(whom), &rest[whom.len()..])
+    } else if let Some((who, what)) = line.split_once(": ") {
+        format!("{}: {what}", paint(who))
+    } else {
+        line.to_owned()
+    }
 }
 #[test]
 fn the_feed_colors_names_by_side() {
@@ -218,6 +231,14 @@ fn the_feed_colors_names_by_side() {
         )
     );
     assert!(tinted("Me  ×  Gone", &s, 1).starts_with(&format!("<b style='color:{}'", rgb(SELF))));
+    assert_eq!(
+        tinted("Pal  ×  Foe  ·  brain-wormed", &s, 1),
+        format!("{line}  ·  brain-wormed")
+    );
+    assert_eq!(
+        tinted("Me: BRAIN PARASITES", &s, 1),
+        format!("<b style='color:{}'>Me</b>: BRAIN PARASITES", rgb(SELF))
+    );
     assert_eq!(tinted("ZONE × Me", &s, 1), "ZONE × Me");
 }
 // Test the on-screen silhouette, including elevation. The server still
@@ -708,6 +729,80 @@ fn spectator_cycles_survivors_and_handles_roster_changes() {
     s.hill = false;
     assert_eq!(follow(&s, 2, None, 0), None);
 }
+/// Count a whole volley once, even when its pieces arrive over several ticks.
+fn casts<'a>(
+    was: &'a State,
+    next: &'a State,
+    listener: &'a Player,
+) -> impl Iterator<Item = &'a Shot> {
+    next.shots.iter().enumerate().filter_map(move |(i, b)| {
+        signature(b.kind)?;
+        if b.owner != listener.id && (b.p - listener.p).len() > 24. {
+            return None;
+        }
+        let seen = was
+            .shots
+            .iter()
+            .chain(&next.shots[..i])
+            .any(|x| x.owner == b.owner && signature(x.kind).is_some());
+        (!seen).then_some(b)
+    })
+}
+
+fn landing(b: &Shot, elapsed: u32, at: V) -> Option<f32> {
+    if b.kind != ROCKET || b.time > b.after || b.after - b.time >= elapsed {
+        return None;
+    }
+    let strength = 40. * (1. - (b.end - at).len() / 34.);
+    (strength > 0.).then_some(strength)
+}
+
+#[test]
+fn a_volley_has_one_call_and_one_landing_even_across_skipped_ticks() {
+    let listener = Player {
+        id: 1,
+        ..Default::default()
+    };
+    let shot = Shot {
+        kind: BRAIN,
+        owner: 2,
+        ..Default::default()
+    };
+    let mut next = State {
+        shots: vec![shot; 8],
+        ..Default::default()
+    };
+    next.shots.push(Shot {
+        owner: 3,
+        p: V(40., 0.),
+        ..shot
+    });
+    next.shots.push(Shot {
+        owner: 1,
+        kind: FACT,
+        ..shot
+    });
+    assert_eq!(
+        casts(&State::default(), &next, &listener)
+            .map(|b| b.owner)
+            .collect::<Vec<_>>(),
+        [2, 1]
+    );
+    assert_eq!(casts(&next, &next, &listener).count(), 0);
+    let mut b = Shot {
+        kind: ROCKET,
+        after: WRECKAGE,
+        time: WRECKAGE + 1,
+        ..shot
+    };
+    assert_eq!(landing(&b, 3, V::default()), None);
+    b.time -= 2;
+    assert_eq!(landing(&b, 3, V::default()), Some(40.));
+    assert_eq!(landing(&b, 3, V(17., 0.)), Some(20.));
+    assert_eq!(landing(&b, 3, V(40., 0.)), None);
+    assert_eq!(landing(&b, 1, V::default()), None);
+}
+
 #[derive(Default)]
 struct Client {
     pick: pick::Pick,
@@ -764,6 +859,9 @@ struct Client {
     /// The connection worked once and then broke.
     dropped: bool,
     click: bool,
+    special: bool,
+    last_rack: String,
+    meter: Option<(u8, u8, bool)>,
     music: Option<music::Deck>,
     quiet: bool,
     kick: f32,
@@ -785,6 +883,10 @@ struct Client {
     last_kill: Option<u32>,
     quipped: voice::Rest,
     burned: voice::Rest,
+    /// When a move was last announced.
+    announced: voice::Rest,
+    /// When you last used your own.
+    cast_at: Option<u32>,
     announcer: Option<voice::Announcer>,
     last_hud: String,
     last_camp: String,
@@ -928,7 +1030,74 @@ impl Client {
         let n = HEROES.len() as i32;
         self.choose_hero(((i32::from(self.hero) - 1 + by).rem_euclid(n) + 1) as u8);
     }
+    fn can_cast(&self) -> bool {
+        self.id != 0
+            && self.online
+            && !self.manual
+            && self.watching.is_none()
+            && !self.keys.contains("Tab")
+            && self.stop.is_none()
+            && self.page.is_none()
+            && self.s.pause == 0
+            && !self
+                .s
+                .coop
+                .as_ref()
+                .is_some_and(|c| matches!(c.phase, Phase::Gather | Phase::Won))
+            && self.s.players.iter().any(|p| {
+                p.id == self.id
+                    && p.hero != 0
+                    && p.dead == 0
+                    && p.down == 0
+                    && !p.aboard
+                    && !p.chute
+            })
+    }
+    fn request_cast(&mut self) {
+        self.special = self.can_cast();
+    }
+    fn take_cast(&mut self) -> bool {
+        std::mem::take(&mut self.special) && self.can_cast()
+    }
+    // Keep the meter mounted across score and ammo changes so it only pops once.
+    fn show_meter(&mut self, p: Option<&Player>) {
+        let meter = p
+            .filter(|p| {
+                self.watching.is_none()
+                    && p.dead == 0
+                    && (1..=MOVES.len()).contains(&(p.hero as usize))
+            })
+            .map(|p| (p.hero, p.charge, p.act > 0));
+        if self.meter == meter {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.meter, meter);
+        let e = el("special");
+        e.set_hidden(meter.is_none());
+        if let Some((hero, charge, active)) = meter {
+            let name = MOVES[hero as usize - 1].name;
+            e.set_class_name(if active {
+                "casting"
+            } else if charge == READY {
+                "charged"
+            } else {
+                ""
+            });
+            let _ = e.style().set_property("--charge", &format!("{charge}%"));
+            let _ = e.set_attribute("aria-label", &format!("{name} {charge}%"));
+            if previous.is_none_or(|old| old.0 != hero) {
+                html(
+                    "special",
+                    &format!(
+                        "<b>Q</b>{}<span>{name}</span>",
+                        icon((MOVE + hero) as usize)
+                    ),
+                );
+            }
+        }
+    }
     fn manual(&mut self, v: bool) {
+        self.special = false;
         self.manual = v;
         self.keys.clear();
         self.fire = false;
@@ -1070,6 +1239,7 @@ impl Client {
     fn watch(&mut self, id: Option<u32>) {
         if self.watching != id {
             self.watching = id;
+            self.special = false;
             self.radar_at = 0.;
             self.prev_hp = 0;
             self.click = false;
@@ -1295,7 +1465,11 @@ impl Client {
             }
             (self.prev_streak, self.prev_power) = (p.streak, p.power);
             self.prev_deaths = p.deaths;
-            if let Some((line, text)) = news {
+            // Nothing but death talks over the name of your own move.
+            let busy = self
+                .cast_at
+                .is_some_and(|t| next.tick.checked_sub(t).is_some_and(|gap| gap < 5 * HZ / 2));
+            if let Some((line, text)) = news.filter(|_| died || !busy) {
                 if !died {
                     shout(&text, p.streak);
                 }
@@ -1329,6 +1503,19 @@ impl Client {
         }
         if focus > 0 {
             if let Some(a) = next.players.iter().find(|x| x.id == focus) {
+                for b in casts(&self.s, &next, a) {
+                    if b.owner == self.id {
+                        shout(signature(b.kind).unwrap().name, 2);
+                        self.cast_at = Some(next.tick);
+                    }
+                    // Yours is always announced, others only now and then.
+                    let mine = b.owner == self.id;
+                    if (self.announced.over(next.tick, 8 * HZ) || mine) && !self.muted {
+                        if let (Some(v), Some(ctx)) = (&mut self.announcer, &self.audio) {
+                            v.say(ctx, voice::cast(b.kind - MOVE));
+                        }
+                    }
+                }
                 // Armor can take a whole hit, which still has to be felt.
                 let hit = a.hurt > self.s.tick && self.s.players.iter().any(|p| p.id == focus);
                 if a.hp < self.prev_hp || hit {
@@ -1339,15 +1526,21 @@ impl Client {
                 }
                 self.prev_hp = a.hp;
                 if next.tick != self.s.tick && !self.no_shake {
-                    for b in next.shots.iter().filter(|x| {
-                        x.kind == 7 && 14 - x.time < next.tick.saturating_sub(self.s.tick).min(14)
-                    }) {
-                        let raid = b.p.0 >= RAID_RADIUS;
-                        let proximity = (1. - (b.end - a.p).len() / 34.).max(0.);
-                        let amp = if raid {
-                            9. + 30. * proximity
+                    let elapsed = next.tick.saturating_sub(self.s.tick);
+                    for b in &next.shots {
+                        let (amp, raid) = if let Some(amp) = landing(b, elapsed, a.p) {
+                            (amp, true)
+                        } else if b.kind == 7 && 14 - b.time < elapsed.min(14) {
+                            let raid = b.p.0 >= RAID_RADIUS;
+                            let proximity = (1. - (b.end - a.p).len() / 34.).max(0.);
+                            let amp = if raid {
+                                9. + 30. * proximity
+                            } else {
+                                1.3 + 10. * proximity
+                            };
+                            (amp, raid)
                         } else {
-                            1.3 + 10. * proximity
+                            continue;
                         };
                         let t = now();
                         if amp
@@ -1629,6 +1822,7 @@ impl Client {
             html("camp", &panel);
             self.last_camp = panel;
         }
+        self.show_meter(me);
         let Some(p) = me else { return };
         let gone = s.wrecks.iter().filter(|w| w.gone()).count();
         let chart_of = Some((s.level, s.hill, gone));
@@ -1838,6 +2032,7 @@ impl Client {
             &format!("left:{}px;top:{}px", self.mouse.0, self.mouse.1),
         );
         let mut hud = String::new();
+        let mut rack = String::new();
         let over = s.coop.as_ref().filter(|c| c.phase == Phase::Won);
         if (s.pause > 0 || over.is_some()) && !el("died").class_name().is_empty() {
             el("died").set_class_name("");
@@ -2003,7 +2198,7 @@ impl Client {
             } else {
                 let _ = write!(hud, "<b>{}</b>", p.ammo[k]);
             }
-            hud.push_str("</div><div class=dock><div class=gear>");
+            hud.push_str("</div>");
             for (key, i) in RACK.iter().map(|&k| k as usize).enumerate() {
                 let (packs, kind) = match i {
                     6 => (p.ammo[6].to_string(), 4),
@@ -2023,7 +2218,7 @@ impl Client {
                     ),
                 };
                 let _ = write!(
-                    hud,
+                    rack,
                     "<div class='{}{}' data-slot={i} title='{}'><b>{}</b>{}<span>{packs}</span></div>",
                     if i == k { "active" } else { "" },
                     if p.reserve[i] == 0 && p.ammo[i] == 0 {
@@ -2036,7 +2231,6 @@ impl Client {
                     icon(kind)
                 );
             }
-            hud.push_str("</div></div>");
             let msg = if !self.online {
                 "Connection lost. Reconnecting".into()
             } else if s.pause > 0 || over.is_some() {
@@ -2224,6 +2418,10 @@ impl Client {
             }
             hud.push_str("</div></div>");
         }
+        if self.last_rack != rack {
+            html("rack", &rack);
+            self.last_rack = rack;
+        }
         if self.last_hud != hud {
             html("hud", &hud);
             self.last_hud = hud;
@@ -2238,6 +2436,7 @@ impl Client {
             let _ = ws.close();
             return;
         }
+        let special = self.take_cast();
         let key = |k: &str| self.keys.contains(k) as i32 as f32;
         let u = key("KeyD") - key("KeyA");
         let v = key("KeyS") - key("KeyW");
@@ -2255,7 +2454,7 @@ impl Client {
         let input = Input {
             aim,
             mv: unproject(V(u, v) + touch.stride()),
-            special: false,
+            special,
             fire: (self.fire || self.click || touch.firing(self.slot, now())) && !self.manual,
             slot: self.slot,
             thrust: self.keys.contains("Space") || touch.jet,
@@ -2265,6 +2464,42 @@ impl Client {
         let _ = ws.send_with_str(&serde_json::to_string(&input).unwrap());
         self.click = false;
     }
+}
+#[test]
+fn a_cast_waits_for_send_but_cannot_cross_a_menu_or_round_end() {
+    let mut a = Client {
+        id: 1,
+        online: true,
+        ..Default::default()
+    };
+    a.s.players.push(Player {
+        id: 1,
+        hero: 1,
+        ..Default::default()
+    });
+    a.request_cast();
+    a.keys.remove("KeyQ");
+    assert!(a.take_cast());
+    assert!(!a.take_cast());
+    a.request_cast();
+    a.manual = true;
+    assert!(!a.take_cast());
+    assert!(!a.can_cast());
+    a.manual = false;
+    a.s.pause = 1;
+    a.request_cast();
+    assert!(!a.special);
+    a.s.pause = 0;
+    a.s.coop = Some(Coop::default());
+    assert!(!a.can_cast());
+    a.s.coop.as_mut().unwrap().phase = Phase::Won;
+    assert!(!a.can_cast());
+    a.s.coop = None;
+    a.s.players[0].dead = 1;
+    assert!(!a.can_cast());
+    a.s.players[0].dead = 0;
+    a.watching = Some(2);
+    assert!(!a.can_cast());
 }
 /// Why the page had to start over, for the next page to say.
 const FAREWELL: &str = "denver-rumble.farewell";
@@ -2288,6 +2523,8 @@ fn lineup(picked: u8) {
     let n = (picked as usize).clamp(1, HEROES.len()) - 1;
     html("champion", HEROES[n]);
     html("tag", pick::TAGS[n]);
+    html("moveName", MOVES[n].name);
+    html("moveHint", MOVES[n].hint);
 }
 /// Leave the title screen: remember the callsign, wake the sound and ask to join.
 fn enter(a: &Rc<RefCell<Client>>, ws: &WebSocket, prefix: &str) {
@@ -2728,6 +2965,9 @@ pub fn start() -> Result<(), JsValue> {
                     "Minus" | "NumpadSubtract" if a.stop.is_some() => a.atlas.button(0.8, now()),
                     _ => {}
                 }
+                if code == "KeyQ" && !e.repeat() {
+                    a.request_cast();
+                }
                 if code == "KeyB" && !e.repeat() {
                     a.quiet = !a.quiet;
                 }
@@ -2757,6 +2997,7 @@ pub fn start() -> Result<(), JsValue> {
         a.keys.clear();
         a.fire = false;
         a.click = false;
+        a.special = false;
         a.touch.release();
     });
     if win()
@@ -2769,8 +3010,8 @@ pub fn start() -> Result<(), JsValue> {
     }
     // Runs before the page reacts to the same press.
     for id in [
-        "pad", "hud", "jet", "menu", "closer", "wider", "home", "manual", "credits", "squad",
-        "camp",
+        "pad", "hud", "rack", "special", "jet", "menu", "closer", "wider", "home", "manual",
+        "credits", "squad", "camp",
     ] {
         let b = a.clone();
         bind(&el(id), "pointerdown", move |e| {
@@ -2789,13 +3030,14 @@ pub fn start() -> Result<(), JsValue> {
                 "jet" if a.id != 0 && !a.manual => a.touch.jet = !a.touch.jet,
                 "closer" => a.zoom_by(1.2),
                 "wider" => a.zoom_by(1. / 1.2),
-                "pad" | "hud" => a.press(&e),
+                "pad" | "hud" | "rack" => a.press(&e),
+                "special" => a.request_cast(),
                 _ => {}
             }
         });
     }
     // Otherwise a long press selects text, and a double tap zooms the page.
-    for id in ["pad", "hud", "jet", "closer", "wider"] {
+    for id in ["pad", "hud", "rack", "special", "jet", "closer", "wider"] {
         bind(&el(id), "touchstart", |e| e.prevent_default());
     }
     let b = a.clone();
@@ -2892,7 +3134,7 @@ pub fn start() -> Result<(), JsValue> {
     *frame.borrow_mut() = Some(Closure::new(move || {
         let mut a = a.borrow_mut();
         a.frame(&mut render, &canvas);
-        if now() - a.last >= 0.029 || a.click || a.touch.waiting() {
+        if now() - a.last >= 0.029 || a.click || a.special || a.touch.waiting() {
             a.send(&socket.borrow());
             a.last = now();
         }
