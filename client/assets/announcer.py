@@ -1,6 +1,7 @@
 """Record the announcer into web/voice: kill streaks, and the jokes in quips.txt and deaths.txt.
 
-The voices are synthetic and described in words, not cloned from anyone. The model is
+The voices are synthetic and described in words, not cloned from anyone. Only faaah.mp3 is
+not made here: it is the sound of the meme. The model is
 Qwen3-TTS VoiceDesign (Apache 2.0). Needs mlx-audio and ffmpeg:
 
     python client/assets/announcer.py [model path] [line ...]
@@ -29,10 +30,6 @@ HECKLER = (
     "A goofy, cocky young man heckling a friend, gleefully mocking him. He shouts one single word, "
     "stretching the vowel for a very long time, rising in pitch, loud and gloating, delighted with himself."
 )
-DOOMED = (
-    "A loud, deep-voiced man yelling one single stretched-out word in absurd despair, like a cartoon character who "
-    "just lost everything. Full volume from the very first instant, long held open 'ah' vowel, slightly falling in pitch at the end."
-)
 NEWSREEL = (
     "A fast-talking 1940s American newsreel narrator, a middle-aged man with a crisp, nasal, theatrical mid-Atlantic accent. "
     "Bright, brassy, breathless and hugely enthusiastic, punching every headline and rising to a triumphant finish."
@@ -51,7 +48,6 @@ LINES = {
     "unstoppable": (1, "UNSTOPPABLE! Ha ha haaa!"),
     "invincible": (6, "INVINCIBLLLE!"),
     "burn": (5, "BURRRRRRRRN!"),
-    "faaah": (6, "Faaaaaaaahhhhhhhh!"),
 }
 # One joke per line, also shown on the death banner. SEEDS picks the take of each, in order.
 SEEDS = [1, 3, 3, 4, 1, 5, 2, 4, 6, 4, 1, 2, 4, 3, 3, 1, 3, 3, 2, 3, 2, 1, 3, 3, 9, 6, 10, 6]
@@ -71,7 +67,7 @@ LINES |= {
     "paper5": (2, "Science is back! Two plus two, still four!"),
     "paper6": (4, "Denver is free! And the airport? Still under construction!"),
 }
-OTHERS = {f"paper{n}": NEWSREEL for n in range(1, 7)} | {"burn": HECKLER, "faaah": DOOMED} | {f"quick{n}": COMEDIAN for n in range(1, 7)} | {f"death{n}": COMEDIAN for n in range(25, 29)}
+OTHERS = {f"paper{n}": NEWSREEL for n in range(1, 7)} | {"burn": HECKLER} | {f"quick{n}": COMEDIAN for n in range(1, 7)} | {f"death{n}": COMEDIAN for n in range(25, 29)}
 # Trim silence, pitch the voice down to a giant's, add weight, grit and a stadium echo, then level every line the same.
 FINISH = (
     "silenceremove=start_periods=1:start_threshold=-42dB,areverse,"
@@ -80,10 +76,6 @@ FINISH = (
     "bass=g=5:f=130,treble=g=3:f=3500,acompressor=threshold=-20dB:ratio=5:attack=3:release=80,"
     "apad=pad_dur=0.4,aecho=0.85:0.75:70|150|290:0.28|0.18|0.10,"
     "loudnorm=I=-13:TP=-1.5:LRA=7"
-)
-# The shout over your own death rings across a canyon instead.
-CANYON = FINISH.replace("pad_dur=0.4", "pad_dur=1.7").replace(
-    "aecho=0.85:0.75:70|150|290:0.28|0.18|0.10", "aecho=0.8:0.8:90|330|660|990|1320:0.25|0.55|0.36|0.22|0.12"
 )
 # An old cinema: no lows, no highs, a little too loud for the film.
 CINEMA = (
@@ -107,7 +99,7 @@ def main():
                 w.setparams((1, 2, model.sample_rate, 0, "NONE", ""))
                 w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
             subprocess.run(
-                ["ffmpeg", "-y", "-v", "error", "-i", raw.name, "-af", CINEMA if name.startswith("paper") else CANYON if name == "faaah" else FINISH, "-ar", "44100", "-ac", "1",
+                ["ffmpeg", "-y", "-v", "error", "-i", raw.name, "-af", CINEMA if name.startswith("paper") else FINISH, "-ar", "44100", "-ac", "1",
                  "-b:a", "96k", str(out / f"{name}.mp3")],
                 check=True,
             )
