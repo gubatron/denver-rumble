@@ -31,6 +31,30 @@ pub const C: f32 = 0.656;
 pub fn screen(d: V, h: f32) -> V {
     V(d.0 * 0.8 + d.1 * 0.6, (-d.0 * 0.6 + d.1 * 0.8) * S - h * C)
 }
+/// How far the nearest or farthest bit of this fighter is from the plane in focus,
+/// `focus` above the middle of the picture.
+fn reach(p: &Player, cam: V, focus: f32) -> f32 {
+    let f = p.role.figure();
+    let away = (p.p - cam).dot(V(-0.6, 0.8)) * C + (p.height - focus) * S;
+    let wide = f.bulk * 0.9 * C;
+    // Some swing things well above their heads.
+    (away - wide)
+        .abs()
+        .max((away + wide + f.tall * 1.6 * S).abs())
+}
+#[test]
+fn the_lens_reaches_all_of_a_boss() {
+    let boss = Player {
+        role: Role::Boss(Level::Underground),
+        ..Default::default()
+    };
+    let tall = boss.role.figure().tall;
+    assert!(reach(&boss, V(0., 0.), 1.) >= (tall - 1.) * S);
+    // Up the screen is farther away, wherever the camera is.
+    assert!(reach(&boss, V(3., -4.), 1.) != reach(&boss, V(-3., 4.), 1.));
+    let small = Player::default();
+    assert!(reach(&small, V(0., 0.), 1.) < reach(&boss, V(0., 0.), 1.) * 0.6);
+}
 pub fn unproject(d: V) -> V {
     V(d.0 * 0.8 - d.1 * 0.6 / S, d.0 * 0.6 + d.1 * 0.8 / S)
 }
@@ -465,6 +489,8 @@ pub struct Render {
     level: Option<(Level, bool, usize)>,
     env: Env,
     fixed: Vec<Light>,
+    /// How far from the plane in focus things must stay sharp, and when that was worked out.
+    deep: (f32, f32),
     pools: Pools,
     count: usize,
     walls: Vec<Cover>,
@@ -568,6 +594,7 @@ impl Render {
             level: None,
             env: Env::of(Level::Mall),
             fixed: vec![],
+            deep: (0., 0.),
             pools: Pools::default(),
             count: 0,
             walls: vec![],
@@ -825,6 +852,16 @@ impl Render {
             .iter()
             .find(|p| p.id == id)
             .map_or(if id == 0 { 3. } else { 1. }, |p| p.height + 1.);
+        // Bosses are far taller than the players the lens looks at.
+        let deep = s
+            .players
+            .iter()
+            .filter(|p| matches!(p.role, Role::Boss(_) | Role::Elite(_)))
+            .filter(|p| visible(p.p, p.role.figure().tall))
+            .map(|p| reach(p, cam, focus))
+            .fold(0., f32::max);
+        let ease = 1. - (-(t - self.deep.1).clamp(0., 0.1) * 6.).exp();
+        self.deep = (self.deep.0 + (deep - self.deep.0) * ease, t);
         let view = View {
             cam,
             span,
@@ -839,6 +876,7 @@ impl Render {
             env: &self.env,
             lights: &lights,
             focus,
+            deep: self.deep.0,
             studio: false,
         };
         self.gpu.frame(&view, m, puffs, marks, &self.pools);

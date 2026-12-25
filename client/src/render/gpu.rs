@@ -341,6 +341,8 @@ pub(super) struct View<'a> {
     pub lights: &'a [Light],
     /// Height above the ground that the lens focuses on.
     pub focus: f32,
+    /// Everything this close to that plane is sharp, however far the camera is zoomed in.
+    pub deep: f32,
     /// A single figure up close: sharp everywhere, with finer shadows.
     pub studio: bool,
 }
@@ -675,7 +677,8 @@ impl Gpu {
         g.use_program(Some(&p.0));
         // The ground recedes by .656/.755 of a unit per unit up the screen.
         let edge = v.span.1 * 0.5 * C / S;
-        g.uniform3f(p.at("focus"), v.focus * S, edge * 0.52, edge * 0.8);
+        let sharp = (edge * 0.52).max(v.deep);
+        g.uniform3f(p.at("focus"), v.focus * S, sharp, edge * 0.8);
         g.uniform1f(
             p.at("radius"),
             if self.full && !v.studio {
@@ -779,6 +782,7 @@ fn sun_view_keeps_the_screen_inside_the_shadow_map() {
             env: &env,
             lights: &[],
             focus: 0.,
+            deep: 0.,
             studio: false,
         };
         let m = sun_view(&v);
