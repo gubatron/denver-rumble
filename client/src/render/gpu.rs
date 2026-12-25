@@ -187,6 +187,8 @@ struct Crowd {
     buffer: WebGlBuffer,
     /// Model, sculpted part, first instance and how many.
     spans: Vec<(Model, u16, i32, i32)>,
+    /// What to draw in which order: sculpted part, model and place in the list.
+    order: Vec<u64>,
 }
 impl Crowd {
     fn new(g: &Gl, models: &WebGlBuffer) -> Self {
@@ -202,14 +204,23 @@ impl Crowd {
             models: models.clone(),
             buffer: g.create_buffer().unwrap(),
             spans: vec![],
+            order: vec![],
         }
     }
-    fn send(&mut self, g: &Gl, instances: &mut [Instance], scratch: &mut Vec<f32>) {
-        instances.sort_unstable_by_key(|i| (i.clay, i.model as usize));
+    fn send(&mut self, g: &Gl, instances: &[Instance], scratch: &mut Vec<f32>) {
+        // Sort small keys, not the instances: those are ten times as big.
+        self.order.clear();
+        self.order.extend(
+            (0u64..)
+                .zip(instances)
+                .map(|(n, i)| u64::from(i.clay) << 48 | (i.model as u64) << 32 | n),
+        );
+        self.order.sort_unstable();
         scratch.clear();
         self.spans.clear();
-        for (n, i) in instances.iter().enumerate() {
-            scratch.extend(i.data);
+        for (n, key) in self.order.iter().enumerate() {
+            let i = &instances[*key as u32 as usize];
+            scratch.extend_from_slice(&i.data);
             match self.spans.last_mut() {
                 Some(s) if s.0 == i.model && s.1 == i.clay => s.3 += 1,
                 _ => self.spans.push((i.model, i.clay, n as i32, 1)),
@@ -555,7 +566,7 @@ impl Gpu {
         }
         self.cast.ready(&g, &mut m.1);
         self.dyns.send(&g, m);
-        self.crowd.send(&g, &mut m.1, &mut self.scratch);
+        self.crowd.send(&g, &m.1, &mut self.scratch);
         self.puffs.send(&g, puffs);
         self.traced.0.send(&g, marks);
         self.traced.1.send(&g, &mut marks.1, &mut self.scratch);
