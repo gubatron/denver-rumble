@@ -718,8 +718,18 @@ impl Render {
                         _ => 0.6,
                     })
                     .fold(0., f32::max);
+                let toss = s
+                    .shots
+                    .iter()
+                    .filter(|b| b.owner == p.id && b.kind == 5)
+                    .map(|b| {
+                        let age = GRENADE.saturating_sub(b.time) as f32 + sub_tick;
+                        (1. - age / (0.45 * HZ as f32)).clamp(0., 1.)
+                    })
+                    .fold(0., f32::max);
                 let act = models::Act {
                     t,
+                    toss,
                     kick,
                     hurt,
                     star: None,
@@ -893,13 +903,21 @@ fn jet(m: &mut Mesh, at: Pt, t: f32) {
     particle(m, q, at[1] - 0.12, 0.3, 0.5, SPARK);
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Casing {
+    Bullet,
+    Shotgun,
+    /// The ring and rod out of a grenade.
+    Pin,
+}
+/// Something small that a weapon throws out. It bounces and then lies around.
 pub struct Shell {
     p: V,
     velocity: V,
     h: f32,
     up: f32,
     born: f32,
-    shotgun: bool,
+    kind: Casing,
     pub expires: f32,
 }
 impl Shell {
@@ -931,7 +949,11 @@ impl Shell {
             return;
         }
         let (q, h, spin) = self.pose(t);
-        let (len, w, color) = if self.shotgun {
+        if self.kind == Casing::Pin {
+            return models::pin(m, q, h, spin);
+        }
+        let shotgun = self.kind == Casing::Shotgun;
+        let (len, w, color) = if shotgun {
             (0.22, 0.1, 0xff3423)
         } else {
             (0.16, 0.06, 0xffc446)
@@ -949,7 +971,7 @@ impl Shell {
             q - axis * 0.23,
             y + w * 0.51,
             w * 1.1,
-            if self.shotgun { GOLD } else { 0xffeb9d },
+            if shotgun { GOLD } else { 0xffeb9d },
         );
     }
 }
@@ -957,10 +979,12 @@ pub fn eject(shells: &mut Vec<Shell>, s: &State, prev: u32, time: f32, me: u32) 
     let mut kick = false;
     let mut last = None;
     for b in &s.shots {
-        if !matches!(b.kind, 2 | 3) {
-            continue;
-        }
-        let tick = s.tick.saturating_sub(3 - b.time);
+        let fresh = match b.kind {
+            2 | 3 => 3,
+            5 => GRENADE,
+            _ => continue,
+        };
+        let tick = s.tick.saturating_sub(fresh.saturating_sub(b.time));
         if tick <= prev || last == Some((b.owner, tick)) {
             continue;
         }
@@ -972,14 +996,31 @@ pub fn eject(shells: &mut Vec<Shell>, s: &State, prev: u32, time: f32, me: u32) 
         let side = V(-f.1, f.0);
         let jitter = (tick as f32 * 13.7 + b.owner as f32 * 2.39).sin();
         let born = time + if shotgun { 0.22 } else { 0. };
-        let mut shell = Shell {
-            p: b.p + f * 0.55 + side * 0.18,
-            velocity: side * (2.7 + jitter * 0.6) - f * (1.6 - jitter),
-            h: b.start_h + 1.1,
-            up: 3.2 + jitter,
-            born,
-            shotgun,
-            expires: 0.,
+        let mut shell = if b.kind == 5 {
+            // Off to the side of the free hand, high enough to catch the eye.
+            Shell {
+                p: b.p + f * 0.35 - side * 0.45,
+                velocity: side * (-3.4 + jitter * 0.4) + f * (0.5 * jitter),
+                h: b.start_h + 1.45,
+                up: 5. + jitter * 0.5,
+                born,
+                kind: Casing::Pin,
+                expires: 0.,
+            }
+        } else {
+            Shell {
+                p: b.p + f * 0.55 + side * 0.18,
+                velocity: side * (2.7 + jitter * 0.6) - f * (1.6 - jitter),
+                h: b.start_h + 1.1,
+                up: 3.2 + jitter,
+                born,
+                kind: if shotgun {
+                    Casing::Shotgun
+                } else {
+                    Casing::Bullet
+                },
+                expires: 0.,
+            }
         };
         let impact = (shell.up * shell.up + 36. * shell.h).sqrt();
         shell.expires = born + 30. + (shell.up + impact * (1. + 2. * (0.34 + 0.34 * 0.34))) / 18.;

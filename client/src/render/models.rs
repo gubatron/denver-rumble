@@ -247,6 +247,8 @@ const SUPPLY: f32 = 0.7;
 pub(super) struct Act {
     pub t: f32,
     pub kick: f32,
+    /// From one, as a grenade leaves the hand, down to zero.
+    pub toss: f32,
     pub hurt: f32,
     /// Set for the figure on the champion screen.
     pub star: Option<(heroes::Star, Pose)>,
@@ -428,6 +430,15 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
     gun.o[2] += hips[2] - HIPS + breath;
     let mut gun = gun.pitch(loading * 0.5 - act.kick * 0.09);
     let mut grips = [[0.04, 0., -0.14], hold];
+    let toss = if p.slot == 5 {
+        act.toss * act.toss * (3. - 2. * act.toss)
+    } else {
+        0.
+    };
+    // One arm follows the grenade, the other flings the pin aside.
+    gun.o[0] += 0.24 * toss;
+    gun.o[2] += 0.3 * toss;
+    grips[1] = plus(grips[1], [-0.3 * toss, -0.62 * toss, 0.02 * toss]);
     if crawl {
         // Drag forward on the elbows, one arm at a time.
         gun = Pose::at(0.1, 0.62, 1.28).pitch(-1.45);
@@ -496,6 +507,8 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
                 heroes::flamer(m, &held, act.t, look, close);
                 heroes::tanks(m, &torso.of(body), look, close);
             }
+            // The hand is empty until it takes out the next one.
+            5 if toss > 0.05 => {}
             _ => m.model(equipped(p.slot), held, look),
         }
     }
@@ -729,6 +742,49 @@ fn topple(root: Pose, p: &Player, a: f32) -> Pose {
         // A body is thicker than a point. Rest it on its back, not inside the ground.
         o: plus(root.o, [0., 0.32 * sin, 0.]),
     }
+}
+/// A square bar between two points anywhere.
+fn rod(m: &mut Mesh, a: Pt, b: Pt, w: f32, k: u32) {
+    let pose = Pose::bone(a, b, [0.3, 0.9, 0.31]);
+    let corner = |i: usize, p: Pt| {
+        let (y, x) = (i as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
+        plus(p, times(plus(times(pose.y, x), times(pose.z, y)), w * 0.7))
+    };
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        m.quad(
+            [corner(i, a), corner(i, b), corner(j, b), corner(j, a)],
+            k,
+            1.,
+        );
+    }
+}
+/// A grenade pin, big enough to see from up here. It tumbles, then lies flat.
+pub(super) fn pin(m: &mut Mesh, q: V, h: f32, spin: f32) {
+    let steel = 0xe4ebf2;
+    let (tip, roll) = if h > 0. {
+        (spin * 0.8, spin * 0.5)
+    } else {
+        (0., 0.)
+    };
+    let pose = Pose::stand(q, h + 0.05, V(1., 0.).rot(spin))
+        .pitch(tip)
+        .roll(roll);
+    m.ring(q, 0.05, 0.17, 0.09, DARK, 10);
+    let at = |i: usize| {
+        let (y, x) = (i as f32 * std::f32::consts::TAU / 10.).sin_cos();
+        pose.point([0.16 * x, 0.16 * y, 0.])
+    };
+    for i in 0..10 {
+        rod(m, at(i), at(i + 1), 0.05, steel);
+    }
+    rod(
+        m,
+        pose.point([0.15, 0., 0.]),
+        pose.point([0.46, 0., 0.]),
+        0.055,
+        GOLD,
+    );
 }
 /// Tips of the jet nozzles, for flame particles.
 pub(super) fn nozzles(p: &Player) -> [Pt; 2] {

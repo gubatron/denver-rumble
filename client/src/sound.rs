@@ -409,7 +409,7 @@ impl Bank {
                     2..=3 => 3,
                     FLAME | SAW => 6,
                     4 => ((shot.p - shot.end).len() * 1.4) as u32 + 2,
-                    5 => 42,
+                    5 => GRENADE,
                     LOB | STRIKE | BEAM => shot.span,
                     SHOCKWAVE => SHOCKWAVE_TICKS,
                     6 => RAID_TICKS,

@@ -991,7 +991,7 @@ impl Game {
             shot.end_h = surface(&self.walls, shot.end);
             shot.time = match k {
                 4 => (range * 1.4) as u32 + 2,
-                5 => 42,
+                5 => GRENADE,
                 _ => RAID_TICKS,
             };
             self.s.shots.push(shot);

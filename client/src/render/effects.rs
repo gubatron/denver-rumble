@@ -38,7 +38,7 @@ pub(super) fn shot(
         }
         5 => {
             let r = radius(b.kind);
-            let u = b.time as f32 / 42.;
+            let u = b.time as f32 / GRENADE as f32;
             m.ring(b.end, b.end_h + 0.09, r, 0.09, 0xff3021, 56);
             m.ring(b.end, b.end_h + 0.1, r * b.time as f32 / 70., 0.08, k, 40);
             let q = b.end + (b.p - b.end) * u;
