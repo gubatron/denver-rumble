@@ -353,6 +353,109 @@ fn ready(on: bool) {
         let _ = el(id).toggle_attribute_with_force("disabled", !on);
     }
 }
+/// The closest zoom that still shows everyone who matters, for a screen that shows
+/// `view` at a zoom of one. Enemies nearby matter wherever they are, so nobody creeps
+/// up from behind. Farther away only the nearest one does, and with nobody around it
+/// helps to see far.
+fn framing(s: &State, me: &Player, view: V) -> f32 {
+    const NEAR: f32 = 16.;
+    let foes = s.players.iter().filter(|a| {
+        a.id != me.id
+            && a.dead == 0
+            && !a.aboard
+            && !a.role.is_target()
+            && (s.hill || a.team != me.team)
+    });
+    let mut nearest = (f32::MAX, WIDE);
+    let mut all = CLOSE;
+    for a in foes {
+        let far = (a.p - me.p).len();
+        let tall = if a.tough() { a.role.figure().tall } else { 1. };
+        let fits = [0., tall]
+            .map(|h| {
+                let q = screen(a.p - me.p, a.height - me.height + h);
+                // Leave room for the score, the health and the weapons.
+                (view.0 * 0.44 / q.0.abs().max(0.1)).min(view.1 * 0.38 / q.1.abs().max(0.1))
+            })
+            .into_iter()
+            .fold(CLOSE, f32::min);
+        if far < nearest.0 {
+            nearest = (far, fits);
+        }
+        // Fades in, so that someone at the edge does not make the picture jump.
+        let matters = ((NEAR + 4. - far) / 4.).clamp(0., 1.);
+        all = all.min(CLOSE + (fits - CLOSE) * matters);
+    }
+    all.min(nearest.1).clamp(WIDE, CLOSE)
+}
+/// How far the camera moves in and out by itself.
+const WIDE: f32 = 0.74;
+const CLOSE: f32 = 1.3;
+/// The zoom a moment later. Backing off is quick, because something is coming. Moving in
+/// is slow and waits a little, so the picture does not pump.
+fn breathe(now: f32, want: f32, calm: &mut f32, dt: f32) -> f32 {
+    *calm = if want > now * 1.03 { *calm + dt } else { 0. };
+    let rate = if want < now {
+        2.2
+    } else if *calm > 0.8 {
+        0.7
+    } else {
+        0.
+    };
+    now + (want - now) * (1. - (-rate * dt).exp())
+}
+#[test]
+fn the_camera_shows_whoever_is_near_even_behind() {
+    let view = V(40., 23.);
+    let me = Player {
+        id: 1,
+        ..Default::default()
+    };
+    let mut s = State::default();
+    let foe = |x: f32, y: f32| Player {
+        id: 2,
+        team: 1,
+        p: unproject(V(x, y)),
+        ..Default::default()
+    };
+    assert_eq!(framing(&s, &me, view), WIDE, "nobody around");
+    s.players = vec![me.clone(), foe(3., 1.)];
+    let duel = framing(&s, &me, view);
+    assert_eq!(duel, CLOSE);
+    // Somebody else comes up from behind.
+    s.players.push(foe(-2., 9.5));
+    let both = framing(&s, &me, view);
+    assert!(both < duel && 9.5 * both < view.1 * 0.5, "{both}");
+    s.players[2].dead = 1;
+    assert_eq!(framing(&s, &me, view), CLOSE);
+    s.players[2] = foe(2., 1.);
+    s.players[2].team = 0;
+    s.players[1] = foe(19., 0.);
+    assert!(framing(&s, &me, view) < 1., "a friend is no threat");
+    // Nothing jumps as someone walks up.
+    let mut last = None;
+    for n in 0..400 {
+        s.players[1] = foe(0., 30. - n as f32 * 0.07);
+        let z = framing(&s, &me, view);
+        assert!(last.is_none_or(|l: f32| (z - l).abs() < 0.05), "{n}");
+        last = Some(z);
+    }
+}
+#[test]
+fn the_camera_backs_off_faster_than_it_moves_in() {
+    let (mut out, mut into, mut calm) = (CLOSE, WIDE, 0.);
+    for _ in 0..30 {
+        out = breathe(out, WIDE, &mut calm, 1. / 30.);
+    }
+    for _ in 0..30 {
+        into = breathe(into, CLOSE, &mut calm, 1. / 30.);
+    }
+    assert!(CLOSE - out > 4. * (into - WIDE));
+    for _ in 0..300 {
+        into = breathe(into, CLOSE, &mut calm, 1. / 30.);
+    }
+    assert!(CLOSE - into < 0.05);
+}
 /// How far up the screen to look so that a boss close by is not behind the score.
 /// Never so far that the player loses sight of what is below. Up is negative.
 fn lean(s: &State, me: &Player, tall: f32) -> f32 {
@@ -617,6 +720,8 @@ struct Client {
     swapped: f32,
     /// How far the camera has moved up to show a boss, and when.
     leaned: (f32, f32),
+    /// The zoom the camera chose by itself, and how long it has wanted to move in.
+    auto: (f32, f32),
     /// The champion to play, from `HEROES`, counted from one.
     hero: u8,
     muted: bool,
@@ -1389,8 +1494,10 @@ impl Client {
         };
         let span = if let Some(a) = me.filter(|a| a.aboard || a.chute) {
             close / (1. + a.height * 0.086)
-        } else if me.is_some() {
-            close * self.zoom
+        } else if let Some(p) = me {
+            let want = framing(&s, p, self.wh * (1. / close));
+            self.auto.0 = breathe(self.auto.0, want, &mut self.auto.1, dt.clamp(0., 0.1));
+            close * self.auto.0 * self.zoom
         } else if let Some(b) = render::scene(s.level, s.hill) {
             (h / b.reach).min(w / (b.reach * 1.3))
         } else if matches!(s.level, Level::Mall | Level::MeowWolf) {
@@ -2234,6 +2341,7 @@ pub fn start() -> Result<(), JsValue> {
         wheeled: (0., 0.),
         swapped: 0.,
         leaned: (0., 0.),
+        auto: (1., 0.),
         hero: 1,
         slot: 2,
         ..Default::default()
@@ -2512,7 +2620,18 @@ pub fn start() -> Result<(), JsValue> {
         let e = e.unchecked_into::<WheelEvent>();
         let mut c = b.borrow_mut();
         if c.id != 0 && !c.manual && c.stop.is_none() && !e.ctrl_key() {
-            c.scroll(notch(&e));
+            if e.shift_key() {
+                // Some systems turn the wheel sideways while Shift is down.
+                let by = if e.delta_y() == 0. {
+                    e.delta_x()
+                } else {
+                    e.delta_y()
+                } as f32;
+                let pixels = if e.delta_mode() == 0 { 1. } else { 33. };
+                c.zoom_by((-(by * pixels).clamp(-120., 120.) * 0.0012).exp());
+            } else {
+                c.scroll(notch(&e));
+            }
         }
     });
     for (id, pressed) in [("keydown", true), ("keyup", false)] {
@@ -2585,8 +2704,6 @@ pub fn start() -> Result<(), JsValue> {
                 match code.as_str() {
                     "Equal" | "NumpadAdd" if a.stop.is_some() => a.atlas.button(1.25, now()),
                     "Minus" | "NumpadSubtract" if a.stop.is_some() => a.atlas.button(0.8, now()),
-                    "Equal" | "NumpadAdd" => a.zoom_by(1.1),
-                    "Minus" | "NumpadSubtract" => a.zoom_by(1. / 1.1),
                     _ => {}
                 }
                 if code == "KeyB" && !e.repeat() {
