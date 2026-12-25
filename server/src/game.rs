@@ -711,7 +711,8 @@ impl Game {
             self.kill(i, by);
             return;
         }
-        let used = p.armor.min(amount * 2 / 3);
+        // Armor is a second layer of health: all of it goes before any health does.
+        let used = p.armor.min(amount);
         p.armor -= used;
         p.hp -= amount - used;
         // In the campaign players always go down first, and enemies never do.
@@ -719,7 +720,7 @@ impl Game {
         let falls = if squad {
             !p.bot && p.hp <= 0
         } else {
-            limb && p.hp <= 23
+            limb && used < amount && p.hp <= 23
         };
         if falls && p.down == 0 {
             p.flying = false;
@@ -2501,11 +2502,25 @@ mod tests {
         let mut g = trio();
         g.s.players[0].armor = 100;
         g.damage(0, 2, 1, 30, false, V(1., 0.), 2);
-        assert_eq!(g.s.players[0].hp, 90);
+        assert_eq!((g.s.players[0].hp, g.s.players[0].armor), (100, 70));
         assert!(wall(&g.walls, V(0., 0.), V(0., -1.), 30.) < 20.);
         g.s.players[0].p = g.s.drops.iter().find(|d| d.kind == 4).unwrap().p;
         g.tick();
         assert_eq!(g.s.players[0].ammo[6], 1);
+    }
+    #[test]
+    fn armor_is_used_up_before_any_health() {
+        for weapon in [2, 3, 4, 7, FLAME] {
+            let mut g = trio();
+            (g.s.players[0].hp, g.s.players[0].armor) = (20, 50);
+            g.damage(0, 2, 1, 50, true, V(1., 0.), weapon);
+            let a = &g.s.players[0];
+            assert_eq!((a.hp, a.armor, a.down, a.dead), (20, 0, 0, 0), "{weapon}");
+            // What the last of the armor cannot take goes through.
+            (g.s.players[0].hp, g.s.players[0].armor) = (100, 10);
+            g.damage(0, 2, 1, 30, false, V(1., 0.), weapon);
+            assert_eq!((g.s.players[0].hp, g.s.players[0].armor), (80, 0));
+        }
     }
     #[test]
     fn denver_spawns_supplies_and_rotation() {
