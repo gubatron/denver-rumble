@@ -95,7 +95,12 @@ pub const LION: u8 = 6;
 pub fn explosive(weapon: u8) -> bool {
     (4..FLAME).contains(&weapon)
 }
-pub const STAMINA: u32 = 5 * HZ * 2;
+/// Seven and a half seconds of sprinting, or ten of getting it back.
+pub const STAMINA: u32 = 30 * HZ;
+pub const RUN: u32 = 4;
+pub const REST: u32 = 3;
+/// How long a grenade is in the air.
+pub const GRENADE: u32 = 42;
 /// Health below this uses up a medkit.
 pub const HURT: i32 = 50;
 pub const RESPAWN: u32 = 2 * HZ;

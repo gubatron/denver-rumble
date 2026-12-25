@@ -1376,7 +1376,7 @@ impl Game {
             }
         }
         let grounded = !a.flying && a.height == floor;
-        let wants_run = grounded && cmd.sprint && a.down == 0 && !a.exhausted && a.stamina >= 2;
+        let wants_run = grounded && cmd.sprint && a.down == 0 && !a.exhausted && a.stamina >= RUN;
         let pace = if a.down > 0 {
             1.35
         } else if a.speed > 0 {
@@ -1408,16 +1408,16 @@ impl Game {
         a.moving = (a.p - pos).len() > 0.001;
         a.sprinting = wants_run && a.moving;
         if a.sprinting {
-            a.stamina = a.stamina.saturating_sub(2);
+            a.stamina = a.stamina.saturating_sub(RUN);
             a.rest = HZ;
-            if a.stamina < 2 {
+            if a.stamina < RUN {
                 a.stamina = 0;
                 a.exhausted = true;
             }
         } else if a.rest > 0 {
             a.rest -= 1;
         } else {
-            a.stamina = (a.stamina + 1).min(STAMINA);
+            a.stamina = (a.stamina + REST).min(STAMINA);
             if a.stamina >= STAMINA / 3 {
                 a.exhausted = false;
             }
@@ -2593,7 +2593,8 @@ mod tests {
     #[test]
     fn sprint_and_recovery() {
         let mut g = trio();
-        for i in 0..150 {
+        for i in 0..STAMINA / RUN {
+            assert!(!g.s.players[0].exhausted);
             let direction = if i % 2 == 0 { 1. } else { -1. };
             g.input(
                 1,
@@ -2623,7 +2624,7 @@ mod tests {
             g.tick()
         }
         assert_eq!(g.s.players[0].stamina, 0);
-        for _ in 0..STAMINA {
+        for _ in 0..10 * HZ {
             g.tick()
         }
         assert_eq!(g.s.players[0].stamina, STAMINA);
