@@ -83,10 +83,10 @@ pub const BURN: u32 = 4 * HZ;
 /// Looks to choose from. Zero is plain armor.
 pub const HEROES: [&str; 6] = [
     "Rocket Baron",
-    "The Gadfly",
-    "Kettlebell",
-    "Fast Facts",
-    "Professor Lobster",
+    "Glad Sad",
+    "Joe Brogan",
+    "Ben Sharpiro",
+    "Jordan Lobsterson",
     "El León",
 ];
 /// The one in `HEROES`, counted from one, who starts with a chainsaw in hand.

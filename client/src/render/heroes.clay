@@ -92,7 +92,7 @@ part 1 BROW
 piece hair 4a3323 cell=.01
 &line .008 .003 0 .03 .39 0 .075 .405 0 .125 .388 on=.004 fat=.008
 
-# --- The Gadfly: laughs first, argues later, under a honey badger's hood ------
+# --- Glad Sad: laughs first, argues later, under a honey badger's hood ------
 let n 2
 let skin c98f66
 let iris 4a2a16
@@ -165,7 +165,7 @@ part 2 BROW
 piece hair 1d1816 cell=.01
 &line .012 .004 0 .028 .412 0 .08 .432 0 .135 .408 on=.005 fat=.01
 
-# --- Kettlebell: a bald dome on a neck like a tree, permanently amazed --------
+# --- Joe Brogan: a bald dome on a neck like a tree, permanently amazed --------
 let n 3
 let skin d79a72
 let iris 6f8f9c
@@ -227,7 +227,7 @@ part 3 BROW
 piece hair 3a2a20 cell=.01
 &line .008 .003 0 .035 .432 0 .08 .452 0 .13 .425 on=.004 fat=.008
 
-# --- Fast Facts: eyebrows that have already won the debate --------------------
+# --- Ben Sharpiro: eyebrows that have already won the debate --------------------
 let n 4
 let skin e2ad88
 let iris 3a2114
@@ -282,7 +282,7 @@ part 4 BROW
 piece hair 1a1210 cell=.01
 &line .013 .005 0 .022 .375 0 .07 .407 0 .125 .412 on=.006 fat=.007
 
-# --- Professor Lobster: gaunt, silver and deeply disappointed in your room ----
+# --- Jordan Lobsterson: gaunt, silver and deeply disappointed in your room ----
 let n 5
 let skin dfae93
 let iris 5f97b8
@@ -553,7 +553,7 @@ cap .08 0 .03 .2 0 .03 .078 .072 k=.01
 piece paint team cell=.02
 ring .225 0 0 .08 .016 rot=90,0,0
 
-# --- The Gadfly: honey badger from ears to claws ------------------------------
+# --- Glad Sad: honey badger from ears to claws ------------------------------
 let n 2
 let suit 1d1b20
 let legs 1d1b20
@@ -616,7 +616,7 @@ piece metal ffd45a cell=.016
 ring .225 0 0 .08 .014 rot=90,0,0
 
 
-# --- Kettlebell: gym first, armor never ---------------------------------------
+# --- Joe Brogan: gym first, armor never ---------------------------------------
 let n 3
 let suit d79a72
 let legs 202126
@@ -704,7 +704,7 @@ piece cloth team cell=.022
 line .034 .05 .2 -.17 .33 .21 -.17 .46 .17 -.18 .62 .04 -.2 .765 -.12 -.14 .82 -.2 0 .82 -.12 .14 .82 .04 .2 .765 .17 .18 .62 .21 .17 .46 .2 .17 .33 k=.02
 comb .2 .2 .95 140 .002
 
-# --- Fast Facts: a hero in a suit and tie -------------------------------------
+# --- Ben Sharpiro: a hero in a suit and tie -------------------------------------
 let n 4
 let suit 1d3a7c
 let legs 1d3a7c
@@ -759,7 +759,7 @@ piece paint ffd23c cell=.014
 &line .012 .004 -.02 .085 .01 -.12 .11 .055 -.22 .13 .1 k=.012 fat=.016
 &line .012 .004 -.02 .085 -.01 -.11 .11 .01 -.19 .13 .035 k=.012 fat=.014
 
-# --- Professor Lobster: tweed, tidy and armored like a crustacean -------------
+# --- Jordan Lobsterson: tweed, tidy and armored like a crustacean -------------
 let n 5
 let suit 5a4a3c
 let legs 3a3440

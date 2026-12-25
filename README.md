@@ -137,7 +137,7 @@ Kills decide the winner. If tied, more revives wins. Equal kills and revives mea
 
 ## Effects
 
-Pick one of six champions before you join: Rocket Baron, The Gadfly, Kettlebell, Fast Facts, Professor Lobster or El León. They play the same, except that El León starts with a chainsaw in hand. Capes, shoulder rims and jet packs show the team color. Bots wear them too.
+Pick one of six champions before you join: Rocket Baron, Glad Sad, Joe Brogan, Ben Sharpiro, Jordan Lobsterson or El León. They play the same, except that El León starts with a chainsaw in hand. Capes, shoulder rims and jet packs show the team color. Bots wear them too.
 
 The flamethrower reaches 8.5 units. A touch deals 7 damage, then whoever it hit burns for four more seconds and loses 36 HP. Armor absorbs up to two thirds of each of those hits. A tank lasts eight seconds of fire, shown on the fuel gauge, which blinks when a quarter is left. When it is empty you switch weapons. You start with one tank, and each fuel can adds another. The chainsaw needs no ammo and reaches 3.4 units. It kills at once whatever the armor, in one of four ways, and the cut takes a moment. Bosses, their lieutenants and objectives lose 22 HP per bite instead. Neither gets through walls, spawn protection or invincibility.
 
