@@ -337,6 +337,9 @@ fn fighter(
             24,
         );
     }
+    if p.charge == READY && p.dead == 0 && p.down == 0 && p.hero > 0 {
+        heroes::ready(m, p, act.t);
+    }
     let start = m.mark();
     models::operator(m, p, gait, act);
     marks.trace(m, start, p, me);
@@ -661,7 +664,7 @@ impl Render {
             for b in &stains[self.count..settled] {
                 let mesh = &mut self.pools.mesh;
                 impact::paint(mesh, b, 2., &self.walls);
-                if b.point_blank || b.weapon >= 4 {
+                if b.point_blank || explosive(b.weapon) {
                     impact::scatter(mesh, b, 2., &self.walls);
                 }
                 let end = mesh.0.len();
@@ -761,6 +764,11 @@ impl Render {
                     kick,
                     hurt,
                     star: None,
+                    bell: s
+                        .shots
+                        .iter()
+                        .find(|b| b.kind == KETTLEBELL && b.owner == p.id && p.dead == 0)
+                        .map(|b| b.size),
                 };
                 if p.burn > 0 {
                     effects::burning(puffs, p, t);
@@ -793,7 +801,7 @@ impl Render {
         }
         for b in &s.shots {
             if signature(b.kind).is_some() {
-                if visible(b.p, 14.) || visible(b.end, 14.) {
+                if visible(b.end, b.size + 5.) || (b.kind != ROCKET && visible(b.p, b.size + 5.)) {
                     let by = s.players.iter().find(|p| p.id == b.owner);
                     moves::draw(m, puffs, b, by, sub_tick, t);
                 }

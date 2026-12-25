@@ -52,12 +52,12 @@ pub(super) fn paint(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
     }
     let blast = b.point_blank || explosive(b.weapon);
     let axis = if b.dir.len() > 0.01 { b.dir } else { V(1., 0.) };
-    let size = if blast {
-        1.15
-    } else if matches!(b.weapon, 3 | SAW) {
-        0.94
+    let (size, count) = if blast {
+        (1.15, 24)
+    } else if matches!(b.weapon, 3 | SAW) || signature(b.weapon).is_some() {
+        (0.94, 16)
     } else {
-        0.68
+        (0.68, 10)
     };
     let grow = (age * 1.45).min(1.).sqrt() * size;
     let center = b.p + axis * if blast { 0.25 } else { 0.67 };
@@ -70,19 +70,14 @@ pub(super) fn paint(m: &mut Mesh, b: &Stain, age: f32, walls: &[Cover]) {
         grow * (0.47 + noise(b, 19) * 0.45),
         17,
     );
-    let count = if blast {
-        24
-    } else if matches!(b.weapon, 3 | SAW) {
-        16
-    } else {
-        10
-    };
     for j in 0..count {
         let seed = 4 * j + 55;
         let angle = (noise(b, seed) - 0.5)
             * match b.weapon {
                 3 => 1.85,
-                4..=6 => 6.28,
+                4..=6 | ROCKET | BRAIN | AFUERA => std::f32::consts::TAU,
+                KETTLEBELL | LOBSTER => 2.6,
+                FACT => 0.72,
                 _ => 1.12,
             };
         let d = axis.rot(angle);

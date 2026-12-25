@@ -59,6 +59,20 @@ pub(super) fn wear(m: &mut Mesh, who: &Player, part: Model, p: &Pose, act: &Act,
                     put("LID", shut);
                 }
             }
+            // The sculpt has a fixed mouth. Give the fact stream a hinged lower jaw.
+            if who.hero == FACT - MOVE && who.act > 0 && who.dead == 0 {
+                let gape = 0.5 + 0.5 * (act.t * 8. * std::f32::consts::TAU).sin();
+                let jaw = p.of(Pose::at(0.045, 0., 0.14)).pitch(0.82 * gape);
+                slab(
+                    m,
+                    p,
+                    [0.202, 0., 0.15 - 0.045 * gape],
+                    [0.044, 0.126, 0.045 + 0.09 * gape],
+                    0x4a1210,
+                );
+                slab(m, &jaw, [0.096, 0., -0.044], [0.163, 0.16, 0.086], 0xe2ad88);
+                slab(m, &jaw, [0.158, 0., 0.002], [0.05, 0.126, 0.025], 0xfff9e4);
+            }
         }
         Model::THIGH => put("THIGH", *p),
         Model::SHIN => put("SHIN", *p),
@@ -133,6 +147,28 @@ const SETS: [[u32; 4]; 6] = [
     [0x8a2430, 0x4c121c, 0xffb45a, 0x6a8aff],
     [0xb07a14, 0x64400c, 0xffd83c, 0xff5a2a],
 ];
+pub(super) fn ready(m: &mut Mesh, p: &Player, t: f32) {
+    let color = SETS[(p.hero as usize - 1).min(5)][2];
+    m.glow(|m| {
+        for i in 0..4 {
+            let u = (t * 1.6 + i as f32 * 0.25).fract();
+            let q = p.p + V(0.76, 0.).rot(t * 3. + i as f32 * 2.4);
+            let h = p.height + 0.5 + u * 1.85;
+            let w = 0.12 * (u * std::f32::consts::PI).sin();
+            let a = V(0.8, 0.6) * w;
+            m.quad(
+                [
+                    pt(q - a, h),
+                    pt(q, h + w * 2.),
+                    pt(q + a, h),
+                    pt(q, h - w * 2.),
+                ],
+                color,
+                1.,
+            );
+        }
+    });
+}
 /// Puts the figure on its stage and returns the camera and the light.
 pub(super) fn pose(m: &mut Mesh, star: &Star, wh: V, t: f32) -> (View<'static>, Env) {
     static NONE: std::sync::OnceLock<Env> = std::sync::OnceLock::new();

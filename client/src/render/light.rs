@@ -173,6 +173,31 @@ pub(super) fn fight(s: &State, sub_tick: f32, time: f32) -> Vec<Light> {
     for b in &s.shots {
         let dir = (b.end - b.p).unit();
         match b.kind {
+            ROCKET => {
+                let left = moves::descent(b, sub_tick);
+                let flash = if left > 0. {
+                    0.
+                } else {
+                    (1. + left * 3.).max(0.)
+                };
+                out.push(light(
+                    b.end,
+                    b.end_h + 2. + left.max(0.) * 4.,
+                    14. + flash * 8.,
+                    0xff7723,
+                    55. + flash * 240.,
+                ));
+            }
+            KETTLEBELL | AFUERA | FACT => {
+                let (q, h) = moves::position(b, sub_tick);
+                let (q, k, power) = match b.kind {
+                    KETTLEBELL => (q + moves::swing(time) * (b.size - 1.31), tone(b.team), 25.),
+                    AFUERA => (q, 0x258bff, 62.),
+                    _ if b.style.is_multiple_of(4) => (q, tone(b.team), 7.),
+                    _ => continue,
+                };
+                out.push(light(q, h + 1.85, 5., k, power));
+            }
             7 => {
                 let u = ((14. - b.time as f32 + sub_tick) / 14.).clamp(0., 1.);
                 let big = b.p.0 >= RAID_RADIUS;

@@ -247,6 +247,7 @@ const SUPPLY: f32 = 0.7;
 pub(super) struct Act {
     pub t: f32,
     pub kick: f32,
+    pub bell: Option<f32>,
     /// From one, as a grenade leaves the hand, down to zero.
     pub toss: f32,
     pub hurt: f32,
@@ -274,12 +275,29 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
     };
     let mut root = match &act.star {
         Some((_, root)) => root.grow(size),
-        None => Pose::stand(p.p, p.height, p.dir).grow(size),
+        None => Pose::stand(
+            p.p,
+            p.height,
+            act.bell.map_or(p.dir, |_| moves::swing(act.t)),
+        )
+        .grow(size),
     };
     if p.dead > 0 {
         // Topple about the feet, away from the impact.
         let age = (RESPAWN - p.dead.min(RESPAWN)) as f32 / HZ as f32;
-        let u = (age / 0.46).min(1.);
+        let seconds = match p.hit_weapon {
+            KETTLEBELL => 0.22,
+            FACT => 0.31,
+            LOBSTER => 0.26,
+            _ => 0.46,
+        };
+        let u = (age / seconds).min(1.);
+        if p.hit_weapon == KETTLEBELL {
+            root.o[1] += 1.4 * (std::f32::consts::PI * u).sin();
+        }
+        if p.hit_weapon == LOBSTER {
+            root.z = times(root.z, 1. - 0.63 * u);
+        }
         if cut_of(p).is_none() {
             root = topple(root, p, u * u * std::f32::consts::FRAC_PI_2);
         }
@@ -300,12 +318,24 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
     };
     let hips = [0., 0., HIPS - 0.035 * pace + bounce];
     // The torso leans into the run and turns side-on behind the weapon.
-    let lean = if crawl { 0. } else { 0.07 + 0.2 * pace * way.0 };
+    let lean = if act.bell.is_some() {
+        -0.55
+    } else if crawl {
+        0.
+    } else {
+        0.07 + 0.2 * pace * way.0
+    };
     let body = Pose {
         o: hips,
         ..Pose::HOME
     }
-    .yaw(if crawl { 0. } else { 0.42 } + 0.09 * phase.sin() * pace)
+    .yaw(
+        if crawl || act.bell.is_some() {
+            0.
+        } else {
+            0.42
+        } + 0.09 * phase.sin() * pace,
+    )
     .pitch(lean)
     .roll(-0.12 * pace * way.1);
     let level = p.role.level();
@@ -348,6 +378,8 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         -1.0
     } else if p.dead > 0 {
         0.35
+    } else if p.act > 0 && p.hero == FACT - MOVE {
+        -0.18 + 0.12 * (act.t * std::f32::consts::TAU * 8.).sin()
     } else {
         0.06 + 0.05 * pace
     };
@@ -458,7 +490,9 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         // Clutched along the body, so it does not sink into the ground.
         gun = Pose::at(0.2, 0.08, 0.95).pitch(-1.4);
     }
-    let armed = p.role.figure().gun;
+    let armed = p.role.figure().gun
+        && act.bell.is_none()
+        && !(p.hero == LION && p.act > 0 && p.slot == CHAINSAW);
     let held = arms[0].of(gun);
     if p.load > 0 && !crawl {
         grips[1][2] -= 0.12 + 0.1 * (t * 9.).sin();
@@ -466,6 +500,20 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
     }
     for (s, grip, arm) in [(1., grips[0], arms[0]), (-1., grips[1], arms[1])] {
         let shoulder = body.point([-0.02, s * 0.335, 0.555]);
+        if let Some(radius) = act.bell {
+            let hand = [moves::grip(radius) / size, s * 0.28, 1.45 / size];
+            let elbow = plus(times(plus(shoulder, hand), 0.5), [0., s * 0.14, -0.13]);
+            for (a, b, len, model) in [
+                (shoulder, elbow, 0.31, Model::ARM),
+                (elbow, hand, 0.33, Model::FORE),
+            ] {
+                let mut bone = Pose::bone(a, b, [0., 0., 1.]);
+                let v = less(b, a);
+                bone.x = times(bone.x, dot(v, v).sqrt() / len);
+                part(arm, model, bone, s);
+            }
+            continue;
+        }
         let (elbow, hand) = bend(
             shoulder,
             gun.point(grip),
@@ -531,7 +579,10 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
 }
 /// Which of the four ways a chainsaw took this body apart: head, waist, arms or legs.
 pub(super) fn cut_of(p: &Player) -> Option<usize> {
-    let sawn = p.dead > 0 && p.hit_weapon == SAW && !p.tough();
+    if p.dead > 0 && p.hit_weapon == BRAIN && !p.tough() {
+        return Some(0);
+    }
+    let sawn = p.dead > 0 && matches!(p.hit_weapon, SAW | AFUERA) && !p.tough();
     sawn.then(|| {
         let n = (p.id + p.deaths) as usize % 4;
         // A stage's own creatures wear their heads and arms as costume.
@@ -565,7 +616,11 @@ impl Pieces {
         let age = (RESPAWN - p.dead.min(RESPAWN)) as f32 / HZ as f32;
         let along = pt(p.fall, 0.);
         let across = pt(V(-p.fall.1, p.fall.0), 0.);
-        let at = [0.75, 0.7, 0.35, 0.65][cut];
+        let at = if p.hit_weapon == BRAIN {
+            0.
+        } else {
+            [0.75, 0.7, 0.35, 0.65][cut]
+        };
         let still = root;
         if age < at + 0.4 {
             let shake = (age * 73.).sin() * 0.035;
@@ -587,7 +642,7 @@ impl Pieces {
                 let room = (HIPS + 0.6) * size;
                 let go = u.min(0.95);
                 let mut shift = times(along, go * 1.5);
-                shift[1] = drop(u, 2.4, room);
+                shift[1] = drop(u, if p.hit_weapon == BRAIN { 3.65 } else { 2.4 }, room);
                 out = Self::whole(topple(root, p, fall(1.2)));
                 out.head = spin(root, neck, p.fall, go * 8.6, shift);
             }

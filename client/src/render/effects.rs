@@ -162,10 +162,19 @@ pub(super) fn burning(puffs: &mut Mesh, p: &Player, t: f32) {
         );
     }
 }
-/// Blood that pumps from a chainsaw cut.
+/// Blood that pumps from a severed limb or neck.
 pub(super) fn gore(puffs: &mut Mesh, p: &Player, cut: usize, sub_tick: f32) {
     let age = (RESPAWN as f32 - p.dead as f32 + sub_tick) / HZ as f32;
     let from = p.height + [1.45, 0.85, 1.3, 0.45][cut];
+    if p.hit_weapon == BRAIN && (0.0..0.58).contains(&age) {
+        for i in 0..9 {
+            let n = i as f32;
+            let dir = V(1., 0.).rot(n * 2.4);
+            let q = p.p + dir * (age * (1.5 + 0.8 * n.sin()));
+            let y = from + age * (3.6 + 1.5 * n.cos() - 9. * age);
+            particle(puffs, q, y, 0.13 + 0.06 * n.cos(), 1. - age, BLOODY);
+        }
+    }
     for i in 0..44 {
         let n = i as f32;
         let life = (age * 1.8 + n * 0.618).fract() * 0.7;
@@ -341,4 +350,21 @@ fn explosion(m: &mut Mesh, puffs: &mut Mesh, b: &Shot, sub_tick: f32) {
             }
         }
     }
+}
+
+#[test]
+fn brain_burst_starts_as_the_head_leaves() {
+    let mut p = Player {
+        dead: RESPAWN,
+        hit_weapon: BRAIN,
+        fall: V(1., 0.),
+        ..Default::default()
+    };
+    let mut m = Mesh::default();
+    gore(&mut m, &p, 0, 0.5);
+    let burst = m.0.len();
+    m.clear();
+    p.hit_weapon = SAW;
+    gore(&mut m, &p, 0, 0.5);
+    assert_eq!(burst, m.0.len() + 9 * 6 * 6);
 }

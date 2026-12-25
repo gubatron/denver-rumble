@@ -19,8 +19,13 @@ fn shape(weapon: u8, close: bool) -> (u32, u32, f32, f32, f32) {
         3 => (13, 10, 0.75, 2.7, 0.46),
         4 => (16, 14, 0.9, 2.5, 0.72),
         5 => (15, 12, 1., 2.1, 0.62),
+        ROCKET => (22, 16, 1.3, 4., 0.94),
         6 => (22, 18, 1.4, 3.4, 0.98),
-        SAW => (18, 22, 1.1, 2.4, 0.5),
+        BRAIN => (12, 18, 0.8, 1.6, 0.42),
+        FACT => (9, 10, 0.63, 3.1, 0.36),
+        LOBSTER => (14, 14, 0.76, 2.7, 0.58),
+        KETTLEBELL => (14, 16, 0.86, 3.6, 0.53),
+        SAW | AFUERA => (18, 22, 1.1, 2.4, 0.5),
         _ => (6, 4, 0.5, 1.9, 0.27),
     }
 }
@@ -77,7 +82,9 @@ impl Mist {
             let far = reach * (0.2 + 0.8 * b) * burst;
             let (offset, y) = match self.weapon {
                 // Pellets fan out behind the target.
-                3 => (self.dir.rot((a - 0.5) * 1.5) * far, (c - 0.4) * far * 0.5),
+                3 | LOBSTER | KETTLEBELL => {
+                    (self.dir.rot((a - 0.5) * 1.5) * far, (c - 0.4) * far * 0.5)
+                }
                 // A rocket bursts in every direction, pushed along its flight.
                 4 => (
                     V(far * 0.75, 0.).rot(a * std::f32::consts::TAU) + self.dir * (far * 0.45),
@@ -89,9 +96,17 @@ impl Mist {
                     c * reach * burst - 0.6,
                 ),
                 // An air raid leaves a wide, low cloud that hangs.
-                6 => (
+                6 | ROCKET => (
                     V(far, 0.).rot(a * std::f32::consts::TAU),
                     c * 0.9 * burst - 0.4 * u,
+                ),
+                BRAIN => (
+                    self.dir.rot(a * std::f32::consts::TAU) * far * 0.5,
+                    0.45 + c * far,
+                ),
+                SAW | AFUERA => (
+                    self.dir.rot(a * std::f32::consts::TAU) * far,
+                    (c - 0.5) * 0.7,
                 ),
                 // A bullet leaves one narrow jet.
                 _ => (self.dir.rot((a - 0.5) * 0.34) * far, (c - 0.5) * 0.3),
@@ -103,8 +118,8 @@ impl Mist {
         for i in 0..drops {
             let (a, b, c) = (noise(i * 3 + 90), noise(i * 3 + 91), noise(i * 3 + 92));
             let cone = match self.weapon {
-                2 => 0.6,
-                3 => 1.8,
+                2 | FACT => 0.6,
+                3 | LOBSTER | KETTLEBELL => 1.8,
                 _ => std::f32::consts::TAU,
             };
             let q = self.p + self.dir.rot((a - 0.5) * cone) * ((2.5 + 4. * b) * age);
@@ -131,7 +146,7 @@ fn mist_follows_new_damage_and_varies_by_weapon() {
     track_mist(&mut list, &State::default(), &hit(9, 2), 0.);
     assert!(list.is_empty(), "joining must not replay old hits");
     let mut sizes = vec![];
-    for weapon in 2..=6 {
+    for weapon in (2..=6).chain(ROCKET..=AFUERA) {
         list.clear();
         track_mist(&mut list, &hit(9, weapon), &hit(12, weapon), 1.);
         track_mist(&mut list, &hit(12, weapon), &hit(12, weapon), 1.);
