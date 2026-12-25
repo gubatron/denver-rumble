@@ -110,6 +110,64 @@ pub struct Coop {
     pub stage: usize,
     /// How much of the objective is done, from 0 to 100.
     pub goal: u32,
+    /// Tick when the host started the stage.
+    #[serde(default)]
+    pub began: u32,
+    /// How many times this squad has been through the whole campaign.
+    #[serde(skip)]
+    pub lap: u32,
+}
+/// How long the last victory lasts: the front pages, then time to read the score.
+pub const FINALE: u32 = 75 * HZ;
+/// Seconds on a stage that still earn points for speed. Kills count for as long,
+/// or an endless boss fight would be the best place to collect them.
+pub const PAR: u32 = 600;
+/// What one player earned from the stages won since the campaign began.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Run {
+    pub points: u32,
+    /// Points from the latest stage alone.
+    pub latest: u32,
+    /// Seconds of play.
+    pub time: u32,
+    pub kills: u32,
+    pub deaths: u32,
+    /// One bit for each stage won, so none counts twice.
+    pub stages: u32,
+}
+impl Run {
+    /// Speed, kills and staying alive on one stage, in points.
+    pub fn worth(time: u32, kills: u32, deaths: u32) -> u32 {
+        PAR.saturating_sub(time) * 10 + kills * 20 + 1000u32.saturating_sub(deaths * 250)
+    }
+    pub fn win(&mut self, stage: usize, time: u32, kills: u32, deaths: u32) {
+        self.latest = 0;
+        if self.stages >> stage & 1 == 1 {
+            return;
+        }
+        self.latest = Self::worth(time, kills, deaths);
+        self.stages |= 1 << stage;
+        self.points += self.latest;
+        self.time += time;
+        self.kills += kills;
+        self.deaths += deaths;
+    }
+    pub fn is_empty(&self) -> bool {
+        self.stages == 0
+    }
+}
+#[test]
+fn a_stage_counts_once_and_speed_beats_waiting_for_more_to_shoot() {
+    let mut run = Run::default();
+    run.win(3, 200, 40, 1);
+    assert_eq!((run.points, run.latest), (4000 + 800 + 750, 5550));
+    run.win(3, 1, 500, 0);
+    assert_eq!((run.points, run.latest, run.kills), (5550, 0, 40));
+    run.win(4, 5000, 10, 9);
+    assert_eq!((run.points, run.stages.count_ones()), (5750, 2));
+    // Reinforcements for one player arrive every two and a half seconds at most.
+    assert!(Run::worth(100, 10, 0) > Run::worth(125, 20, 0));
 }
 /// One open campaign, as listed on the title screen.
 #[derive(Clone, Serialize, Deserialize)]

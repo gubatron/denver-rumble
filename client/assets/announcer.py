@@ -33,6 +33,10 @@ DOOMED = (
     "A loud, deep-voiced man yelling one single stretched-out word in absurd despair, like a cartoon character who "
     "just lost everything. Full volume from the very first instant, long held open 'ah' vowel, slightly falling in pitch at the end."
 )
+NEWSREEL = (
+    "A fast-talking 1940s American newsreel narrator, a middle-aged man with a crisp, nasal, theatrical mid-Atlantic accent. "
+    "Bright, brassy, breathless and hugely enthusiastic, punching every headline and rising to a triumphant finish."
+)
 # The number is the random seed of the chosen take: clear words, short, one matching voice.
 LINES = {
     "2": (6, "Twoooo kills! Ohhh yeah!"),
@@ -58,7 +62,16 @@ QUIPS = (pathlib.Path(__file__).parent / "quips.txt").read_text().splitlines()
 QUIP_SEEDS = [7, 1, 3, 1, 4, 11]
 QUIPS[0] = "Shiiiiiiiiiiiiii!"
 LINES |= {f"quick{n}": take for n, take in enumerate(zip(QUIP_SEEDS, QUIPS, strict=True), 1)}
-OTHERS = {"burn": HECKLER, "faaah": DOOMED} | {f"quick{n}": COMEDIAN for n in range(1, 7)} | {f"death{n}": COMEDIAN for n in range(25, 29)}
+# The front pages at the end of the campaign, see client/src/ending.rs.
+LINES |= {
+    "paper1": (2, "Extra! Extra! The mind virus is deleted! Common sense returns to Denver!"),
+    "paper2": (2, "Taxes cut! Local man finds his own money, in his own pocket!"),
+    "paper3": (4, "Crime gives up, and gets a job! Streets so clean, the raccoons complain!"),
+    "paper4": (2, "Parents to raise their own children! Experts are stunned!"),
+    "paper5": (2, "Science is back! Two plus two, still four!"),
+    "paper6": (4, "Denver is free! And the airport? Still under construction!"),
+}
+OTHERS = {f"paper{n}": NEWSREEL for n in range(1, 7)} | {"burn": HECKLER, "faaah": DOOMED} | {f"quick{n}": COMEDIAN for n in range(1, 7)} | {f"death{n}": COMEDIAN for n in range(25, 29)}
 # Trim silence, pitch the voice down to a giant's, add weight, grit and a stadium echo, then level every line the same.
 FINISH = (
     "silenceremove=start_periods=1:start_threshold=-42dB,areverse,"
@@ -71,6 +84,12 @@ FINISH = (
 # The shout over your own death rings across a canyon instead.
 CANYON = FINISH.replace("pad_dur=0.4", "pad_dur=1.7").replace(
     "aecho=0.85:0.75:70|150|290:0.28|0.18|0.10", "aecho=0.8:0.8:90|330|660|990|1320:0.25|0.55|0.36|0.22|0.12"
+)
+# An old cinema: no lows, no highs, a little too loud for the film.
+CINEMA = (
+    "silenceremove=start_periods=1:start_threshold=-42dB,areverse,silenceremove=start_periods=1:start_threshold=-42dB,areverse,"
+    "highpass=f=320,lowpass=f=3600,acompressor=threshold=-22dB:ratio=6:attack=3:release=80,"
+    "apad=pad_dur=0.3,aecho=0.9:0.5:45:0.18,loudnorm=I=-14:TP=-1.5:LRA=7"
 )
 
 
@@ -88,7 +107,7 @@ def main():
                 w.setparams((1, 2, model.sample_rate, 0, "NONE", ""))
                 w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
             subprocess.run(
-                ["ffmpeg", "-y", "-v", "error", "-i", raw.name, "-af", CANYON if name == "faaah" else FINISH, "-ar", "44100", "-ac", "1",
+                ["ffmpeg", "-y", "-v", "error", "-i", raw.name, "-af", CINEMA if name.startswith("paper") else CANYON if name == "faaah" else FINISH, "-ar", "44100", "-ac", "1",
                  "-b:a", "96k", str(out / f"{name}.mp3")],
                 check=True,
             )

@@ -1,5 +1,7 @@
+mod ending;
 mod music;
 mod pick;
+mod record;
 mod render;
 mod route;
 mod sound;
@@ -664,6 +666,12 @@ struct Client {
     stop: Option<usize>,
     was_at: Option<usize>,
     atlas: route::Atlas,
+    /// Finished campaigns, and the comparison to show while the last one is celebrated.
+    runs: Vec<Run>,
+    debrief: Option<String>,
+    /// The front page on show after the last stage, and whether they were skipped.
+    page: Option<usize>,
+    skipped: bool,
     /// Where friends can open this campaign.
     link: String,
 }
@@ -767,6 +775,16 @@ impl Client {
         self.pick.open = false;
         el("pick").set_hidden(true);
         el("home").set_hidden(false);
+    }
+    /// The campaign is over: remember how it went and compare it with the times before.
+    fn finish(&mut self, run: Run) {
+        if record::add(&mut self.runs, run)
+            && let Ok(Some(s)) = win().local_storage()
+            && let Ok(text) = serde_json::to_string(&self.runs)
+        {
+            let _ = s.set_item(record::KEY, &text);
+        }
+        self.debrief = Some(record::debrief(&self.runs));
     }
     /// Another champion comes on, and is remembered for the next visit.
     fn choose_hero(&mut self, n: u8) {
@@ -963,10 +981,13 @@ impl Client {
             } else {
                 format!(" · {} open now", list.len())
             };
+            let best = record::best(&self.runs).map_or(String::new(), |r| {
+                format!(" · your best {}", record::grouped(r.points))
+            });
             html(
                 "squadUp",
                 &format!(
-                    "Take Denver back · 1 to {SQUAD} players · {} stages{count}",
+                    "Take Denver back · 1 to {SQUAD} players · {} stages{count}{best}",
                     CAMPAIGN.len()
                 ),
             );
@@ -1074,6 +1095,31 @@ impl Client {
             }
         }
         if let Some(p) = next.players.iter().find(|p| p.id == self.id) {
+            let end = next
+                .coop
+                .as_ref()
+                .is_some_and(|c| c.phase == Phase::Won && c.stage + 1 == CAMPAIGN.len());
+            let left = next.coop.as_ref().map_or(0, |c| c.until);
+            let page =
+                ending::page(left.saturating_sub(next.tick)).filter(|_| end && !self.skipped);
+            if page != self.page {
+                self.page = page;
+                el("paper").set_hidden(page.is_none());
+                if let Some(n) = page {
+                    el("paper").set_inner_html(&ending::paper(n, &next.players));
+                    if let (false, Some(a), Some(ctx)) =
+                        (self.muted, &mut self.announcer, &self.audio)
+                    {
+                        a.say(ctx, voice::PAPERS + n);
+                    }
+                }
+            }
+            if !end {
+                self.skipped = false;
+                self.debrief = None;
+            } else if self.debrief.is_none() && !p.run.is_empty() {
+                self.finish(p.run);
+            }
             if p.dead == 0 {
                 self.slot = p.usable_slot(self.slot);
             }
@@ -1938,11 +1984,19 @@ impl Client {
                 );
             }
         }
-        if s.pause > 0 || over.is_some() || self.keys.contains("Tab") {
+        if s.pause > 0 || over.is_some() && self.page.is_none() || self.keys.contains("Tab") {
             let title = if let Some(c) = over {
                 let wait = c.until.saturating_sub(s.tick).div_ceil(HZ);
+                let gain = match (&self.debrief, p.run.latest) {
+                    (None, 1..) => format!(
+                        "<i class=gain>+{} points · {} so far</i>",
+                        record::grouped(p.run.latest),
+                        record::grouped(p.run.points)
+                    ),
+                    _ => String::new(),
+                };
                 format!(
-                    "{} IS FREE<i>{}</i><i>Camp in {wait}s</i>",
+                    "{} IS FREE<i>{}</i>{gain}<i>Camp in {wait}s</i>",
                     s.level.name(),
                     stage(s.level).won
                 )
@@ -1965,7 +2019,8 @@ impl Client {
             };
             let _ = write!(
                 hud,
-                "<div class=leader><b>{title}</b><small>♫ {}</small><div style='display:flex'>",
+                "<div class=leader><b>{title}</b>{}<small>♫ {}</small><div class=teams style='display:flex'>",
+                self.debrief.as_deref().unwrap_or_default(),
                 TRACKS[s.track % TRACKS.len()]
             );
             if s.hill {
@@ -2005,19 +2060,29 @@ impl Client {
                     list.sort_by_key(|a| std::cmp::Reverse((a.kills, a.saves)));
                     let _ = write!(
                         hud,
-                        "<table style='color:{}'><tr><th>{} ({})</th><th>K</th><th title=Deaths>D</th><th>REV</th></tr>",
+                        "<table style='color:{}'><tr><th>{} ({})</th><th>K</th><th title=Deaths>D</th><th>REV</th>{}</tr>",
                         rgb(tone(j)),
                         if s.coop.is_some() {
                             "Independent Patriots"
                         } else {
                             ["Your team", "Enemy team"][usize::from(j != p.team)]
                         },
-                        list.len()
+                        list.len(),
+                        if s.coop.is_some() {
+                            "<th>POINTS</th>"
+                        } else {
+                            ""
+                        }
                     );
                     for a in list {
+                        let points = if s.coop.is_some() {
+                            format!("<td>{}</td>", record::grouped(a.run.points))
+                        } else {
+                            String::new()
+                        };
                         let _ = write!(
                             hud,
-                            "<tr{}><td>{}{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                            "<tr{}><td>{}{}</td><td>{}</td><td>{}</td><td>{}</td>{points}</tr>",
                             if a.id == self.id { " class=me" } else { "" },
                             if a.bot { "" } else { "● " },
                             a.name,
@@ -2271,6 +2336,11 @@ pub fn start() -> Result<(), JsValue> {
         .and_then(|n| n.parse().ok())
         .filter(|n| (1..=HEROES.len() as u8).contains(n));
     a.borrow_mut().hero = saved.unwrap_or(1);
+    a.borrow_mut().runs = record::read(
+        storage
+            .as_ref()
+            .and_then(|s| s.get_item(record::KEY).ok().flatten()),
+    );
     lineup(a.borrow().hero);
     let c = a.clone();
     bind(&el("heroes"), "click", move |e| {
@@ -2426,6 +2496,12 @@ pub fn start() -> Result<(), JsValue> {
     for (id, shown) in [("thanks", true), ("enough", false)] {
         bind(&el(id), "click", move |_| el("credits").set_hidden(!shown));
     }
+    let b = a.clone();
+    bind(&el("paper"), "click", move |e| {
+        if within(&e, "#skip").is_some() {
+            b.borrow_mut().skipped = true;
+        }
+    });
     bind(&el("alone"), "click", |_| el("squad").set_hidden(true));
     for (id, v) in [("guide", true), ("close", false)] {
         let b = a.clone();
@@ -2490,6 +2566,9 @@ pub fn start() -> Result<(), JsValue> {
                     a.watch(id);
                 }
                 return;
+            }
+            if a.page.is_some() && pressed && code == "Enter" {
+                a.skipped = true;
             }
             if code == "Tab" {
                 e.prevent_default()

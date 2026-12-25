@@ -536,6 +536,16 @@ pub struct Player {
     /// Ticks left of walking at half speed.
     #[serde(default, skip_serializing_if = "none")]
     pub slow: u32,
+    /// The campaign so far.
+    #[serde(default, skip_serializing_if = "Run::is_empty")]
+    pub run: Run,
+    /// Tick of joining this stage, kills when they stopped counting, and which campaign `run` is from.
+    #[serde(skip)]
+    pub joined: u32,
+    #[serde(skip)]
+    pub counted: Option<u32>,
+    #[serde(skip)]
+    pub lap: u32,
     /// A note that one scripted boss keeps for itself.
     #[serde(skip)]
     pub wait: u32,

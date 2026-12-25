@@ -33,10 +33,13 @@ impl Game {
         if coop.host == 0 {
             coop.host = id;
         }
+        let lap = coop.lap;
         self.news(format!("{name} joined"));
-        self.s
-            .players
-            .push(soldier(self.s.level, id, 0, false, name));
+        self.s.players.push(Player {
+            joined: self.s.tick,
+            lap,
+            ..soldier(self.s.level, id, 0, false, name)
+        });
         Some(id)
     }
     pub fn restore(&mut self, mut p: Player, same_body: bool) {
@@ -44,6 +47,9 @@ impl Game {
         if !same_body {
             p = Player {
                 hero: p.hero,
+                run: p.run,
+                lap: p.lap,
+                joined: self.s.tick,
                 ..soldier(self.s.level, p.id, 0, false, p.name)
             };
         }
@@ -55,6 +61,9 @@ impl Game {
         let c = self.s.coop.as_mut().unwrap();
         if c.host == 0 {
             c.host = p.id;
+        }
+        if p.lap != c.lap {
+            (p.run, p.lap) = (Run::default(), c.lap);
         }
         self.s.players.push(p);
     }
@@ -73,7 +82,20 @@ impl Game {
     pub fn begin(&mut self, id: u32) {
         let ready = |c: &Coop| c.host == id && c.phase == Phase::Gather;
         if self.s.coop.as_ref().is_some_and(ready) {
+            self.s.coop.as_mut().unwrap().began = self.s.tick;
             self.wave(1);
+        }
+    }
+    /// Give everyone who was here for at least half of the stage their points.
+    fn tally(&mut self) {
+        let c = self.s.coop.as_ref().unwrap();
+        let (tick, began, stage) = (self.s.tick, c.began, c.stage);
+        for p in self.s.players.iter_mut().filter(|p| !p.bot) {
+            p.run.latest = 0;
+            if (tick - p.joined.max(began)) * 2 >= tick - began {
+                let kills = p.counted.unwrap_or(p.kills);
+                p.run.win(stage, (tick - began) / HZ, kills, p.deaths);
+            }
         }
     }
     /// The host picks where to fight, from the waiting room.
@@ -238,6 +260,11 @@ impl Game {
         let tick = self.s.tick;
         let squad = self.s.humans();
         let fighting = matches!(c.phase, Phase::Wave | Phase::Objective | Phase::Boss);
+        if fighting && tick == c.began + PAR * HZ {
+            for p in self.s.players.iter_mut().filter(|p| !p.bot) {
+                p.counted = Some(p.kills);
+            }
+        }
         if tick < c.until {
             return;
         }
@@ -310,7 +337,10 @@ impl Game {
                         get_up(p);
                     }
                     self.s.shots.retain(|b| b.team == 0);
-                    self.enter(Phase::Won, 10 * HZ);
+                    self.tally();
+                    // The end of the campaign leaves time for the papers and the score.
+                    let last = c.stage + 1 == CAMPAIGN.len();
+                    self.enter(Phase::Won, if last { FINALE } else { 10 * HZ });
                     return;
                 }
                 let bosses: Vec<_> = self
@@ -331,6 +361,13 @@ impl Game {
             Phase::Won => {
                 let c = self.s.coop.as_mut().unwrap();
                 c.stage = (c.stage + 1) % CAMPAIGN.len();
+                if c.stage == 0 {
+                    // From the top, with a clean sheet.
+                    c.lap += 1;
+                    for p in &mut self.s.players {
+                        (p.run, p.lap) = (Run::default(), c.lap);
+                    }
+                }
                 self.arrive();
             }
         }
@@ -635,6 +672,73 @@ mod tests {
         let (mut g, _) = squad(SQUAD);
         assert!(g.enlist("Ninth").is_none());
         assert!(g.s.players.iter().all(|p| p.team == 0));
+    }
+    /// Win the stage the squad is on `seconds` after it began.
+    fn win(g: &mut Game, seconds: u32) {
+        let c = g.s.coop.as_ref().unwrap();
+        let (host, at) = (c.host, g.s.tick + seconds * HZ);
+        g.begin(host);
+        g.enter(Phase::Boss, 0);
+        while g.s.tick + 1 < at {
+            // Nobody else should turn up, and nobody should fall.
+            g.s.coop.as_mut().unwrap().until = at + 1;
+            run(g, 1);
+        }
+        g.s.players.retain(|p| !p.bot);
+        g.s.coop.as_mut().unwrap().until = 0;
+        run(g, 1);
+        assert_eq!(phase(g), Phase::Won);
+    }
+    #[test]
+    fn points_add_up_over_the_campaign_and_start_again_after_it() {
+        let (mut g, ids) = squad(1);
+        win(&mut g, 100);
+        let me = |g: &Game, id| g.s.players.iter().find(|p| p.id == id).unwrap().run;
+        assert_eq!((me(&g, ids[0]).points, me(&g, ids[0]).time), (6000, 100));
+        run(&mut g, 10 * HZ);
+        assert_eq!((phase(&g), me(&g, ids[0]).points), (Phase::Gather, 6000));
+        // Going back to a stage earns nothing more.
+        g.travel(ids[0], 0);
+        win(&mut g, 5);
+        assert_eq!((me(&g, ids[0]).points, me(&g, ids[0]).latest), (6000, 0));
+        run(&mut g, 10 * HZ);
+        // Skipping to the end leaves out what was skipped.
+        g.travel(ids[0], CAMPAIGN.len() - 1);
+        g.s.players[0].kills = 7;
+        g.s.players[0].deaths = 2;
+        win(&mut g, 20);
+        let end = me(&g, ids[0]);
+        assert_eq!((end.latest, end.stages.count_ones()), (5800 + 140 + 500, 2));
+        assert_eq!((end.kills, end.deaths, end.time), (7, 2, 120));
+        let away = g.s.players[0].clone();
+        run(&mut g, FINALE - HZ);
+        assert_eq!(phase(&g), Phase::Won, "time to read the score");
+        run(&mut g, HZ);
+        assert_eq!((phase(&g), me(&g, ids[0])), (Phase::Gather, Run::default()));
+        // Whoever comes back after the end begins again too.
+        g.s.players.clear();
+        g.restore(away, false);
+        assert_eq!(me(&g, ids[0]), Run::default());
+    }
+    #[test]
+    fn points_need_half_a_stage_and_kills_stop_counting_after_ten_minutes() {
+        let (mut g, ids) = squad(1);
+        g.begin(ids[0]);
+        g.s.tick += 100 * HZ;
+        let late = g.enlist("Late").unwrap();
+        g.s.tick += 40 * HZ;
+        g.tally();
+        let points = |g: &Game, id| g.s.players.iter().find(|p| p.id == id).unwrap().run.points;
+        assert_eq!((points(&g, ids[0]), points(&g, late)), (5600, 0));
+
+        let (mut g, ids) = squad(1);
+        g.begin(ids[0]);
+        g.s.players[0].kills = 30;
+        g.s.tick = PAR * HZ - 1;
+        run(&mut g, 2);
+        g.s.players[0].kills = 90;
+        g.tally();
+        assert_eq!(points(&g, ids[0]), 600 + 1000);
     }
     /// Every stage, from the first wave to the next stage's waiting room.
     #[test]

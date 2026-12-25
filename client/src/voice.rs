@@ -3,7 +3,9 @@ use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioNode, Response};
 /// Lines for 2 to 10 kills in a row, then the extras, the quick kills and the deaths.
-const LINES: usize = DEATHS + 28;
+const LINES: usize = PAPERS + crate::ending::PAGES;
+/// The front pages at the end of the campaign.
+pub const PAPERS: usize = DEATHS + 28;
 const DEATHS: usize = QUIPS + 6;
 const QUIPS: usize = 13;
 const UNSTOPPABLE: usize = 9;
@@ -36,6 +38,7 @@ fn file(line: usize) -> String {
         INVINCIBLE => "voice/invincible.mp3".into(),
         BURNED => "voice/burn.mp3".into(),
         FAAAH => "voice/faaah.mp3".into(),
+        n if n >= PAPERS => format!("voice/paper{}.mp3", n - PAPERS + 1),
         n if n >= DEATHS => format!("voice/death{}.mp3", n - DEATHS + 1),
         n if n >= QUIPS => format!("voice/quick{}.mp3", n - QUIPS + 1),
         n => format!("voice/{}.mp3", n + 2),
@@ -190,7 +193,7 @@ fn jokes_do_not_repeat_until_all_were_told() {
     assert!(told.iter().all(|(_, text)| !text.is_empty()));
     assert_eq!(
         include_str!("../assets/deaths.txt").lines().count(),
-        LINES - DEATHS
+        PAPERS - DEATHS
     );
     assert_eq!(
         include_str!("../assets/quips.txt").lines().count(),
@@ -198,13 +201,13 @@ fn jokes_do_not_repeat_until_all_were_told() {
     );
     let mut quips = Jokes::quips();
     assert!((0..50).all(|_| (QUIPS..DEATHS).contains(&quips.next(random).0)));
-    for next in told.windows(LINES - DEATHS - 1) {
+    for next in told.windows(PAPERS - DEATHS - 1) {
         let unique: std::collections::HashSet<_> = next.iter().map(|j| j.0).collect();
-        assert!(unique.len() > (LINES - DEATHS) / 2);
+        assert!(unique.len() > (PAPERS - DEATHS) / 2);
         assert!(next.windows(2).all(|w| w[0] != w[1]));
     }
-    let first: std::collections::HashSet<_> = told[..LINES - DEATHS].iter().collect();
-    assert_eq!(first.len(), LINES - DEATHS);
+    let first: std::collections::HashSet<_> = told[..PAPERS - DEATHS].iter().collect();
+    assert_eq!(first.len(), PAPERS - DEATHS);
 }
 #[test]
 fn a_quarter_of_the_deaths_get_the_shout() {

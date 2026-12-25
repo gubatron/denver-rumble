@@ -193,6 +193,8 @@ impl Game {
         for p in &mut players {
             *p = Player {
                 hero: p.hero,
+                run: p.run,
+                lap: p.lap,
                 ..soldier(self.s.level, p.id, p.team, p.bot, p.name.clone())
             };
         }
@@ -206,6 +208,7 @@ impl Game {
             code: c.code,
             host: c.host,
             stage: c.stage,
+            lap: c.lap,
             ..Default::default()
         });
         if coop.is_some() {
