@@ -1090,6 +1090,10 @@ impl Game {
             if ally && (t.down == 0 || d > 9.) {
                 continue;
             }
+            // Walls only make a target worse, and testing them is most of the work.
+            if d - if ally { 20. } else { 0. } >= best {
+                continue;
+            }
             let clear = ray(&self.walls, p, v.unit(), d, a.height, t.height) >= d;
             let cost = d + if clear { 0. } else { 14. } - if ally { 20. } else { 0. };
             if cost < best {
