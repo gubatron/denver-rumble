@@ -5,6 +5,7 @@ use std::cell::Cell;
 use web_sys::{AudioBuffer, AudioContext, AudioContextState, AudioNode};
 pub struct Bank {
     samples: Vec<AudioBuffer>,
+    splash: AudioBuffer,
     cues: Vec<AudioBuffer>,
     /// When each cue last began, on the audio clock.
     started: Cell<[f64; CUES]>,
@@ -412,6 +413,68 @@ fn waveform(k: usize, rate: f32) -> Vec<f32> {
     }
     data
 }
+// The renderer sees the actual footfall between mixes. Keep only our own
+// and the loudest nearby one, even in a crowded lake.
+#[derive(Clone, Copy)]
+struct Splash {
+    tick: u32,
+    volume: f32,
+    pan: f32,
+    rate: f32,
+}
+thread_local! {
+    static SPLASHES: Cell<[Option<Splash>; 2]> = const { Cell::new([None; 2]) };
+}
+pub fn splash(tick: u32, local: bool, delta: V, size: f32) {
+    let distance = delta.len();
+    if distance > 24. {
+        return;
+    }
+    let volume = if local { 0.44 } else { 0.19 } * size.sqrt().min(1.65) / (1. + distance * 0.17);
+    let mut pending = SPLASHES.get();
+    let slot = &mut pending[usize::from(local)];
+    if slot.is_none_or(|s| tick.wrapping_sub(s.tick) > 4 || volume >= s.volume) {
+        *slot = Some(Splash {
+            tick,
+            volume,
+            pan: (delta.dot(V(0.8, 0.6)) / 14.).clamp(-0.85, 0.85),
+            rate: pitch(tick as f64 * 0.71 + distance as f64) / size.sqrt().clamp(0.88, 1.53),
+        });
+        SPLASHES.set(pending);
+    }
+}
+/// Slap, filtered spray, then small bubbles ringing at rising pitches.
+fn slosh(rate: f32) -> Vec<f32> {
+    let mut seed = 3731u32;
+    let (mut low, mut high) = (0., 0.);
+    let mut data = vec![0.; (rate * 0.32) as usize];
+    for (i, x) in data.iter_mut().enumerate() {
+        let t = i as f32 / rate;
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = (seed >> 8) as f32 / 8388608. - 1.;
+        high += (noise - high) * (17500. / rate).min(1.);
+        low += (high - low) * (2400. / rate).min(1.);
+        let mut y = (high - low) * ((-53. * t).exp() + 0.45 * (-16. * t).exp())
+            + low * 2.4 * (-22. * t).exp();
+        for (delay, hz) in [
+            (0.008, 190.),
+            (0.04, 360.),
+            (0.063, 670.),
+            (0.102, 530.),
+            (0.154, 980.),
+            (0.197, 1250.),
+        ] {
+            let u = t - delay;
+            if u > 0. {
+                y +=
+                    0.19 * (-61. * u).exp() * (std::f32::consts::TAU * hz * u * (1. + 6. * u)).sin()
+            }
+        }
+        *x = y.tanh() * (t * 450.).min(1.) * ((0.32 - t) * 50.).min(1.);
+    }
+    data
+}
+
 /// A playback rate within eight percent of normal that differs from one start to the next.
 fn pitch(at: f64) -> f32 {
     0.92 + 0.16 * (at * 7.31).fract() as f32
@@ -425,6 +488,7 @@ impl Bank {
             Some(buf)
         };
         Some(Self {
+            splash: store(slosh(rate))?,
             samples: (2..=10)
                 .map(|k| waveform(k, rate))
                 .chain((0..=MOVES.len()).map(|n| moves::theme(n, rate)))
@@ -463,6 +527,26 @@ impl Bank {
     pub fn mix(&self, ctx: &AudioContext, to: &AudioNode, s: &State, prev: u32, me: &Player) {
         if s.tick == prev {
             return;
+        }
+        for sound in SPLASHES.take().into_iter().flatten() {
+            if s.tick.wrapping_sub(sound.tick) > 4 || ctx.state() != AudioContextState::Running {
+                continue;
+            }
+            let (Ok(src), Ok(gain), Ok(pan)) = (
+                ctx.create_buffer_source(),
+                ctx.create_gain(),
+                ctx.create_stereo_panner(),
+            ) else {
+                continue;
+            };
+            src.set_buffer(Some(&self.splash));
+            src.playback_rate().set_value(sound.rate);
+            gain.gain().set_value(sound.volume);
+            pan.pan().set_value(sound.pan);
+            let _ = src.connect_with_audio_node(&pan);
+            let _ = pan.connect_with_audio_node(&gain);
+            let _ = gain.connect_with_audio_node(to);
+            let _ = src.start();
         }
         let elapsed = s.tick.saturating_sub(prev).clamp(1, 4);
         let mut heard = Vec::with_capacity(5);
@@ -813,4 +897,20 @@ mod cue_tests {
         }
         assert!(starts.windows(2).all(|w| (w[1] - w[0] - 0.18).abs() < 1e-9));
     }
+}
+
+#[test]
+fn splash_mix() {
+    let pcm = slosh(48000.);
+    assert!(pcm.iter().all(|x| x.abs() <= 1.) && pcm.iter().any(|x| x.abs() > 0.3));
+    splash(10, true, V(0., 0.), 1.);
+    splash(10, false, V(3., 0.), 1.);
+    splash(10, false, V(17., 0.), 1.);
+    let [Some(other), Some(local)] = SPLASHES.take() else {
+        panic!()
+    };
+    assert!(other.volume < local.volume && other.pan > 0.);
+    splash(12, false, V(17., 0.), 1.);
+    let far = SPLASHES.take()[0].unwrap();
+    assert!(far.volume < other.volume && far.rate != other.rate);
 }

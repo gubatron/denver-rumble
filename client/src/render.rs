@@ -402,6 +402,7 @@ mod gpu;
 mod impact;
 mod light;
 mod mist;
+mod splash;
 use gpu::{Gpu, View};
 use light::{Env, Light};
 pub use mist::{Mist, track_mist};
@@ -538,6 +539,7 @@ pub struct Render {
     scenery: Mesh,
     ruins: Vec<wreck::Ruin>,
     gaits: Vec<models::Gait>,
+    water: splash::Water,
     m: Mesh,
     puffs: Mesh,
     /// Every living fighter again, in the color of the outline.
@@ -641,6 +643,7 @@ impl Render {
             scenery: Mesh::default(),
             ruins: vec![],
             gaits: vec![],
+            water: splash::Water::default(),
             m: Mesh::default(),
             puffs: Mesh::default(),
             marks: Mesh::default(),
@@ -678,6 +681,7 @@ impl Render {
             self.env = Env::of(s.level);
             self.ruins.clear();
             (self.scenery, self.fixed) = scenery(s);
+            self.water = splash::Water::new(s, &self.scenery, &self.walls);
             self.gpu.load(&mut self.scenery);
         }
         self.demolish(s);
@@ -898,6 +902,7 @@ impl Render {
                 fixed.retain(|l| !r.covers(V(l.at[0], l.at[2]), 0.3));
             }
         }
+        self.water.draw(m, puffs, s, sub_tick, id, visible);
         effects::motes(puffs, cam, span, t);
         let mut glows = light::fight(s, sub_tick, t);
         // You carry a little light of your own.
