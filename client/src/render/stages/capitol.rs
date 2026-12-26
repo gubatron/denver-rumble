@@ -365,7 +365,7 @@ fn secretary(m: &mut Mesh, p: &Player, act: &Act) {
     }
     let root = root.grow(1.36);
     let slam = (t * 5.).sin();
-    let blazer = 0x183e78;
+    let blazer = 0x322143;
     let f = Folk {
         skin: 0xe2a082,
         hair: 0x3a2218,
@@ -396,9 +396,26 @@ fn secretary(m: &mut Mesh, p: &Player, act: &Act) {
     );
     for y in [-1., 1.] {
         let lapel = j.torso.of(Pose::at(0.17, y * 0.11, 0.47).roll(y * 0.2));
-        slab(m, &lapel, [0.; 3], [0.05, 0.08, 0.34], paint(0x1a429c));
+        slab(m, &lapel, [0.; 3], [0.05, 0.08, 0.34], paint(0x62293d));
     }
-    regalia(m, &j, f, white);
+    // Piped shoulders and brass buttons in place of the mayor's heavy regalia.
+    for side in [-1., 1.] {
+        let q = j
+            .torso
+            .of(Pose::at(0., side * 0.267, 0.605).roll(-side * 0.17));
+        oval(m, &q, [0.; 3], [0.387, 0.304, 0.228], paint(blazer));
+        tailor(m, &q, [0., 0., 0.085], [0.33, 0.182, 0.074], paint(GOLD));
+        for z in [0.23, 0.31, 0.39] {
+            tailor(
+                m,
+                &j.torso,
+                [0.19, side * 0.106, z],
+                [0.044; 3],
+                paint(GOLD),
+            );
+        }
+    }
+    use comrade::slab;
     // The passwords are on sticky notes, front and back, where they are safe.
     for (i, (y, z)) in [
         (-0.2, 0.3),

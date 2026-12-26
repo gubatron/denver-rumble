@@ -402,15 +402,15 @@ fn scooter(m: &mut Mesh, p: &Player, act: &Act) {
         tire(m, &hub, if go { t * 16. } else { 0. }, paint(INK));
     }
     let b = |m: &mut Mesh, at: Pt, size: Pt, k: u32| slab(m, &pose, at, size, paint(k));
-    const LIME: u32 = 0x9be31a;
-    b(m, [-0.05, 0., 0.36], [1.3, 0.42, 0.14], LIME);
+    let enamel = [0x869419, 0xa94c16, 0x7f2431][p.id as usize % 3];
+    b(m, [-0.05, 0., 0.36], [1.3, 0.42, 0.14], enamel);
     b(m, [-0.05, 0., 0.44], [1.1, 0.34, 0.03], INK);
-    b(m, [-0.66, 0., 0.52], [0.34, 0.26, 0.08], LIME);
+    b(m, [-0.66, 0., 0.52], [0.34, 0.26, 0.08], enamel);
     // A battery for a face, and the stem above it.
     let stem = pose.of(Pose::at(0.6, 0., 0.4).pitch(-0.2));
     let b = |m: &mut Mesh, at: Pt, size: Pt, k: u32| slab(m, &stem, at, size, paint(k));
-    b(m, [0., 0., 0.65], [0.16, 0.16, 1.3], LIME);
-    b(m, [0.02, 0., 0.78], [0.32, 0.56, 0.52], LIME);
+    b(m, [0., 0., 0.65], [0.16, 0.16, 1.3], enamel);
+    b(m, [0.02, 0., 0.78], [0.32, 0.56, 0.52], enamel);
     b(m, [0., 0., 1.3], [0.12, 1.05, 0.12], INK);
     for s in [-1., 1.] {
         b(m, [0., s * 0.46, 1.3], [0.16, 0.2, 0.16], RED);
@@ -420,6 +420,23 @@ fn scooter(m: &mut Mesh, p: &Player, act: &Act) {
         slab(m, &brow, [0.; 3], [0.08, 0.26, 0.07], paint(INK));
     }
     m.glow(|m| slab(m, &stem, [0.1, 0., 1.16], [0.16, 0.2, 0.14], 0xffe860));
+    for side in [-1., 1.] {
+        oval(
+            m,
+            &stem,
+            [0., side * 0.275, 0.812],
+            [0.248, 0.117, 0.312],
+            paint(STEEL),
+        );
+        for i in 0..4 {
+            b(
+                m,
+                [-0.15, side * 0.144, 0.66 + 0.081 * i as f32],
+                [0.056, 0.184, 0.032],
+                INK,
+            );
+        }
+    }
     // It still wants your phone.
     slab(m, &stem, [0.2, 0., 0.58], [0.04, 0.3, 0.07], INK);
     let pole = pose.of(Pose::at(-0.72, 0., 0.4).pitch(-0.2));
@@ -462,11 +479,18 @@ fn number(m: &mut Mesh, p: &Player, t: f32) {
 }
 /// The inspector: a peaked cap, a long coat and a hole punch as tall as a door.
 fn dress(k: &mut Kit, p: &Player) {
+    uniform(k, p);
     if !matches!(p.role, Role::Elite(_)) {
         return;
     }
     const COAT: u32 = 0x27407e;
-    k.head([0.02, 0., 0.14], [0.26, 0.27, 0.34], 0xf0c3a2);
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [0.02, 0., 0.14],
+        [0.26, 0.27, 0.34],
+        if k.hurt { 0xffffff } else { 0xf0c3a2 },
+    );
     k.head([0.16, 0., 0.12], [0.08, 0.07, 0.1], 0xe59a80);
     k.head([0.16, 0., 0.03], [0.06, 0.36, 0.08], 0x5a3a22);
     for s in [-1., 1.] {

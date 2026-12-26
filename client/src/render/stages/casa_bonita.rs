@@ -520,6 +520,7 @@ fn table(m: &mut Mesh, p: &Player, t: f32) {
     });
 }
 fn dress(k: &mut Kit, p: &Player) {
+    uniform(k, p);
     if matches!(p.role, Role::Elite(_)) {
         bart(k);
     } else {
@@ -530,10 +531,28 @@ fn dress(k: &mut Kit, p: &Player) {
 fn bart(k: &mut Kit) {
     const BLACK: u32 = 0x1b1820;
     const COAT: u32 = 0x37303f;
-    k.head([0.02, 0., 0.16], [0.26, 0.27, 0.32], 0xd9a47e);
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [0.02, 0., 0.16],
+        [0.26, 0.27, 0.32],
+        if k.hurt { 0xffffff } else { 0xd9a47e },
+    );
     k.head([0.06, 0., 0.06], [0.26, 0.31, 0.2], RED);
-    k.head([0.13, 0., -0.08], [0.12, 0.22, 0.14], RED);
-    k.head([0.13, 0., 0.22], [0.08, 0.3, 0.09], BLACK);
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [0.13, 0., -0.08],
+        [0.12, 0.22, 0.14],
+        if k.hurt { 0xffffff } else { RED },
+    );
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [0.13, 0., 0.22],
+        [0.08, 0.3, 0.09],
+        if k.hurt { 0xffffff } else { BLACK },
+    );
     for s in [-1., 1.] {
         k.head([0.18, s * 0.075, 0.22], [0.02, 0.07, 0.05], 0xffffff);
     }
@@ -570,7 +589,13 @@ fn gorilla(k: &mut Kit) {
     const FUR: u32 = 0x604636;
     const DARK: u32 = 0x33231b;
     const FACE: u32 = 0xb59a86;
-    k.head([-0.02, 0., 0.2], [0.42, 0.44, 0.42], FUR);
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [-0.02, 0., 0.2],
+        [0.42, 0.44, 0.42],
+        if k.hurt { 0xffffff } else { FUR },
+    );
     k.head([-0.03, 0., 0.44], [0.3, 0.26, 0.12], DARK);
     k.head([0.2, 0., 0.13], [0.12, 0.34, 0.28], FACE);
     k.head([0.27, 0., 0.05], [0.1, 0.26, 0.14], FACE);

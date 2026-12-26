@@ -449,15 +449,30 @@ fn snowman(m: &mut Mesh, p: &Player, act: &Act) {
         m.drum(p.p, y + (z + hop) * melt, h * melt, r, paint(SNOW), 14);
     }
     let up = pose.of(Pose::at(0., 0., hop));
-    let mut b = |at, size, k| slab(m, &up, at, size, paint(k));
+    let wool = [0x862235, 0x39203c, 0x875424][p.id as usize % 3];
+    let mut b = |at, size, k| oval(m, &up, at, size, paint(k));
     b([0., 0., 1.2], [0.66, 0.66, 0.16], RED);
     b([0.34, 0.2, 0.98], [0.08, 0.17, 0.42], RED);
     b([0., 0., 1.48], [0.52, 0.52, 0.46], SNOW);
-    b([-0.06, 0., 1.76], [0.56, 0.6, 0.2], 0x2f7dff);
-    b([-0.26, 0., 1.52], [0.16, 0.6, 0.42], 0x2f7dff);
-    b([0.1, 0.12, 1.9], [0.24, 0.24, 0.14], 0x2f7dff);
+    b([-0.06, 0., 1.76], [0.56, 0.6, 0.2], wool);
+    b([-0.26, 0., 1.52], [0.16, 0.6, 0.42], wool);
+    b([0.1, 0.12, 1.9], [0.24, 0.24, 0.14], wool);
     b([0.27, 0.13, 1.56], [0.04, 0.1, 0.1], NIGHT);
     b([0.27, -0.13, 1.56], [0.04, 0.1, 0.1], NIGHT);
+    for side in [-1., 1.] {
+        let brow = up.of(Pose::at(0.265, side * 0.127, 1.626).roll(side * 0.37));
+        tailor(m, &brow, [0.; 3], [0.068, 0.201, 0.041], paint(NIGHT));
+        oval(m, &up, [0.281, side * 0.132, 1.572], [0.035; 3], paint(LIT));
+    }
+    for i in -2..=2 {
+        oval(
+            m,
+            &up,
+            [0.255, 0.056 * i as f32, 1.356 + 0.012 * (i * i) as f32],
+            [0.044; 3],
+            paint(NIGHT),
+        );
+    }
     // Stick arms, up in protest.
     for s in [-1., 1.] {
         let wave = 0.5 + 0.35 * (t * 8. + s).sin();
@@ -516,21 +531,46 @@ fn heater(m: &mut Mesh, puffs: &mut Mesh, p: &Player, t: f32) {
 }
 /// The salesman: a tall hat, a long coat, a big beard and a case full of soap.
 fn dress(k: &mut Kit, p: &Player) {
+    uniform(k, p);
     if !matches!(p.role, Role::Elite(_)) {
         return;
     }
     const COAT: u32 = 0x5a2f7a;
     const BEARD: u32 = 0x4a2c1c;
-    k.head([0.02, 0., 0.14], [0.26, 0.26, 0.32], 0xe0a883);
-    k.head([0.12, 0., -0.02], [0.18, 0.32, 0.22], BEARD);
-    k.head([0.14, 0., -0.18], [0.12, 0.2, 0.16], BEARD);
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [0.02, 0., 0.14],
+        [0.26, 0.26, 0.32],
+        if k.hurt { 0xffffff } else { 0xe0a883 },
+    );
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [0.12, 0., -0.02],
+        [0.18, 0.32, 0.22],
+        if k.hurt { 0xffffff } else { BEARD },
+    );
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [0.14, 0., -0.18],
+        [0.12, 0.2, 0.16],
+        if k.hurt { 0xffffff } else { BEARD },
+    );
     k.head([0.18, 0., 0.08], [0.06, 0.3, 0.05], BEARD);
     k.head([-0.1, 0., 0.14], [0.12, 0.32, 0.3], BEARD);
     k.head([0.16, 0.07, 0.2], [0.04, 0.05, 0.05], 0x101014);
     k.head([0.16, -0.07, 0.2], [0.04, 0.05, 0.05], 0x101014);
     // Stovepipe with a red band, pushed back to show an honest face.
     k.head([-0.1, 0., 0.36], [0.5, 0.54, 0.05], 0x15131a);
-    k.head([-0.12, 0., 0.62], [0.34, 0.34, 0.5], 0x15131a);
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [-0.12, 0., 0.62],
+        [0.34, 0.34, 0.5],
+        if k.hurt { 0xffffff } else { 0x15131a },
+    );
     k.head([-0.12, 0., 0.44], [0.37, 0.37, 0.1], RED);
     // The coat covers the armor, front and back.
     k.body([-0.2, 0., 0.3], [0.2, 0.62, 0.72], COAT);

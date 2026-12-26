@@ -482,7 +482,39 @@ fn meter(m: &mut Mesh, p: &Player, act: &Act) {
         slab(m, &arm, [0.56, 0., 0.02], [0.22, 0.24, 0.24], paint(RED));
     }
     let head = body.of(Pose::at(0., 0., 0.68));
-    dome(m, &head, 0.74, paint(0x3f7fb4));
+    dome(
+        m,
+        &head,
+        0.74,
+        paint([0x73332a, 0x4c383f, 0x635536][p.id as usize / 3 % 3]),
+    );
+    for side in [-1., 1.] {
+        let lug = head.of(Pose::at(0., side * 0.337, 0.64).roll(1.57));
+        cast(
+            m,
+            &lug,
+            Model::BILLET,
+            [0.; 3],
+            [0.276, 0.276, 0.108],
+            paint(0x764322),
+        );
+        tailor(
+            m,
+            &lug,
+            [0., 0., -side * 0.061],
+            [0.144, 0.144, 0.055],
+            paint(0xd3994c),
+        );
+        for i in 0..4 {
+            slab(
+                m,
+                &head,
+                [-0.263, side * 0.129, 0.59 + i as f32 * 0.054],
+                [0.045, 0.168, 0.021],
+                paint(STEEL),
+            );
+        }
+    }
     for x in [0.24, -0.24] {
         slab(m, &head, [x, 0., 0.68], [0.03, 0.56, 0.3], INK);
     }
@@ -550,17 +582,42 @@ fn loot(m: &mut Mesh, puffs: &mut Mesh, p: &Player, t: f32) {
     effects::sparkle(puffs, p.p, 0.3, 0.9, 1.8, t);
 }
 fn dress(k: &mut Kit, p: &Player) {
+    uniform(k, p);
     if !matches!(p.role, Role::Elite(_)) {
         return;
     }
     const SOOT: u32 = 0x3a2f2a;
     const BEARD: u32 = 0xc9c4b8;
     // Welding goggles over a beard that has not seen the sun since the gold rush.
-    k.head([0.02, 0., 0.16], [0.26, 0.26, 0.32], 0xb98a68);
-    k.head([0.13, 0., 0.03], [0.16, 0.34, 0.2], BEARD);
-    k.head([0.14, 0., -0.14], [0.13, 0.26, 0.2], BEARD);
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [0.02, 0., 0.16],
+        [0.26, 0.26, 0.32],
+        if k.hurt { 0xffffff } else { 0xb98a68 },
+    );
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [0.13, 0., 0.03],
+        [0.16, 0.34, 0.2],
+        if k.hurt { 0xffffff } else { BEARD },
+    );
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [0.14, 0., -0.14],
+        [0.13, 0.26, 0.2],
+        if k.hurt { 0xffffff } else { BEARD },
+    );
     k.head([-0.02, 0., 0.34], [0.36, 0.38, 0.13], SOOT);
-    k.head([0.14, 0., 0.3], [0.16, 0.36, 0.04], SOOT);
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [0.14, 0., 0.3],
+        [0.16, 0.36, 0.04],
+        if k.hurt { 0xffffff } else { SOOT },
+    );
     for s in [-1., 1.] {
         k.head([0.16, s * 0.085, 0.2], [0.06, 0.15, 0.13], 0x9a6a2a);
         k.lamp(k.head, [0.2, s * 0.085, 0.2], [0.02, 0.09, 0.08], 0x40d8c0);

@@ -377,7 +377,40 @@ fn skeleton(m: &mut Mesh, p: &Player, act: &Act) {
         );
     }
     let head = body.of(Pose::at(0.04, 0., 0.76).roll(0.12 * (t * 5.).sin()));
-    slab(m, &head, [0.02, 0., 0.24], [0.38, 0.38, 0.32], paint(BONE));
+    for side in [-1., 1.] {
+        for i in 0..3 {
+            let rib = body.of(Pose::at(
+                0.068,
+                side * (0.191 + i as f32 * 0.021),
+                0.258 + i as f32 * 0.13,
+            )
+            .roll(side * 0.48));
+            oval(m, &rib, [0.; 3], [0.29, 0.094, 0.13], paint(0xc7af83));
+        }
+        oval(
+            m,
+            &head,
+            [0.144, side * 0.124, 0.141],
+            [0.134, 0.125, 0.105],
+            paint(BONE),
+        );
+        for i in 0..3 {
+            tailor(
+                m,
+                &head,
+                [0.2, side * (0.019 + 0.039 * i as f32), 0.094],
+                [0.04, 0.033, 0.067],
+                paint(BONE),
+            );
+        }
+    }
+    oval(
+        m,
+        &head,
+        [0.02, 0., 0.24],
+        [0.416, 0.428, 0.39],
+        paint(BONE),
+    );
     slab(
         m,
         &head,
@@ -397,7 +430,7 @@ fn skeleton(m: &mut Mesh, p: &Player, act: &Act) {
     }
     slab(m, &head, [0.215, 0., 0.13], [0.02, 0.05, 0.05], DUSK);
     // A red beret, worn to every meeting since 1890.
-    slab(
+    oval(
         m,
         &head,
         [-0.03, 0.04, 0.43],
@@ -424,13 +457,20 @@ fn skeleton(m: &mut Mesh, p: &Player, act: &Act) {
     }
 }
 fn dress(k: &mut Kit, p: &Player) {
+    uniform(k, p);
     if !matches!(p.role, Role::Elite(_)) {
         return;
     }
     const BLACK: u32 = 0x2b2838;
     const SKIN: u32 = 0xc9c3a6;
     // A long face, sideburns, and a hat as tall as his invoices.
-    k.head([0.02, 0., 0.15], [0.26, 0.24, 0.38], SKIN);
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [0.02, 0., 0.15],
+        [0.26, 0.24, 0.38],
+        if k.hurt { 0xffffff } else { SKIN },
+    );
     k.head([0.17, 0., 0.13], [0.07, 0.06, 0.09], SKIN);
     for s in [-1., 1.] {
         k.head([0.05, s * 0.13, 0.06], [0.16, 0.04, 0.2], 0x3a3430);
@@ -438,7 +478,13 @@ fn dress(k: &mut Kit, p: &Player) {
         k.head([0.17, s * 0.09, 0.05], [0.04, 0.16, 0.035], 0x3a3430);
     }
     k.head([0., 0., 0.35], [0.54, 0.54, 0.05], BLACK);
-    k.head([0., 0., 0.62], [0.34, 0.34, 0.52], BLACK);
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [0., 0., 0.62],
+        [0.34, 0.34, 0.52],
+        if k.hurt { 0xffffff } else { BLACK },
+    );
     k.head([0., 0., 0.42], [0.36, 0.36, 0.09], 0x9a35c8);
     // White shirt, purple tie and coat tails down to the boots.
     k.body([0.2, 0., 0.42], [0.06, 0.18, 0.4], 0xe9e6da);

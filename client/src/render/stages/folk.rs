@@ -1,6 +1,5 @@
 // People of the street: zombies at the Capitol, and Colfax after midnight.
 use super::*;
-use std::f32::consts::PI;
 
 const INK: u32 = 0x17151c;
 /// Colors of one person.
@@ -110,7 +109,7 @@ fn stride(p: &Player, t: f32, rate: f32) -> f32 {
         0.
     }
 }
-/// Undead, unhoused and unimpressed. `kind` is the place in the stage's `breeds`:
+/// The undead caucus. `kind` is the place in the stage's `breeds`:
 /// tent, blanket, shopping cart, or cardboard sign.
 pub(super) fn zombie(m: &mut Mesh, p: &Player, act: &Act, kind: usize) {
     let id = p.id as usize;
@@ -134,83 +133,126 @@ pub(super) fn zombie(m: &mut Mesh, p: &Player, act: &Act, kind: usize) {
         [(0.05, -0.5 + reach), (-0.12, -0.28 - reach)]
     };
     let s = Stance {
-        bend: 0.24,
+        bend: 0.19 + 0.046 * (id / 4 % 4) as f32,
         nod: -0.1 + 0.12 * (t * 2.3).sin(),
         arms,
         step,
     };
     use comrade::slab;
     let j = dressed(m, &root, f, s, white, true);
-    // Torn hem and a hole at the ribs.
-    for i in 0..4 {
-        let y = -0.17 + 0.115 * i as f32;
-        let long = 0.12 + 0.07 * (i as f32 * 2.1 + id as f32).sin();
-        slab(
-            m,
-            &j.torso,
-            [0.13, y, 0.06],
-            [0.05, 0.1, long],
+    // Frayed points, an open seam and three ribs under the torn lapel.
+    let patch = |m: &mut Mesh, q: &Pose, x, y, z, w, h, k| {
+        m.quad(
+            [
+                [x, y - w, z - h],
+                [x, y + w, z - h],
+                [x, y + w, z + h],
+                [x, y - w, z + h],
+            ]
+            .map(|a| q.point(a)),
+            paint(k),
+            1.,
+        );
+    };
+    for i in 0..5 {
+        let y = -0.20 + i as f32 * 0.1;
+        let drop = if (id + i) % 2 == 0 { 0.11 } else { 0.045 };
+        m.quad(
+            [
+                [0.15, y - 0.056, 0.19],
+                [0.16, y + 0.055, 0.19],
+                [0.17, y + 0.036, -drop],
+                [0.16, y - 0.02, 0.015],
+            ]
+            .map(|a| j.torso.point(a)),
             paint(f.top),
+            1.,
         );
     }
     slab(
         m,
         &j.torso,
-        [0.158, 0.1, 0.42],
-        [0.02, 0.14, 0.12],
-        paint(f.skin),
+        [0.17, 0.087, 0.44],
+        [0.035, 0.175, 0.205],
+        paint(0x521f1d),
     );
-    // Eyes that have seen the budget.
-    m.glow(|m| {
-        for y in [-0.075, 0.075] {
-            slab(m, &j.head, [0.18, y, 0.23], [0.03, 0.075, 0.06], 0xf4ff6a);
-        }
-    });
-    let jaw = 0.03 + 0.04 * (t * 5.).sin().max(0.);
-    slab(m, &j.head, [0.175, 0., 0.06], [0.03, 0.17, 0.05 + jaw], INK);
+    for i in 0..3 {
+        patch(
+            m,
+            &j.torso,
+            0.193,
+            0.085,
+            0.38 + i as f32 * 0.055,
+            0.055 + 0.008 * i as f32,
+            0.013,
+            0xdac49d,
+        );
+    }
+    let h = j.head.roll((id / 3 % 5) as f32 * 0.105 - 0.21);
+    for side in [-1., 1.] {
+        let socket = h.of(Pose::at(0.168, side * 0.073, 0.22).roll(side * 0.26));
+        slab(m, &socket, [0.; 3], [0.05, 0.131, 0.115], paint(0x302129));
+        m.glow(|m| patch(m, &socket, 0.029, 0., 0., 0.032, 0.021, 0xffd648));
+        patch(m, &socket, 0.027, 0., -0.059, 0.043, 0.011, 0x733120);
+    }
+    let jaw = 0.04 + 0.04 * (t * 5.).sin().max(0.);
     slab(
         m,
-        &j.head,
-        [0.18, 0.03, 0.075],
-        [0.04, 0.05, 0.03],
-        0xe8e2c0,
+        &h,
+        [0.166, 0., 0.06],
+        [0.055, 0.2, 0.042 + jaw],
+        paint(INK),
     );
-    // Beard and a hat.
-    if id % 2 == 0 {
+    for i in [-2, -1, 1, 2] {
+        patch(
+            m,
+            &h,
+            0.197,
+            i as f32 * 0.036,
+            0.066 + jaw * 0.34,
+            0.014,
+            0.017,
+            0xe3cd9d,
+        );
+    }
+    slab(
+        m,
+        &h,
+        [0.133, 0., 0.02 - jaw * 0.5],
+        [0.16, 0.218, 0.048],
+        paint(0xbaa57e),
+    );
+    let hat = [0x872835, 0x58384c, 0xa36420, 0x352b34][id / 3 % 4];
+    let cap = h.of(Pose::at(-0.035, 0., 0.348).roll(0.17));
+    tailor(m, &cap, [0.; 3], [0.38, 0.397, 0.195], paint(hat));
+    if id / 4 % 2 == 0 {
         slab(
             m,
-            &j.head,
-            [0.12, 0., -0.03],
-            [0.18, 0.27, 0.12],
+            &cap,
+            [0.143, 0., -0.043],
+            [0.313, 0.362, 0.034],
+            paint(0x372326),
+        );
+    } else {
+        tailor(
+            m,
+            &cap,
+            [0., 0., -0.041],
+            [0.419, 0.41, 0.075],
             paint(f.hair),
         );
     }
-    let hat = [0x8c3434, 0x2e5c74, 0xb08a34, 0x3c3c40][id % 4];
     slab(
         m,
-        &j.head,
-        [-0.01, 0., 0.36],
-        [0.35, 0.34, 0.13],
-        paint(hat),
-    );
-    slab(
-        m,
-        &j.head,
-        [-0.03, 0., 0.45],
-        [0.25, 0.24, 0.08],
-        paint(hat),
-    );
-    slab(
-        m,
-        &j.head,
-        [-0.14, 0., 0.14],
-        [0.1, 0.32, 0.32],
+        &h,
+        [-0.144, 0., 0.121],
+        [0.13, 0.302, 0.359],
         paint(f.hair),
     );
     match kind {
         // He never left his tent. It just came along.
         0 => {
-            let k = [0xe0782c, 0x3478b4, 0x54963c][id % 3];
+            let k = [0xe0782c, 0x702938, 0x54963c][id % 3];
             let tent = j.torso.of(Pose::at(-0.12, 0., 0.05).pitch(-0.12));
             for side in [-1., 1.] {
                 let wall = tent.of(Pose::at(0., side * 0.31, 0.32).roll(side * 0.42));
@@ -249,9 +291,9 @@ pub(super) fn zombie(m: &mut Mesh, p: &Player, act: &Act, kind: usize) {
                 [0.05, 0.62, 0.42],
                 paint(0xb98a52),
             );
-            for (z, w) in [(0.42, 0.44), (0.32, 0.5), (0.22, 0.32)] {
-                slab(m, &sign, [0.05, 0., z], [0.02, w, 0.045], INK);
-            }
+            larimer::text(m, "VOTE", 0.022, paint(0x581620), |x, y| {
+                sign.point([0.054, -x, 0.32 + y])
+            });
         }
     }
 }
@@ -277,7 +319,7 @@ pub(super) fn cart(m: &mut Mesh, p: &Pose, id: usize, white: bool) {
         slab(m, p, [0.48, 0., z], [0.03, 0.56, 0.035], paint(WIRE));
     }
     slab(m, p, [-0.62, 0., 1.02], [0.07, 0.62, 0.07], paint(0xc8342c));
-    let bags = [0x2a2c32, 0x3c74a8, 0xd8d2c0, 0x8a5a34, 0x50803c];
+    let bags = [0x2a2c32, 0x5f4235, 0xd8d2c0, 0x8a5a34, 0x50803c];
     for i in 0..5 {
         let v = i as f32;
         let at = [
@@ -295,7 +337,7 @@ pub(super) fn cart(m: &mut Mesh, p: &Pose, id: usize, white: bool) {
         );
     }
 }
-/// Folded in half and still walking. Colfax calls it yoga.
+/// Two postures share the same hood and pack.
 pub(super) fn folder(m: &mut Mesh, p: &Player, act: &Act, upright: bool) {
     let id = p.id as usize;
     let t = act.t + p.id as f32 * 0.77;
@@ -304,7 +346,7 @@ pub(super) fn folder(m: &mut Mesh, p: &Player, act: &Act, upright: bool) {
     let f = Folk {
         skin: [0xb8b09c, 0xa8a890, 0xc0a890][id % 3],
         hair: [0x3c3026, 0x8a7a54, 0x6a4030][id / 3 % 3],
-        top: [0x4c5470, 0x6c6c70, 0x3f6048, 0x7c4440][id / 2 % 4],
+        top: [0x423249, 0x61422b, 0x334833, 0x742837][id / 2 % 4],
         legs: [0x54585c, 0x3a4048][id % 2],
         shoes: [0xd8d4c8, 0x9c3c3c][id % 2],
     };
@@ -326,57 +368,116 @@ pub(super) fn folder(m: &mut Mesh, p: &Player, act: &Act, upright: bool) {
         }
     };
     let j = body(m, &ground(p, 0.07 * (t * 1.9).sin()), f, s, white);
-    // Hood up, eyes shut to a line.
-    slab(
+    let h = j.head;
+    let b = j.torso;
+    let lining = [0x8f5331, 0x762336, 0x25232b][id / 3 % 3];
+    let pack = [0x693f24, 0x393124, 0x592338][id / 5 % 3];
+    oval(
         m,
-        &j.head,
-        [-0.05, 0., 0.24],
-        [0.33, 0.37, 0.4],
+        &b,
+        [-0.146, 0., 0.579],
+        [0.292, 0.494, 0.286],
         paint(f.top),
     );
-    slab(
-        m,
-        &j.torso,
-        [-0.17, 0., 0.56],
-        [0.14, 0.36, 0.26],
-        paint(f.top),
-    );
-    for y in [-0.075, 0.075] {
-        slab(m, &j.head, [0.18, y, 0.2], [0.02, 0.09, 0.025], INK);
-        slab(m, &j.head, [0.178, y, 0.165], [0.02, 0.1, 0.03], 0x8a6a80);
+    if id / 3 % 2 == 0 {
+        oval(
+            m,
+            &h,
+            [-0.064, 0., 0.21],
+            [0.405, 0.46, 0.504],
+            paint(f.top),
+        );
+        oval(
+            m,
+            &h,
+            [0.036, 0., 0.338],
+            [0.312, 0.38, 0.166],
+            paint(lining),
+        );
+    } else {
+        for i in -2..=2 {
+            let y = i as f32 * 0.068;
+            oval(
+                m,
+                &h.of(Pose::at(-0.064, y, 0.30 - y * y * 3.).pitch(-0.27)),
+                [0.; 3],
+                [0.386, 0.152, 0.211],
+                paint(f.hair),
+            );
+        }
     }
-    slab(m, &j.head, [0.18, 0., 0.05], [0.02, 0.1, 0.05], INK);
+    for side in [-1., 1.] {
+        let eye = h.of(Pose::at(0.154, side * 0.067, 0.204).roll(-side * 0.2));
+        oval(
+            m,
+            &eye,
+            [0., 0., -0.025],
+            [0.062, 0.128, 0.093],
+            paint(0x724434),
+        );
+        oval(m, &eye, [0.021, 0., 0.], [0.036, 0.105, 0.032], paint(INK));
+        oval(
+            m,
+            &eye,
+            [0.033, 0., -0.009],
+            [0.018, 0.039, 0.012],
+            paint(0xdab68e),
+        );
+        tailor(
+            m,
+            &h,
+            [0.057, side * 0.152, 0.18],
+            [0.166, 0.102, 0.316],
+            paint(f.hair),
+        );
+        let strap = b.of(Pose::at(0.13, side * 0.197, 0.44).roll(side * 0.19));
+        tailor(m, &strap, [0.; 3], [0.115, 0.083, 0.507], paint(pack));
+        slab(
+            m,
+            &strap,
+            [0.052, 0., 0.043],
+            [0.023, 0.094, 0.066],
+            paint(0xb3874e),
+        );
+        let cuff = j.hands[usize::from(side > 0.)];
+        slab(
+            m,
+            &cuff,
+            [-0.11, 0., 0.],
+            [0.075, 0.167, 0.169],
+            paint(lining),
+        );
+    }
+    oval(
+        m,
+        &h,
+        [0.15, 0., 0.075],
+        [0.064, 0.121, 0.028],
+        paint(0x582729),
+    );
+    tailor(m, &b, [-0.27, 0., 0.349], [0.33, 0.49, 0.595], paint(pack));
     slab(
         m,
-        &j.head,
-        [0.1, 0.12, 0.34],
-        [0.14, 0.12, 0.08],
-        paint(f.hair),
-    );
-    // One shoelace has been undone since spring, and the backpack is open.
-    slab(
-        m,
-        &j.torso,
-        [-0.26, 0., 0.32],
-        [0.2, 0.36, 0.44],
-        paint(0x8a6a30),
+        &b,
+        [-0.427, 0., 0.28],
+        [0.081, 0.326, 0.235],
+        paint(lining),
     );
     slab(
         m,
-        &j.torso,
-        [-0.37, 0., 0.24],
-        [0.06, 0.26, 0.2],
-        paint(0x6a4c22),
+        &b,
+        [-0.464, 0., 0.374],
+        [0.054, 0.345, 0.071],
+        paint(0x301f20),
     );
-    // Stars go round his head. He is fine.
-    if p.dead == 0 {
-        m.glow(|m| {
-            for i in 0..3 {
-                let v = V(0.34, 0.).rot(t * 2.2 + i as f32 * 2. * PI / 3.);
-                let at = [j.head.o[0] + v.0, j.head.o[1] + 0.5, j.head.o[2] + v.1];
-                m.bx(at, [0.07; 3], [0x9cff6a, 0xff8ae0, 0x6ae0ff][i]);
-            }
-        });
+    for i in -1..=1 {
+        let patch = b.of(Pose::at(-0.475, 0.062 * i as f32, 0.278).roll(0.46));
+        slab(m, &patch, [0.; 3], [0.013, 0.018, 0.091], paint(0xc39b67));
+    }
+    let roll = b.of(Pose::at(-0.316, 0., 0.608).roll(1.48));
+    tailor(m, &roll, [0.; 3], [0.196, 0.205, 0.654], paint(lining));
+    for z in [-0.21, 0.21] {
+        tailor(m, &roll, [0., 0., z], [0.209, 0.224, 0.047], paint(INK));
     }
 }
 /// A working woman in a big coat and bigger boots, with a brick in her handbag.
@@ -385,8 +486,8 @@ pub(super) fn lady(m: &mut Mesh, p: &Player, act: &Act) {
     let t = act.t + p.id as f32 * 0.71;
     let white = act.hurt > 0.3;
     let paint = |k: u32| if white { 0xffffff } else { k };
-    let coat = [0xd8a04c, 0xe83c8c, 0xb02838, 0x7c48b8, 0xeee6da][id % 5];
-    let hair = [0xf0d070, 0xc8402c, 0x2a1c1c, 0xff7ac0, 0x6a3c24][id / 2 % 5];
+    let coat = [0xd8a04c, 0x992047, 0xb02838, 0x7c48b8, 0x6a3427][id % 5];
+    let hair = [0xf0d070, 0xc8402c, 0x2a1c1c, 0x8f3547, 0x6a3c24][id / 2 % 5];
     let f = Folk {
         skin: [0xd8a07c, 0x8a5a40, 0xf0c4a0, 0x6b4634][id % 4],
         hair,
@@ -416,7 +517,7 @@ pub(super) fn lady(m: &mut Mesh, p: &Player, act: &Act) {
     slab(m, &j.torso, [-0.02, 0., 0.13], [0.35, 0.5, 0.1], INK);
     slab(m, &j.torso, [0.16, 0., 0.13], [0.04, 0.12, 0.12], 0xf0c040);
     let fur = if id % 5 == 4 { 0xb8a898 } else { 0xf6ead8 };
-    slab(m, &j.torso, [0., 0., 0.66], [0.42, 0.58, 0.15], paint(fur));
+    oval(m, &j.torso, [0., 0., 0.66], [0.42, 0.58, 0.15], paint(fur));
     slab(
         m,
         &j.torso,
@@ -445,21 +546,21 @@ pub(super) fn lady(m: &mut Mesh, p: &Player, act: &Act) {
         }
     }
     // Hair with its own weather, lashes, lipstick and hoops.
-    slab(
+    oval(
         m,
         &j.head,
         [-0.08, 0., 0.32],
         [0.42, 0.46, 0.28],
         paint(hair),
     );
-    slab(
+    oval(
         m,
         &j.head,
         [-0.14, 0., 0.1],
         [0.26, 0.52, 0.42],
         paint(hair),
     );
-    slab(
+    oval(
         m,
         &j.head,
         [-0.17, 0., -0.13],
@@ -467,7 +568,7 @@ pub(super) fn lady(m: &mut Mesh, p: &Player, act: &Act) {
         paint(hair),
     );
     for y in [-0.075, 0.075] {
-        slab(m, &j.head, [0.18, y, 0.235], [0.03, 0.1, 0.035], 0x4a8ad8);
+        slab(m, &j.head, [0.18, y, 0.235], [0.03, 0.1, 0.035], 0x64213e);
         slab(m, &j.head, [0.18, y, 0.2], [0.035, 0.075, 0.045], INK);
         slab(
             m,

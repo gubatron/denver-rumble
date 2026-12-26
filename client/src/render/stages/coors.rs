@@ -394,7 +394,13 @@ fn trophy(m: &mut Mesh, p: &Player, act: &Act) {
         .roll(step * 0.12)
         .pitch(-down * 1.5);
     let r = &root;
-    let gold = c(TROPHY);
+    let gold = c([TROPHY, 0xb87036, 0xd59b47][p.id as usize % 3]);
+    for i in 0..10 {
+        let flute = r
+            .yaw(i as f32 * std::f32::consts::TAU / 10.)
+            .of(Pose::at(0.478, 0., 1.51).pitch(0.121));
+        tailor(m, &flute, [0.; 3], [0.072, 0.092, 0.383], c(0xb57424));
+    }
     for s in [-1., 1.] {
         tube(
             m,
@@ -520,11 +526,18 @@ fn scoreboard(m: &mut Mesh, p: &Player, act: &Act) {
 }
 /// The Crooked Umpire. Every call goes to whoever paid for it.
 fn dress(k: &mut Kit, p: &Player) {
+    uniform(k, p);
     if !matches!(p.role, Role::Elite(_)) {
         return;
     }
     const SKIN: u32 = 0xe0a883;
-    k.head([0.02, 0., 0.14], [0.28, 0.3, 0.34], SKIN);
+    oval(
+        k.m,
+        &k.root.of(k.head),
+        [0.02, 0., 0.14],
+        [0.28, 0.3, 0.34],
+        if k.hurt { 0xffffff } else { SKIN },
+    );
     // Cap worn backwards under the mask, and the cage over a red face.
     k.head([-0.02, 0., 0.36], [0.4, 0.42, 0.15], BLACK);
     k.head([-0.26, 0., 0.3], [0.22, 0.32, 0.05], BLACK);

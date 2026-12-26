@@ -211,6 +211,10 @@ fn boss_triangles() {
         let mut n = m.0.len() / 18;
         for i in m.1 {
             assert!(i.data.iter().all(|v| v.is_finite()));
+            // Equipment is shared with players and budgeted separately.
+            if !p.role.is_boss() && level != Level::CityPark && i.model == Model::MG {
+                continue;
+            }
             n += if i.clay == 0 {
                 models::range(i.model).1 as usize / 3
             } else {
@@ -223,6 +227,29 @@ fn boss_triangles() {
         }
         n
     };
+    for level in Level::ALL
+        .into_iter()
+        .chain([Level::Underground, Level::Capitol])
+    {
+        for role in [Role::Minion(level), Role::Elite(level)] {
+            let mut peak = 0;
+            for id in 0..48 {
+                let p = Player {
+                    role,
+                    id,
+                    dir: V(1., 0.),
+                    hp: 100,
+                    max: 100,
+                    moving: true,
+                    slot: 2,
+                    ..Default::default()
+                };
+                peak = peak.max(triangles(level, &p, 0.83));
+            }
+            println!("{role:?} {peak}");
+            assert!((1..=3500).contains(&peak), "{role:?} {peak}");
+        }
+    }
     // Additional local snapshots.
     if let Some(dir) = std::env::var_os("RUMBLE_SCENES") {
         for f in std::fs::read_dir(dir).unwrap() {
@@ -275,6 +302,50 @@ fn boss_triangles() {
     }
 }
 
+/// The operator has just emitted one fighter, torso first. Keep the exact
+/// animated transforms and weapon, switching only the clothing on these bones.
+fn uniform(k: &mut Kit, p: &Player) {
+    if !matches!(p.role, Role::Minion(_) | Role::Elite(_)) {
+        return;
+    }
+    let build = [0.94, 1., 1.08, 1.03][p.id as usize % 4];
+    for i in k.m.1.iter_mut().rev() {
+        if i.clay != 0 {
+            continue;
+        }
+        let body = i.model == Model::BODY;
+        if body {
+            i.model = Model::JERKIN;
+        } else if let Some(part) = comrade::street_part(i.model) {
+            i.model = part;
+        } else {
+            continue;
+        }
+        for row in i.data[..12].chunks_exact_mut(4) {
+            row[1] *= build;
+        }
+        if body {
+            break;
+        }
+    }
+    let b = k.root.of(k.body);
+    let c = |v| if k.hurt { 0xffffff } else { v };
+    // Rolled collar and a brass-clasped cross belt, visible from behind.
+    let leather = [0x432722, 0x542421, 0x2f2722][p.id as usize / 3 % 3];
+    for side in [-1., 1.] {
+        let q = b.of(Pose::at(0., 0.18 * side, 0.59).roll(-side * 0.42));
+        tailor(k.m, &q, [0.; 3], [0.49, 0.21, 0.23], c(leather));
+        let belt = b.of(Pose::at(0.217 * side, 0., 0.347).roll(0.6));
+        slab(k.m, &belt, [0.; 3], [0.053, 0.094, 0.74], c(leather));
+        slab(
+            k.m,
+            &belt,
+            [side * 0.032, 0., 0.12],
+            [0.02, 0.106, 0.067],
+            c(0xd49848),
+        );
+    }
+}
 /// Fold a strip of saddle leather over a brass keeper. Local Z runs up the strap.
 fn strap(m: &mut Mesh, p: &Pose, k: u32, white: bool) {
     let c = |v| if white { 0xffffff } else { v };

@@ -1,6 +1,6 @@
 use super::*;
 pub(super) const SHOW: Show = Show {
-    tint: |role| if role.is_boss() { 0x912032 } else { 0x9fd8c8 },
+    tint: |role| if role.is_boss() { 0x912032 } else { 0x57513c },
     helmet: |_| false,
     dress,
     figure,
@@ -13,6 +13,7 @@ pub(super) const SHOW: Show = Show {
     ..PLAIN
 };
 fn dress(k: &mut Kit, p: &Player) {
+    uniform(k, p);
     match p.role {
         Role::Boss(_) => {
             let h = k.root.of(k.head);
@@ -112,9 +113,37 @@ fn dress(k: &mut Kit, p: &Player) {
             k.block(up, [0., 0., 0.], [0.07, 0.07, 1.], 0x6b4526);
             k.block(up, [0.17, 0., 0.36], [0.36, 0.06, 0.3], 0xd7dee2);
             k.block(up, [0.36, 0., 0.36], [0.06, 0.065, 0.38], 0xc01525);
+            for i in -3..=3 {
+                let pleat = Pose::at(0., 0., 0.419).yaw(i as f32 * 0.67).pitch(-0.17);
+                tailor(
+                    k.m,
+                    &k.root.of(pleat),
+                    [0.223, 0., 0.],
+                    [0.121, 0.163, 0.537],
+                    if k.hurt { 0xffffff } else { 0x46372f },
+                );
+            }
             // A long skirt.
             k.stand([0., 0., 0.62], [0.36, 0.42, 0.42], 0x5b7f78);
             k.stand([-0.02, 0., 0.3], [0.5, 0.58, 0.34], 0x4d6e68);
+        }
+        Role::Minion(_) => {
+            let h = k.root.of(k.head);
+            let white = k.hurt;
+            let c = |v| if white { 0xffffff } else { v };
+            oval(k.m, &h, [0., 0., 0.22], [0.382, 0.383, 0.46], c(0x714234));
+            tailor(k.m, &h, [0., 0., 0.398], [0.462, 0.481, 0.219], c(0x782330));
+            k.head([0.157, 0., 0.129], [0.145, 0.339, 0.189], 0x261e25);
+            for side in [-1., 1.] {
+                k.head([0.18, side * 0.079, 0.263], [0.054, 0.079, 0.041], 0xe0ad59);
+                oval(
+                    k.m,
+                    &h,
+                    [0., side * 0.213, 0.244],
+                    [0.184, 0.104, 0.227],
+                    c(0x2b2022),
+                );
+            }
         }
         _ => {}
     }
