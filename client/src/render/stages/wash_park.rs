@@ -48,11 +48,11 @@ fn gnome(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
     let paint = |k: u32| if act.hurt > 0.3 { 0xffffff } else { k };
     let (treasurer, secretary) = (p.name == "Treasurer", p.name == "Secretary");
     let (hat, coat, beard) = if treasurer {
-        (0xffc21f, 0x6a2fa0, 0xfafafa)
+        (0xc79027, 0x502758, 0xe7d6b4)
     } else if secretary {
-        (0x1f7de0, 0xe8e2d0, 0xe8772a)
+        (0x1d5287, 0xbeb49c, 0xaa4922)
     } else {
-        (RED, 0x1d3f8a, 0xfafafa)
+        (RED, 0x162c58, 0xe1d1bd)
     };
     let gone = fallen(p);
     let busy = p.load > 0 && p.dead == 0;
@@ -153,19 +153,56 @@ fn gnome(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         10,
     );
     for s in [-1., 1.] {
-        slab(
+        oval(
+            m,
+            &root,
+            [0.622, s * 0.481, 2.52],
+            [0.475, 0.45, 0.413],
+            paint(0xcd7960),
+        );
+        oval(
+            m,
+            &root,
+            [0.665, s * 0.339, 2.814],
+            [0.25, 0.52, 0.471],
+            paint(0x48222a),
+        );
+        oval(
             m,
             &root,
             [0.7, s * 0.33, 2.82],
             [0.22, 0.36, 0.34],
-            paint(0xffffff),
+            paint(0xffeac5),
         );
-        slab(m, &root, [0.8, s * 0.27, 2.8], [0.08, 0.17, 0.22], INK);
+        oval(
+            m,
+            &root,
+            [0.8, s * 0.27, 2.8],
+            [0.08, 0.17, 0.22],
+            paint(INK),
+        );
+        // Crazed porcelain around the eyes, repaired with gold.
+        for i in 0..3 {
+            let split = root.of(Pose::at(
+                0.75,
+                s * (0.508 + i as f32 * 0.044),
+                2.724 - i as f32 * 0.073,
+            )
+            .roll(s * if i == 1 { -0.21 } else { 0.87 }));
+            cast(
+                m,
+                &split,
+                Model::BILLET,
+                [0.; 3],
+                [0.036, 0.03, 0.126],
+                paint(0xeeb35d),
+            );
+        }
         let brow = root.of(Pose::at(0.82, s * 0.36, 3.05)).roll(s * 0.42);
-        slab(m, &brow, [0., 0., 0.], [0.16, 0.5, 0.15], paint(beard));
+        oval(m, &brow, [0., 0., 0.], [0.16, 0.5, 0.15], paint(beard));
         // A mustache that droops over the beard.
         let hair = root.of(Pose::at(0.86, s * 0.32, 2.3)).roll(-s * 0.35);
-        slab(m, &hair, [0., 0., 0.], [0.26, 0.72, 0.24], paint(beard));
+        oval(m, &hair, [0., 0., 0.], [0.26, 0.72, 0.24], paint(beard));
     }
     // The beard is a wedge that hangs to the belt.
     let sway = 0.08 * (t * 3.).sin();
@@ -204,6 +241,63 @@ fn gnome(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         16,
     );
     rod(m, &root, ([-0.3, 0., 4.], 0.5), (tip, 0.04), paint(hat), 16);
+    for i in -4..=4 {
+        let u = i as f32 / 4.;
+        let lock = root.of(
+            Pose::at(1.038 - u * u * 0.36, 0.51 * u + sway, 1.63 + 0.235 * u * u)
+                .roll(-0.427 * u)
+                .pitch(-0.26),
+        );
+        tailor(
+            m,
+            &lock,
+            [0.; 3],
+            [0.56, 0.354, 1.48 - 0.55 * u * u],
+            paint(if i % 2 == 0 {
+                beard
+            } else if secretary {
+                0xdc7640
+            } else {
+                0xb2a490
+            }),
+        );
+    }
+    for s in [-1., 1.] {
+        strap(
+            m,
+            &root.of(Pose::at(0.687, s * 0.787, 1.64)
+                .yaw(s * 0.86)
+                .pitch(-0.32)
+                .grow(1.24)),
+            0x48261d,
+            act.hurt > 0.3,
+        );
+        oval(
+            m,
+            &root,
+            [0., s * 0.94, 2.02],
+            [0.89, 0.79, 0.73],
+            paint(coat),
+        );
+    }
+    rod(
+        m,
+        &root,
+        ([-0.18, 0., 3.19], 0.891),
+        ([-0.196, 0., 3.347], 0.784),
+        paint(0x41271e),
+        16,
+    );
+    for i in 0..16 {
+        let at = root.of(Pose::at(-0.185, 0., 3.24).yaw(i as f32 * std::f32::consts::TAU / 16.));
+        oval(
+            m,
+            &at,
+            [0.865, 0., 0.],
+            [0.069, 0.098, 0.081],
+            paint(0xedb858),
+        );
+    }
     let badge = root.of(Pose::at(0., 0., 3.45)).pitch(-0.42);
     let ink = if hat == RED { YELLOW } else { RED };
     print(m, &badge, 0.72, 0.16, 0.7, &STAR, ink);
@@ -227,7 +321,17 @@ fn gnome(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         let elbow = [0.35, s * 1.35, 1.6 + if s < 0. { raise * 0.4 } else { 0. }];
         rod(m, &root, (from, 0.34), (elbow, 0.33), paint(coat), 9);
         rod(m, &root, (elbow, 0.33), (hand, 0.27), paint(coat), 9);
-        slab(m, &root, hand, [0.4, 0.4, 0.42], paint(0xf4f0e2));
+        grasp(
+            m,
+            &root
+                .of(Pose {
+                    o: hand,
+                    ..Pose::HOME
+                })
+                .grow(0.52),
+            s,
+            paint(0xe0c69e),
+        );
         if s > 0. {
             let at = |u: f32| std::array::from_fn(|i| from[i] + (elbow[i] - from[i]) * u);
             rod(m, &root, (at(0.45), 0.41), (at(0.95), 0.41), paint(RED), 9);

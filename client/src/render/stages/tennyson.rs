@@ -19,9 +19,9 @@ const RUSH: u32 = 3;
 const SPOTLIGHT: u32 = 4;
 const WINDUP: f32 = 38.;
 
-const OAK: u32 = 0xbb7244;
-const PLANK: u32 = 0xe4a566;
-const SUIT: u32 = 0x2f6f73;
+const OAK: u32 = 0x713a24;
+const PLANK: u32 = 0xae6a38;
+const SUIT: u32 = 0x184855;
 const RED: u32 = 0xd3141f;
 const INK: u32 = 0xff2a30;
 const PAPER: u32 = 0xfff6e2;
@@ -170,6 +170,29 @@ fn board(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         }
     }
 
+    for s in [-1., 1.] {
+        for face in [-1., 1.] {
+            let corner = top.of(Pose::at(face * 0.927, s * 2.478, -0.235).yaw(if face > 0. {
+                0.
+            } else {
+                TAU / 2.
+            }));
+            cast(
+                m,
+                &corner,
+                Model::BILLET,
+                [0.; 3],
+                [0.185, 0.516, 1.212],
+                paint(0x704626),
+            );
+            strap(
+                m,
+                &corner.of(Pose::at(0.096, 0., 0.).grow(1.18)),
+                0x361f18,
+                white,
+            );
+        }
+    }
     // One very wide jacket with room for three.
     let sway = 0.04 * (t * 3.).sin();
     let seat = top.of(Pose::at(-0.25, 0., 0.55).roll(sway));
@@ -190,6 +213,26 @@ fn board(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         slab(m, &seat, [0.53, y, 0.6], [0.05, 0.2, 0.8], paint(RED));
         if n == 1 {
             slab(m, &seat, [0., 0., 1.3], [0.85, 1.3, 0.5], paint(SUIT));
+        }
+        for s in [-1., 1.] {
+            let lapel = seat.of(Pose::at(0.472, y + s * 0.315, 0.693).roll(-0.39 * s));
+            tailor(m, &lapel, [0.; 3], [0.143, 0.426, 1.02], paint(0x346670));
+            oval(
+                m,
+                &seat,
+                [-0.025, y + s * 0.42, 0.928],
+                [0.96, 0.771, 0.656],
+                paint(SUIT),
+            );
+            for i in 0..3 {
+                oval(
+                    m,
+                    &seat,
+                    [0.496, y + s * 0.426, 0.182 + i as f32 * 0.14],
+                    [0.083; 3],
+                    paint(0xd1a365),
+                );
+            }
         }
         let talk = (t * 7. + n as f32 * 2.1).sin();
         let head = seat.of(Pose::at(0.05, y, 1.2 + tall)
@@ -253,17 +296,32 @@ fn board(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
 }
 /// A sleeve with a cuff and a hand.
 fn arm(m: &mut Mesh, p: &Pose, a: Pt, b: Pt, paint: &dyn Fn(u32) -> u32) {
-    const PARTS: usize = 5;
-    for n in 0..=PARTS {
-        let u = n as f32 / PARTS as f32;
-        let at = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * u);
-        let (k, w) = match n {
-            PARTS => (0xf0c3a2, 0.36),
-            4 => (PAPER, 0.42),
-            _ => (SUIT, 0.46),
-        };
-        slab(m, p, at, [w, w, 0.5], paint(k));
+    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let len = d[0].hypot(d[1]).hypot(d[2]);
+    let front = if d[2].abs() > 0.8 * len {
+        [1., 0., 0.]
+    } else {
+        [0., 0., 1.]
+    };
+    if len < 0.001 {
+        return;
     }
+    let sleeve = p.of(Pose::bone(a, b, front));
+    oval(
+        m,
+        &sleeve,
+        [len * 0.41, 0., 0.],
+        [len + 0.37, 0.65, 0.63],
+        paint(SUIT),
+    );
+    let cuff = sleeve.of(Pose::at(len * 0.81, 0., 0.).pitch(1.57));
+    tailor(m, &cuff, [0.; 3], [0.538, 0.543, 0.278], paint(PAPER));
+    grasp(
+        m,
+        &p.of(Pose { o: b, ..Pose::HOME }).grow(0.465),
+        if a[1] > 0. { 1. } else { -1. },
+        paint(0xe9ad83),
+    );
 }
 /// `p` is at the neck. Each has a face for refusing things.
 fn clerk(m: &mut Mesh, p: &Pose, n: usize, talk: f32, angry: bool, paint: &dyn Fn(u32) -> u32) {
@@ -272,8 +330,14 @@ fn clerk(m: &mut Mesh, p: &Pose, n: usize, talk: f32, angry: bool, paint: &dyn F
     } else {
         [0xf0c3a2, 0xc98d68, 0xf4d2b8][n]
     });
-    let mut b = |at, box_, k: u32| slab(m, p, at, box_, paint(k));
-    b([0., 0., 0.26], [0.46, 0.48, 0.52], skin);
+    let mut b = |at, box_, k: u32| oval(m, p, at, box_, paint(k));
+    b([0., 0., 0.26], [0.52, 0.54, 0.59], skin);
+    b([0.106, 0., 0.092], [0.292, 0.34, 0.217], skin);
+    for s in [-1., 1.] {
+        b([0.173, s * 0.129, 0.212], [0.156, 0.161, 0.141], skin);
+        b([0.19, s * 0.105, 0.318], [0.13, 0.202, 0.158], 0x4d2824);
+        b([0., s * 0.253, 0.227], [0.106, 0.078, 0.154], skin);
+    }
     b([0.26, 0., 0.22], [0.1, 0.1, 0.13], skin);
     b(
         [0.235, 0., 0.09],
@@ -281,16 +345,24 @@ fn clerk(m: &mut Mesh, p: &Pose, n: usize, talk: f32, angry: bool, paint: &dyn F
         0x5a0d12,
     );
     for s in [-1., 1.] {
-        b([0.235, s * 0.088, 0.32], [0.03, 0.15, 0.13], 0xffffff);
-        b([0.255, s * 0.095, 0.31], [0.02, 0.06, 0.08], BLACK);
+        b([0.254, s * 0.088, 0.32], [0.03, 0.15, 0.13], 0xffffff);
+        b([0.27, s * 0.095, 0.31], [0.02, 0.06, 0.08], BLACK);
         b([0.25, s * 0.088, 0.4], [0.05, 0.18, 0.05], 0x3b2a22);
+    }
+    // Identical gold teeth, down to the missing incisor.
+    for tooth in [-2, -1, 1, 2] {
+        b(
+            [0.256, tooth as f32 * 0.038, 0.102],
+            [0.03, 0.033, 0.045],
+            0xeab450,
+        );
     }
     match n {
         0 => {
             // Blue bun and cat-eye glasses.
-            b([-0.04, 0., 0.56], [0.52, 0.54, 0.16], 0x2f7dff);
-            b([-0.22, 0., 0.32], [0.14, 0.54, 0.5], 0x2f7dff);
-            b([-0.1, 0., 0.76], [0.3, 0.3, 0.3], 0x2f7dff);
+            b([-0.04, 0., 0.56], [0.52, 0.54, 0.16], 0x2058a5);
+            b([-0.22, 0., 0.32], [0.14, 0.54, 0.5], 0x2058a5);
+            b([-0.1, 0., 0.76], [0.3, 0.3, 0.3], 0x2058a5);
             b([0.27, 0., 0.33], [0.02, 0.1, 0.03], RED);
             for s in [-1., 1.] {
                 b([0.265, s * 0.13, 0.4], [0.03, 0.22, 0.05], RED);
@@ -306,10 +378,10 @@ fn clerk(m: &mut Mesh, p: &Pose, n: usize, talk: f32, angry: bool, paint: &dyn F
         }
         _ => {
             // Pink beehive, higher than policy allows.
-            b([-0.03, 0., 0.58], [0.54, 0.56, 0.2], 0xff4fa8);
-            b([-0.05, 0., 0.78], [0.44, 0.46, 0.24], 0xff4fa8);
-            b([-0.06, 0., 0.96], [0.3, 0.32, 0.16], 0xff4fa8);
-            b([-0.22, 0., 0.32], [0.14, 0.56, 0.4], 0xff4fa8);
+            b([-0.03, 0., 0.58], [0.54, 0.56, 0.2], 0xa73562);
+            b([-0.05, 0., 0.78], [0.44, 0.46, 0.24], 0xa73562);
+            b([-0.06, 0., 0.96], [0.3, 0.32, 0.16], 0xa73562);
+            b([-0.22, 0., 0.32], [0.14, 0.56, 0.4], 0xa73562);
             b([0.05, 0., 0.7], [0.5, 0.06, 0.06], 0xfff0a0);
         }
     }

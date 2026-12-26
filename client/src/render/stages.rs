@@ -157,14 +157,9 @@ fn cast(m: &mut Mesh, p: &Pose, model: Model, at: Pt, size: Pt, k: u32) {
     q.x = p.x.map(|v| v * size[0]);
     q.y = p.y.map(|v| v * size[1]);
     q.z = p.z.map(|v| v * size[2]);
-    m.model(
-        model,
-        q,
-        Look {
-            hurt: if k == 0xffffff { 1. } else { 0. },
-            ..Look::of(k)
-        },
-    );
+    // Stage figures flash by painting their parts white. The operator's hurt
+    // channel adds red, including on ordinary white details such as teeth.
+    m.model(model, q, Look::of(k));
 }
 
 pub(super) fn slab(m: &mut Mesh, p: &Pose, at: Pt, size: Pt, k: u32) {
@@ -189,49 +184,87 @@ fn tailor(m: &mut Mesh, p: &Pose, at: Pt, size: Pt, k: u32) {
 }
 
 #[test]
+fn stage_white_stays_white() {
+    let mut m = Mesh::default();
+    for shape in [Model::PANEL, Model::OVAL, Model::TAILORED, Model::BILLET] {
+        cast(&mut m, &Pose::HOME, shape, [0.; 3], [1.; 3], 0xffffff);
+        assert_eq!(&m.1.last().unwrap().data[12..16], &[1., 1., 1., 0.]);
+    }
+}
+
+#[test]
 fn boss_triangles() {
     let atelier = clay::Atelier::new(heroes::CLAY);
     let mut counts = [None; heroes::CLAYS];
+    let mut triangles = |level, p: &Player, t| {
+        let mut m = Mesh::default();
+        let act = Act {
+            t,
+            ..Default::default()
+        };
+        if !(show(level).figure)(&mut m, &mut Mesh::default(), p, &act) {
+            models::operator(&mut m, p, &models::Gait::default(), act);
+        }
+        let mut n = m.0.len() / 18;
+        for i in m.1 {
+            assert!(i.data.iter().all(|v| v.is_finite()));
+            n += if i.clay == 0 {
+                models::range(i.model).1 as usize / 3
+            } else {
+                let j = i.clay as usize - 1;
+                *counts[j].get_or_insert_with(|| {
+                    let (hero, part, detail) = heroes::unclay(j);
+                    atelier.part(hero, part, detail).len() / 60
+                })
+            };
+        }
+        n
+    };
+    // Additional local snapshots.
+    if let Some(dir) = std::env::var_os("RUMBLE_SCENES") {
+        for f in std::fs::read_dir(dir).unwrap() {
+            let path = f.unwrap().path();
+            if !path.to_string_lossy().ends_with(".json") {
+                continue;
+            }
+            let state: State = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            for p in &state.players {
+                if let Role::Boss(l) = p.role {
+                    let n = triangles(l, p, state.tick as f32 / HZ as f32);
+                    println!("SCENE {:?} {n}", path.file_stem().unwrap());
+                    assert!((1..12000).contains(&n));
+                }
+            }
+        }
+    }
     for level in Level::ALL
         .into_iter()
         .chain([Level::Underground, Level::Capitol])
     {
         let mut peak = 0;
-        for slot in 0..=16 {
-            for (load, hp, t) in [(0, 100, 0.), (10, 10, 0.8), (30, 50, 1.6)] {
-                let p = Player {
-                    role: Role::Boss(level),
-                    id: slot as u32 + 1,
-                    dir: V(1., 0.),
-                    hp,
-                    max: 100,
-                    moving: true,
-                    slot,
-                    load,
-                    ..Default::default()
-                };
-                let mut m = Mesh::default();
-                let act = Act {
-                    t,
-                    ..Default::default()
-                };
-                if !(show(level).figure)(&mut m, &mut Mesh::default(), &p, &act) {
-                    models::operator(&mut m, &p, &models::Gait::default(), act);
-                }
-                let mut n = m.0.len() / 18;
-                for i in m.1 {
-                    assert!(i.data.iter().all(|v| v.is_finite()));
-                    n += if i.clay == 0 {
-                        models::range(i.model).1 as usize / 3
-                    } else {
-                        let j = i.clay as usize - 1;
-                        *counts[j].get_or_insert_with(|| {
-                            let (hero, part, detail) = heroes::unclay(j);
-                            atelier.part(hero, part, detail).len() / 60
-                        })
+        let names: &[&str] = match level {
+            Level::WashPark => &["", "Secretary", "Treasurer"],
+            Level::CityPark => &["", "Chairgoose", "Treasurer Gander"],
+            _ => &[""],
+        };
+        for &name in names {
+            for slot in 0..=16 {
+                for (load, hp, t) in [(0, 100, 0.), (10, 10, 0.8), (30, 50, 1.6)] {
+                    let p = Player {
+                        role: Role::Boss(level),
+                        name: name.into(),
+                        id: slot as u32 + 1,
+                        dir: V(1., 0.),
+                        hp,
+                        max: 100,
+                        moving: true,
+                        slot,
+                        load,
+                        ..Default::default()
                     };
+                    let n = triangles(level, &p, t);
+                    peak = peak.max(n);
                 }
-                peak = peak.max(n);
             }
         }
         println!("{level:?} {peak}");
