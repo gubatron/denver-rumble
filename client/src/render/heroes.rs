@@ -60,7 +60,7 @@ pub(super) fn wear(m: &mut Mesh, who: &Player, part: Model, p: &Pose, act: &Act,
                         .grow(eye.1),
                 );
                 if star.blink > 0. {
-                    let shut = at.pitch(-1.5 * (1. - star.blink)).grow(eye.1 * 1.07);
+                    let shut = at.pitch(-1.5 * (1. - star.blink)).grow(eye.1 * 1.12);
                     put("LID", shut);
                 }
             }
