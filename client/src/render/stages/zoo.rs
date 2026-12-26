@@ -301,17 +301,60 @@ fn grizzly(m: &mut Mesh, root: &Pose, b: &Stance, hurt: bool) -> Pt {
         ],
         c(TAN),
     );
-    slab(m, h, [1.08, 0., 0.07], [0.18, 0.3, 0.2], c(BLACK));
+    oval(m, h, [1.08, 0., 0.07], [0.238, 0.38, 0.231], c(BLACK));
     let jaw = h.of(Pose::at(0.45, 0., -0.24).pitch(0.75 * b.open));
-    slab(m, &jaw, [0.25, 0., -0.05], [0.58, 0.44, 0.14], c(TAN));
+    oval(m, &jaw, [0.25, 0., -0.05], [0.58, 0.44, 0.14], c(TAN));
     if b.open > 0.25 {
-        slab(m, &jaw, [0.22, 0., 0.05], [0.48, 0.34, 0.08], c(0xc22a3a));
+        oval(m, &jaw, [0.22, 0., 0.05], [0.48, 0.34, 0.08], c(0xc22a3a));
         for y in [-0.17, 0.17] {
-            slab(m, &jaw, [0.46, y, 0.1], [0.09, 0.08, 0.2], c(WHITE));
-            slab(m, h, [0.9, y, -0.28], [0.09, 0.08, 0.2], c(WHITE));
+            oval(m, &jaw, [0.46, y, 0.1], [0.09, 0.08, 0.2], c(WHITE));
+            oval(m, h, [0.9, y, -0.28], [0.09, 0.08, 0.2], c(WHITE));
         }
     }
     for s in [-1., 1.] {
+        // Split guard hairs around the ruff. An old ear tag still hangs from one side.
+        for i in 0..8 {
+            let u = i as f32 / 7.;
+            let tuft = h.of(Pose::at(
+                -0.267 + 0.542 * u,
+                s * (0.556 + 0.058 * (u * 5.).sin()),
+                0.426 - u * 0.6,
+            )
+            .roll(0.306 * s)
+            .pitch(0.573));
+            tailor(
+                m,
+                &tuft,
+                [0.; 3],
+                [0.411, 0.324, 0.63],
+                c(if i % 3 == 0 { DARK_FUR } else { FUR }),
+            );
+        }
+        oval(
+            m,
+            h,
+            [0.472, 0.324 * s, 0.265],
+            [0.324, 0.284, 0.223],
+            c(DARK_FUR),
+        );
+        oval(
+            m,
+            h,
+            [1.175, 0.081 * s, 0.092],
+            [0.058, 0.074, 0.061],
+            c(0x352a28),
+        );
+        if s > 0. {
+            cast(
+                m,
+                h,
+                Model::BILLET,
+                [0.021, 0.753, 0.517],
+                [0.062, 0.138, 0.254],
+                c(0xedb651),
+            );
+            oval(m, h, [0.052, 0.752, 0.591], [0.061; 3], c(BLACK));
+        }
         // Round ears, small eyes, angry brows.
         let ear = h.of(Pose::at(-0.12, s * 0.56, 0.62));
         pipe(
@@ -320,11 +363,11 @@ fn grizzly(m: &mut Mesh, root: &Pose, b: &Stance, hurt: bool) -> Pt {
             &[[-0.1, 0., 0., 0.27, 0.27], [0.12, 0., 0., 0.25, 0.25]],
             c(DARK_FUR),
         );
-        slab(m, &ear, [0.13, 0., 0.], [0.03, 0.26, 0.26], c(TAN));
-        slab(m, h, [0.53, s * 0.28, 0.3], [0.12, 0.2, 0.17], c(WHITE));
-        slab(m, h, [0.59, s * 0.26, 0.29], [0.05, 0.1, 0.12], c(BLACK));
+        oval(m, &ear, [0.13, 0., 0.], [0.03, 0.26, 0.26], c(TAN));
+        oval(m, h, [0.53, s * 0.28, 0.3], [0.12, 0.2, 0.17], c(WHITE));
+        oval(m, h, [0.59, s * 0.26, 0.29], [0.05, 0.1, 0.12], c(BLACK));
         let brow = h.of(Pose::at(0.56, s * 0.29, 0.45).roll(s * 0.4));
-        slab(m, &brow, [0., 0., 0.], [0.18, 0.36, 0.11], c(DARK_FUR));
+        oval(m, &brow, [0., 0., 0.], [0.18, 0.36, 0.11], c(DARK_FUR));
     }
     beret(m, h, [-0.02, 0.05, 0.66], 0.52, c(RED));
     h.point([0., 0., 0.5])

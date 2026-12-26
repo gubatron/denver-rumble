@@ -85,24 +85,7 @@ fn rod(m: &mut Mesh, a: Pt, b: Pt, ra: f32, rb: f32, k: u32, n: usize) {
     }
 }
 fn ball(m: &mut Mesh, c: Pt, r: Pt, k: u32) {
-    const N: usize = 8;
-    let at = |i: usize, j: usize| {
-        let (a, b) = (PI * i as f32 / 5., TAU * j as f32 / N as f32);
-        [
-            c[0] + r[0] * a.sin() * b.cos(),
-            c[1] - r[1] * a.cos(),
-            c[2] + r[2] * a.sin() * b.sin(),
-        ]
-    };
-    for i in 0..5 {
-        for j in 0..N {
-            m.quad(
-                [at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)],
-                k,
-                1.,
-            );
-        }
-    }
+    oval(m, &Pose::HOME, c, r.map(|v| 2. * v), k);
 }
 
 // The horse. It is the statue of `arenas/airport.rs`, muscle for muscle, with joints.
@@ -673,6 +656,20 @@ fn horse(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
             );
             rod(m, a, b, r * SIZE, (r - 0.05) * SIZE, paint(HAIR[i % 3]), 4);
             a = b;
+        }
+    }
+    // Hammered bridle rings and cheek straps follow the skull through the rear.
+    for side in [-1., 1.] {
+        let rim = [3.04, 8.875, -0.399 + side * 0.374];
+        let bit = on(HEAD, rim);
+        let brow = on(HEAD, [2.06, 9.711, -0.231 + side * 0.374]);
+        rod(m, bit, brow, 0.064, 0.077, paint(0x39202a), 5);
+        for i in 0..7 {
+            let link = |j: usize| {
+                let (y, x) = (j as f32 * TAU / 7.).sin_cos();
+                on(HEAD, [rim[0] + x * 0.144, rim[1] + y * 0.144, rim[2]])
+            };
+            rod(m, link(i), link(i + 1), 0.036, 0.036, paint(0xb47840), 3);
         }
     }
     // Mouth, teeth and nostrils.
@@ -1518,8 +1515,12 @@ fn the_living_horse_is_whole_and_light() {
                 ..Default::default()
             };
             horse(&mut m, &mut puffs, &p, &act);
-            let n = m.0.len() / 18;
-            assert!((4000..24_000).contains(&n), "{n} triangles");
+            let n = m.0.len() / 18
+                + m.1
+                    .iter()
+                    .map(|i| models::range(i.model).1 as usize / 3)
+                    .sum::<usize>();
+            assert!((4000..12_000).contains(&n), "{n} triangles");
             for v in m.0.chunks_exact(6) {
                 assert!(v[..3].iter().all(|x| x.is_finite()));
                 assert!((-0.4..12.).contains(&v[1]), "pose {slot}: {}", v[1]);
