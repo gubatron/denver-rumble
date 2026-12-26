@@ -241,6 +241,36 @@ fn freezer(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
             SNOW,
         );
     }
+    for z in [1.33, 2.92] {
+        cast(
+            m,
+            &door,
+            Model::BILLET,
+            [0.243, -0.083, z],
+            [0.214, 0.294, 0.403],
+            paint(0x708797),
+        );
+        for side in [-1., 1.] {
+            oval(
+                m,
+                &door,
+                [0.344, -0.08, z + side * 0.116],
+                [0.095; 3],
+                paint(0xaf7540),
+            );
+        }
+    }
+    for side in [-1., 1.] {
+        let seam = body.of(Pose::at(0.898, 1.493 * side, 2.213).yaw(side * 0.74));
+        for z in [-0.61, 0.61] {
+            strap(
+                m,
+                &seam.of(Pose::at(0., 0., z).grow(1.22)),
+                0x422c28,
+                act.hurt > 0.3,
+            );
+        }
+    }
     // The freezer opens at the back hinge, so the gap in front is a mouth.
     let gape = if doing(BREATH) {
         0.5 * ((66. - left) / 8.).clamp(0.3, 1.)
@@ -306,7 +336,7 @@ fn freezer(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         1.
     };
     for s in [-1., 1.] {
-        slab(
+        oval(
             m,
             &head,
             [2.37, s * 0.68, 1.],
@@ -319,7 +349,7 @@ fn freezer(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
             } else {
                 COLD
             };
-            slab(
+            oval(
                 m,
                 &head,
                 [2.42, s * 0.68, 0.96],
@@ -327,15 +357,27 @@ fn freezer(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
                 k,
             )
         });
-        slab(
+        oval(
             m,
             &head,
             [2.48, s * 0.56, 0.92],
             [0.06, 0.2, 0.3 * blink],
             NIGHT,
         );
+        // Folds of frost run down from the gaskets.
+        for i in 0..4 {
+            let y = s * (0.43 + i as f32 * 0.146);
+            let h = if i == 1 { 0.52 } else { 0.276 };
+            tailor(
+                m,
+                &head,
+                [2.384, y, 0.598 - 0.314 * h],
+                [0.131, 0.164, h],
+                paint(ICE),
+            );
+        }
         let brow = head.of(Pose::at(2.48, s * 0.68, 1.42).roll(s * 0.42));
-        slab(m, &brow, [0., 0., 0.], [0.2, 1.02, 0.22], paint(DEEP));
+        oval(m, &brow, [0., 0., 0.], [0.2, 1.02, 0.22], paint(DEEP));
     }
     // Arms of ice with fists like boulders.
     for s in [-1., 1.] {

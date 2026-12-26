@@ -417,6 +417,28 @@ fn boss(m: &mut Mesh, p: &Player, act: &Act) {
         .roll(0.07 * (t * 1.4).sin());
     mask(m, &head, &mood);
     crest(m, &head, &mood);
+    // The eyelids have been stitched to both faces of the mask.
+    for face in [head, head.yaw(PI)] {
+        let c = |k| if mood.white { 0xffffff } else { k };
+        for i in 0..14 {
+            let seam = face.of(Pose::at(1.216, 0., 0.42).roll(i as f32 * TAU / 14.));
+            oval(
+                m,
+                &seam,
+                [0., 0., 1.122],
+                [0.301, 0.428, 0.253],
+                c(if i % 2 == 0 { 0x54254e } else { 0x79355e }),
+            );
+            cast(
+                m,
+                &seam,
+                Model::BILLET,
+                [0.144, 0., 1.114],
+                [0.067, 0.055, 0.271],
+                c(0xf2bd78),
+            );
+        }
+    }
     for i in 0..7 {
         let a = i as f32 * TAU / 7. + 0.3;
         let d = V(1., 0.).rot(a);
@@ -429,6 +451,27 @@ fn boss(m: &mut Mesh, p: &Player, act: &Act) {
             [q.0, q.1, up]
         };
         arm(m, &root, path, 0.4, 7, &mood, i);
+        for j in 0..3 {
+            let at = path(0.35 + j as f32 * 0.21);
+            let sucker = root.of(Pose {
+                o: at,
+                ..Pose::HOME
+            });
+            oval(
+                m,
+                &sucker,
+                [0., 0., 0.163],
+                [0.31, 0.31, 0.19],
+                if mood.white { 0xffffff } else { 0x963769 },
+            );
+            oval(
+                m,
+                &sucker,
+                [0., 0., 0.24],
+                [0.153, 0.153, 0.069],
+                if mood.white { 0xffffff } else { INK },
+            );
+        }
     }
     // Two arms wave about, and one of them is still painting.
     for s in [-1., 1.] {
