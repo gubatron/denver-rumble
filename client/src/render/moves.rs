@@ -143,7 +143,7 @@ fn brain(m: &mut Mesh, p: &Pose, t: f32) {
                 [0.; 3],
                 [0.32, 0.41 - 0.08 * x.abs(), 0.55],
                 if i == 0 { 0xff98b5 } else { 0xff709c },
-                7,
+                5,
             );
             stroke(
                 m,
@@ -154,25 +154,68 @@ fn brain(m: &mut Mesh, p: &Pose, t: f32) {
                 0xc73564,
             );
         }
-        let eye = [0.66, 0.34 * s, 0.28];
-        oval(m, &head, eye, [0.34; 3], 0xfffdf2, 7);
+        let eye = [0.62, 0.34 * s, 0.3];
+        oval(m, &head, eye, [0.31; 3], 0xffe14a, 6);
         oval(
             m,
             &head,
             plus(eye, [0.19, 0.045 * (t + s).sin(), 0.23]),
-            [0.17; 3],
-            INK,
+            [0.13; 3],
+            0xd00018,
             5,
+        );
+        // Brows that meet in the middle, and a jaw full of teeth.
+        stroke(
+            m,
+            &head,
+            [0.74, 0.62 * s, 0.76],
+            [0.98, 0.08 * s, 0.46],
+            0.17,
+            0x5a0820,
         );
         oval(
             m,
             &head,
             plus(eye, [0.25, -0.05, 0.36]),
-            [0.06; 3],
+            [0.05; 3],
             0xffffff,
             4,
         );
     }
+    let gape = 0.16 + 0.13 * (t * 1.7).sin();
+    oval(
+        m,
+        &head,
+        [0.7, 0., -0.2],
+        [0.3, 0.5, gape + 0.08],
+        0x2a0010,
+        7,
+    );
+    for i in 0..5 {
+        let y = (i as f32 - 2.) * 0.2;
+        let x = 1. - y * y * 0.6;
+        for (edge, tip) in [(gape - 0.12, -0.02), (-0.3 - gape, 0.02)] {
+            let base = -0.02 + edge;
+            let point = base + if edge > tip { -0.2 } else { 0.2 };
+            m.tri(
+                head.point([x, y - 0.1, base]),
+                head.point([x, y + 0.1, base]),
+                head.point([x + 0.1, y, point]),
+                0xfffbe8,
+                1.,
+            );
+        }
+    }
+    // Drool.
+    let drip = (t * 0.21).fract();
+    stroke(
+        m,
+        &head,
+        [0.98, 0.16, -0.3],
+        [1.02, 0.16, -0.36 - 0.5 * drip],
+        0.09,
+        0x9dff3a,
+    );
 }
 fn lobster(m: &mut Mesh, p: &Pose, t: f32, king: bool) {
     const RED: u32 = 0xef2519;
@@ -694,7 +737,7 @@ fn every_tick_is_visible_finite_and_fits_three_casts() {
     let (mut m, mut f) = (Mesh::default(), Mesh::default());
     for (kind, count, span, size) in [
         (ROCKET, 1, DESCENT + WRECKAGE, 9.4),
-        (BRAIN, 8, 45, 1.),
+        (BRAIN, 10, 55, 1.55),
         (KETTLEBELL, 1, 90, 8.65),
         (FACT, 10, 20, 1.15),
         (LOBSTER, 9, 55, 1.45),

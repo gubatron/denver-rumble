@@ -17,7 +17,7 @@ pub const MOVES: [Move; super::HEROES.len()] = [
     },
     Move {
         name: "BRAIN PARASITES",
-        hint: "Eight hungry little brains find the nearest heads and move in.",
+        hint: "Ten starving brains with teeth. Each eats a head, grows, and comes back for another.",
         fate: "brain-wormed",
     },
     Move {

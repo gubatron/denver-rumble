@@ -15,8 +15,14 @@ const STREAM: u32 = 3 * HZ;
 const FLIGHT_TIME: u32 = 20;
 const TOUGH_DAMAGE: i32 = 500;
 const SPREAD: u32 = 8;
-const HUNT: u32 = 37;
-const CHASE: f32 = 9.3 / HZ as f32;
+const HUNT: u32 = 47;
+/// How many brains there are, how many heads each one eats, and how much it grows from one.
+const BRAINS: usize = 10;
+const BITES: u8 = 2;
+const GROWTH: f32 = 1.35;
+/// What one brain does to somebody whose head does not come off. All of them can bite the same one.
+const GNAW: i32 = 120;
+const CHASE: f32 = 11. / HZ as f32;
 const FAN: f32 = 0.34;
 const BOW: f32 = 5.;
 /// Two dozen bots at full pace would drown everything else. They charge this many
@@ -81,9 +87,10 @@ pub(super) struct Cast {
     home: V,
     pieces: Vec<Shot>,
     hit: Vec<u32>,
-    targets: [u32; 8],
+    targets: [u32; BRAINS],
+    eaten: [u8; BRAINS],
     // Cache each target's roster slot, checking its ID in case someone left.
-    slots: [usize; 8],
+    slots: [usize; BRAINS],
 }
 
 impl Game {
@@ -92,7 +99,7 @@ impl Game {
         let kind = MOVE + a.hero;
         let (span, size, count) = match kind {
             ROCKET => (DESCENT + WRECKAGE, BLAST, 1),
-            BRAIN => (SPREAD + HUNT, 1., 8),
+            BRAIN => (SPREAD + HUNT, 1.15, BRAINS),
             KETTLEBELL => (3 * HZ, BELL, 1),
             FACT => (STREAM + FLIGHT_TIME - 2, WORD, 0),
             LOBSTER => (55, CLAW, 9),
@@ -147,8 +154,9 @@ impl Game {
             home: a.p,
             pieces,
             hit: Vec::new(),
-            targets: [0; 8],
-            slots: [0; 8],
+            targets: [0; BRAINS],
+            eaten: [0; BRAINS],
+            slots: [0; BRAINS],
         });
         let line = format!("{}: {}", a.name, MOVES[a.hero as usize - 1].name);
         self.news(line);
@@ -174,11 +182,7 @@ impl Game {
         let need = foes.clone().take(2).count();
         let targets = foes.filter(|p| p.safe == 0 && p.power == 0);
         if matches!(kind, BRAIN | KETTLEBELL) {
-            let range = if kind == BRAIN {
-                FAN * SPREAD as f32 + CHASE * HUNT as f32
-            } else {
-                BELL
-            };
+            let range = if kind == BRAIN { SEEK } else { BELL };
             return targets
                 .filter(|p| square(p.p - a.p) <= range * range)
                 .nth(need.saturating_sub(1))
@@ -356,7 +360,7 @@ impl Cast {
             worm.start_h = worm.end_h;
             let slot = worm.style as usize;
             if age < SPREAD {
-                worm.end = worm.p + self.dir.rot(TAU * slot as f32 / 8.) * FAN;
+                worm.end = worm.p + self.dir.rot(TAU * slot as f32 / BRAINS as f32) * FAN;
                 continue;
             }
             let players = &g.s.players;
@@ -383,11 +387,13 @@ impl Cast {
                         .filter(|(_, p)| {
                             vulnerable(p, worm.owner, worm.team, g.s.hill)
                                 && square(p.p - worm.p) <= SEEK * SEEK
-                                && !self.targets.contains(&p.id)
-                                && !self.hit.contains(&p.id)
+                                && (p.tough()
+                                    || !self.targets.contains(&p.id) && !self.hit.contains(&p.id))
                         })
+                        // Free heads first. Whoever is left over gnaws on the big ones.
                         .min_by(|(_, p), (_, q)| {
-                            square(p.p - worm.p).total_cmp(&square(q.p - worm.p))
+                            let far = |p: &Player| square(p.p - worm.p);
+                            (p.tough().cmp(&q.tough())).then(far(p).total_cmp(&far(q)))
                         })
                         .map(|(i, _)| i)
                 });
@@ -399,10 +405,18 @@ impl Cast {
                 worm.end = worm.p + d.unit() * CHASE;
                 worm.end_h += (p.height - worm.end_h) * 0.2;
                 if square(d) <= worm.size * worm.size {
-                    self.hit.push(p.id);
-                    worm.time = 1;
+                    if p.tough() {
+                        worm.time = 1;
+                    } else {
+                        self.hit.push(p.id);
+                        self.eaten[slot] += 1;
+                        worm.size *= GROWTH;
+                        if self.eaten[slot] == BITES {
+                            worm.time = 1;
+                        }
+                    }
                     self.targets[slot] = 0;
-                    g.damage(i, worm.owner, worm.team, TOUGH_DAMAGE, false, d, BRAIN);
+                    g.damage(i, worm.owner, worm.team, GNAW, false, d, BRAIN);
                 }
             }
         }
@@ -480,7 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn every_move_hits_a_boss_once_and_spares_friends_and_invincible_players() {
+    fn every_move_hits_a_boss_and_spares_friends_and_invincible_players() {
         for kind in ROCKET..=AFUERA {
             let mut g = duel(kind);
             for id in 3..=6 {
@@ -505,7 +519,12 @@ mod tests {
             for _ in 0..120 {
                 g.tick();
             }
-            assert_eq!(g.s.players[1].hp, 1500, "kind {kind}");
+            let left = if kind == BRAIN {
+                2000 - GNAW * BRAINS as i32
+            } else {
+                1500
+            };
+            assert_eq!(g.s.players[1].hp, left, "kind {kind}");
             assert_eq!(g.s.players[1].hit_weapon, kind);
             assert!(g.s.players[2..].iter().all(|p| p.hp == 100 && p.dead == 0));
         }
@@ -676,21 +695,43 @@ mod tests {
         for _ in 0..SPREAD {
             g.tick();
         }
+        assert_eq!(g.s.shots.len(), BRAINS);
         for s in &g.s.shots {
             assert!((s.p.len() - SPREAD as f32 * FAN).abs() < 0.001);
-            assert!(((s.end - s.p).len() - CHASE).abs() < 0.001);
-            assert_eq!(g.casts[0].targets[s.style as usize], s.style + 2);
         }
+        let mut heads = g.casts[0].targets.to_vec();
+        heads.retain(|&id| id != 0);
+        heads.sort_unstable();
+        assert_eq!(heads, (2..=9).collect::<Vec<_>>(), "one brain for each");
         for _ in 0..15 {
             g.tick();
         }
         assert_eq!(g.s.players[0].kills, 8);
-        assert!(g.casts.is_empty());
         assert!(
             g.s.drops
                 .iter()
                 .any(|d| d.kind == STAR_KIND && d.owner == 1)
         );
+    }
+
+    #[test]
+    fn a_fed_brain_grows_and_eats_once_more() {
+        let mut g = duel(BRAIN);
+        for j in 0..40 {
+            let mut p = g.s.players[1].clone();
+            p.id = 10 + j;
+            p.p = V(5. + (j / 20) as f32 * 3., 0.).rot(TAU * j as f32 / 20.);
+            g.s.players.push(p);
+        }
+        tap(&mut g);
+        let size = g.s.shots[0].size;
+        let mut largest = 0f32;
+        while !g.casts.is_empty() {
+            g.tick();
+            largest = g.s.shots.iter().map(|s| s.size).fold(largest, f32::max);
+        }
+        assert_eq!(g.s.players[0].kills as usize, BRAINS * BITES as usize);
+        assert!(largest >= size * GROWTH);
     }
 
     #[test]
@@ -848,8 +889,14 @@ mod tests {
     }
 
     #[test]
-    fn moves_are_equally_deadly() {
+    fn moves_are_equally_deadly_except_for_the_brains() {
         const RUNS: usize = 96;
+        let others = |v: &[f32; 6]| {
+            let mut v = v.to_vec();
+            v.remove(1);
+            v.into_iter()
+        };
+        let fair = |v: &[f32; 6]| others(v).sum::<f32>() / 5.;
         let mut all = [0.; 6];
         let mut worst = 0f32;
         let mut dm = [0.; 6];
@@ -870,16 +917,18 @@ mod tests {
                 }
             }
             println!("radius {radius}: {row:.3?}");
-            let mean = row.iter().sum::<f32>() / 6.;
-            for v in row {
+            let mean = fair(&row);
+            for v in others(&row) {
                 worst = worst.max((v / mean - 1.).abs());
             }
         }
         println!("deathmatch: {dm:.3?} campaign: {campaign:.3?}");
         println!("overall: {all:.3?}");
-        let mean = all.iter().sum::<f32>() / 6.;
+        let mean = fair(&all);
         assert!(worst <= 0.25);
-        assert!(dm.iter().all(|v| (4. ..=6.).contains(v)));
-        assert!(all.iter().all(|v| (v / mean - 1.).abs() <= 0.1));
+        assert!(others(&dm).all(|v| (4. ..=6.).contains(&v)));
+        assert!(others(&all).all(|v| (v / mean - 1.).abs() <= 0.1));
+        // The brains are meant to be the meanest.
+        assert!((1.7..2.3).contains(&(all[1] / mean)), "{}", all[1] / mean);
     }
 }
