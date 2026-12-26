@@ -166,6 +166,29 @@ fn goose(m: &mut Mesh, q: &Pose, mood: &Mood, t: f32, hurt: bool) {
     if !hurt {
         fist(m, &back, 2.335, 0., 0.78, YELLOW);
     }
+    if !mood.small {
+        for s in [-1., 1.] {
+            let harness = back.of(Pose::at(2.146, s * 0.573, 0.).yaw(0.683 * s));
+            strap(m, &harness.grow(1.17), 0x422623, hurt);
+            for i in 0..6 {
+                let f = i as f32;
+                let feather = hull.of(Pose::at(
+                    -0.92 + f * 0.246,
+                    s * (0.524 + 0.078 * f.sin()),
+                    1.965 + 0.103 * f.sin(),
+                )
+                .pitch(0.39)
+                .yaw(-0.2 * s));
+                oval(
+                    m,
+                    &feather,
+                    [0.; 3],
+                    [0.781, 0.38, 0.192],
+                    c(if i % 2 == 0 { 0x463631 } else { 0x684f3c }),
+                );
+            }
+        }
+    }
     // Wings: folded along the sides, or beating.
     for s in [-1., 1.] {
         if mood.spread < 0.15 {
@@ -291,9 +314,9 @@ fn goose(m: &mut Mesh, q: &Pose, mood: &Mood, t: f32, hurt: bool) {
     );
     // The white chin strap runs from cheek to cheek.
     for s in [-1., 1.] {
-        slab(m, h, [-0.13, s * 0.29, 0.02], [0.3, 0.1, 0.5], c(WHITE));
+        oval(m, h, [-0.13, s * 0.29, 0.02], [0.3, 0.1, 0.5], c(WHITE));
     }
-    slab(m, h, [-0.1, 0., -0.22], [0.36, 0.6, 0.12], c(WHITE));
+    oval(m, h, [-0.1, 0., -0.22], [0.36, 0.6, 0.12], c(WHITE));
     // Beak.
     let top = h.of(Pose::at(0.36, 0., 0.05).pitch(-0.35 * mood.open));
     let low = h.of(Pose::at(0.36, 0., -0.03).pitch(0.6 * mood.open));
@@ -315,8 +338,34 @@ fn goose(m: &mut Mesh, q: &Pose, mood: &Mood, t: f32, hurt: bool) {
     }
     // Camera eyes in steel rims, and an antenna that blinks.
     for s in [-1., 1.] {
-        slab(m, h, [0.13, s * 0.29, 0.17], [0.27, 0.1, 0.27], c(STEEL));
-        m.glow(|m| slab(m, h, [0.15, s * 0.35, 0.17], [0.17, 0.06, 0.17], 0xff2a2a));
+        if !mood.small {
+            oval(
+                m,
+                h,
+                [0.148, s * 0.237, 0.168],
+                [0.423, 0.194, 0.38],
+                c(0x392821),
+            );
+            oval(
+                m,
+                &h.of(Pose::at(0.173, s * 0.25, 0.279).pitch(0.38)),
+                [0.; 3],
+                [0.48, 0.19, 0.124],
+                c(0x354048),
+            );
+            for i in 0..5 {
+                let u = i as f32;
+                tailor(
+                    m,
+                    &top,
+                    [0.086 * u, s * (0.116 - 0.009 * u), -0.069],
+                    [0.064, 0.049, 0.104],
+                    c(0xd9bc89),
+                );
+            }
+        }
+        oval(m, h, [0.13, s * 0.29, 0.17], [0.27, 0.1, 0.27], c(STEEL));
+        m.glow(|m| oval(m, h, [0.15, s * 0.35, 0.17], [0.17, 0.06, 0.17], 0xff2a2a));
     }
     if mood.small {
         // A propeller beanie keeps the small ones cheerful.

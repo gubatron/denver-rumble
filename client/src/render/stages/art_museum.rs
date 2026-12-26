@@ -143,6 +143,26 @@ fn sessionist(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         let hip = [x * 0.35, y * 0.4, 2.4 + bob - gone];
         let knee = [x * 1.1 + reach * 0.5, y * 1.15, 2.05 + lift - gone];
         let toe = [x * 1.25 + reach, y * 1.3 * (1. + burst * 0.5), lift];
+        oval(m, &root, knee, [0.73; 3], paint(0x27212b));
+        let hinge = root.of(Pose {
+            o: knee,
+            ..Pose::HOME
+        }
+        .yaw(y.atan2(x)));
+        for (depth, w, k) in [
+            (0.26, 0.58, GILT_DARK),
+            (0.325, 0.41, INK),
+            (0.37, 0.232, GILT),
+        ] {
+            cast(
+                m,
+                &hinge,
+                Model::BILLET,
+                [depth, 0., 0.],
+                [0.114, w, w],
+                paint(k),
+            );
+        }
         rod(m, &root, (hip, 0.24), (knee, 0.3), paint(TITANIUM[2]), 4);
         splinter(
             m,
@@ -182,6 +202,34 @@ fn sessionist(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         let out = 0.5 + burst * 1.4;
         let back = -0.35 - 0.12 * (i % 2) as f32;
         let (sin, cos) = a.sin_cos();
+        let plate = body.of(
+            Pose::at(back - 0.28, sin * (out + 0.53), 0.35 + cos * (out + 0.53))
+                .roll(-a)
+                .pitch(-0.32),
+        );
+        cast(
+            m,
+            &plate,
+            Model::BILLET,
+            [0.; 3],
+            [0.54, 0.552, 0.635],
+            paint(0x3e4859),
+        );
+        cast(
+            m,
+            &plate,
+            Model::BILLET,
+            [0., 0., 0.143],
+            [0.553, 0.563, 0.087],
+            paint(0xb08751),
+        );
+        oval(
+            m,
+            &plate,
+            [0.27, 0., 0.],
+            [0.088, 0.127, 0.127],
+            paint(GILT),
+        );
         splinter(
             m,
             &body,
@@ -242,10 +290,31 @@ fn sessionist(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
             )
         });
     }
+    // Riveted rim, with a second set of needle teeth inside the bell.
+    for i in 0..18 {
+        let rim = horn.roll(i as f32 * TAU / 18.);
+        oval(
+            m,
+            &rim,
+            [2.147, 0., wide + 0.012],
+            [0.117; 3],
+            paint(0x885433),
+        );
+        if i % 3 != 0 {
+            splinter(
+                m,
+                &rim,
+                [2.19, 0., wide * 0.89],
+                [2.297, 0., wide * 0.61],
+                0.097,
+                paint(0xdab694),
+            );
+        }
+    }
     // Teeth above, tongue below.
     for y in [-0.6, -0.2, 0.2, 0.6] {
         let drop = (wide * wide - y * y).max(0.).sqrt();
-        slab(
+        tailor(
             m,
             &horn,
             [2.2, y, drop - 0.26],
@@ -254,32 +323,51 @@ fn sessionist(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         );
     }
     let lick = if shouting { 0.12 * (t * 30.).sin() } else { 0. };
-    slab(
+    oval(
         m,
         &horn.pitch(0.25),
         [2.1, 0., -wide * 0.42 + lick - 0.05],
         [0.75, 0.85, 0.2],
-        paint(0xff6f8a),
+        paint(0xb63653),
     );
     // Two furious eyes ride on top.
     for s in [-1., 1.] {
         let eye = body.of(Pose::at(1.15, s * 0.52, 1.42));
-        rod(
+        oval(
             m,
             &eye,
-            ([-0.3, 0., 0.], 0.46),
-            ([0.2, 0., 0.], 0.44),
-            paint(0xffffff),
-            12,
+            [-0.149, 0., 0.],
+            [0.865, 1.043, 1.002],
+            paint(0x372330),
+        );
+        oval(
+            m,
+            &eye,
+            [0.056, 0., 0.],
+            [0.615, 0.845, 0.832],
+            paint(0xffd7a3),
         );
         let look = 0.1 * (t * 1.7).sin();
-        rod(
+        oval(
             m,
             &eye,
-            ([0.2, look, -0.06], 0.2),
-            ([0.24, look, -0.06], 0.2),
-            INK,
-            10,
+            [0.317, look, -0.06],
+            [0.154, 0.436, 0.47],
+            paint(0x8e2616),
+        );
+        oval(
+            m,
+            &eye,
+            [0.39, look, -0.06],
+            [0.082, 0.132, 0.416],
+            paint(INK),
+        );
+        oval(
+            m,
+            &eye,
+            [0.436, look + 0.024, 0.062],
+            [0.066; 3],
+            paint(CREAM),
         );
         slab(
             m,
