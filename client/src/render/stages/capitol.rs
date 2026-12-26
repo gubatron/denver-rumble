@@ -27,7 +27,7 @@ const HOME: u32 = 2;
 const STAMP: u32 = 3;
 
 const GOLD: u32 = 0xffc21c;
-const NAVY: u32 = 0x1c2c58;
+const NAVY: u32 = 0x172441;
 const RED: u32 = 0xd8142c;
 const INK: u32 = 0x15161f;
 const TOOTH: u32 = 0xffffff;
@@ -71,7 +71,7 @@ fn mayor(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         _ => [(0.1, 1.2 + 0.5 * step), (0.3, 0.15)],
     };
     let f = Folk {
-        skin: 0xe8b894,
+        skin: 0xd99a76,
         hair: 0x4c3626,
         top: NAVY,
         legs: NAVY,
@@ -85,6 +85,7 @@ fn mayor(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         step,
     };
     let j = body(m, &root, f, s, white);
+    regalia(m, &j, f, white);
     // White shirt, open at the neck, between the lapels. A flag pin of the city.
     slab(
         m,
@@ -159,49 +160,130 @@ fn mayor(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         slab(m, &hook, [-3.2, 0.32, 0.], [6., 0.09, 0.09], 0xb87838);
     }
 }
+fn regalia(m: &mut Mesh, j: &folk::Joints, f: Folk, white: bool) {
+    let c = |v| if white { 0xffffff } else { v };
+    let b = &j.torso;
+    slab(m, b, [0., 0., 0.13], [0.352, 0.5, 0.078], c(0x422521));
+    cast(
+        m,
+        b,
+        Model::BILLET,
+        [0.18, 0., 0.13],
+        [0.032, 0.11, 0.075],
+        c(0xc9914c),
+    );
+    slab(m, b, [0.198, 0., 0.13], [0.012, 0.072, 0.044], c(INK));
+    for (i, side) in [1., -1.].into_iter().enumerate() {
+        let pad = b.of(Pose::at(-0.01, side * 0.265, 0.57).roll(-side * 0.16));
+        oval(m, &pad, [0.; 3], [0.385, 0.32, 0.265], c(f.top));
+        oval(m, &pad, [0., 0., 0.085], [0.34, 0.26, 0.133], c(0x334569));
+        strap(
+            m,
+            &pad.of(Pose::at(0., 0., 0.15).pitch(1.57).yaw(3.14).grow(0.32)),
+            0x572d1c,
+            white,
+        );
+        let hand = &j.hands[i];
+        grasp(m, &hand.grow(0.17), side, c(f.skin));
+        let wrist = hand.of(Pose::at(-0.125, 0., 0.).pitch(1.57));
+        tailor(m, &wrist, [0.; 3], [0.19, 0.19, 0.105], c(0xe1d6b9));
+        for n in 0..3 {
+            oval(
+                m,
+                b,
+                [0.172, side * 0.102, 0.22 + n as f32 * 0.061],
+                [0.034; 3],
+                c(0xd4ab65),
+            );
+        }
+    }
+}
 /// A long friendly face: side parting, heavy brows, blue eyes and all of the teeth.
 fn face(m: &mut Mesh, h: &Pose, t: f32, alive: bool, white: bool) {
     let paint = |k: u32| if white { 0xffffff } else { k };
-    let (skin, hair, grey) = (0xe8b894, 0x4c3626, 0x82705e);
-    slab(m, h, [0.03, 0., 0.02], [0.27, 0.23, 0.14], paint(skin));
-    slab(m, h, [0.15, 0., -0.02], [0.08, 0.13, 0.08], paint(skin));
-    // Short on the sides where it is going grey, swept up and over on top.
-    for y in [-0.155, 0.155] {
-        slab(m, h, [-0.05, y, 0.24], [0.22, 0.035, 0.22], paint(grey));
-        slab(m, h, [0.01, y * 1.1, 0.16], [0.07, 0.05, 0.11], paint(skin));
-    }
-    slab(m, h, [-0.14, 0., 0.2], [0.08, 0.3, 0.32], paint(hair));
-    slab(m, h, [-0.03, 0., 0.355], [0.3, 0.3, 0.06], paint(hair));
-    let quiff = h.of(Pose::at(0.11, -0.03, 0.375).pitch(-0.35).roll(-0.14));
-    slab(m, &quiff, [0.; 3], [0.13, 0.26, 0.075], paint(hair));
-    for y in [-1., 1.] {
-        slab(
-            m,
-            h,
-            [0.18, y * 0.075, 0.235],
-            [0.02, 0.085, 0.05],
-            0xffffff,
-        );
-        let look = 0.012 * (t * 1.7).sin();
-        slab(
-            m,
-            h,
-            [0.19, y * 0.072 + look, 0.235],
-            [0.02, 0.042, 0.048],
-            0x3a78c8,
-        );
-        let brow = h.of(Pose::at(0.19, y * 0.078, 0.292).roll(y * 0.1));
-        slab(m, &brow, [0.; 3], [0.035, 0.11, 0.028], paint(hair));
-        // Laughter lines.
-        let line = h.of(Pose::at(0.182, y * 0.115, 0.1).roll(y * 0.35));
-        slab(m, &line, [0.; 3], [0.015, 0.014, 0.1], paint(0xb8805c));
-    }
-    slab(
+    let (skin, hair, grey) = (0xd99a76, 0x4c3626, 0x82705e);
+    oval(m, h, [0.025, 0., 0.165], [0.33, 0.326, 0.39], paint(skin));
+    oval(
         m,
         h,
-        [0.215, 0., 0.155],
-        [0.07, 0.055, 0.11],
-        paint(0xe0a884),
+        [0.084, 0., 0.036],
+        [0.232, 0.26, 0.2],
+        paint(0xc58766),
+    );
+    oval(m, h, [0.155, 0., -0.015], [0.13, 0.162, 0.095], paint(skin));
+    oval(m, h, [-0.078, 0., 0.24], [0.252, 0.337, 0.31], paint(hair));
+    for i in 0..7 {
+        let u = i as f32 - 3.;
+        let lock = h.of(Pose::at(0.036, 0.045 * u, 0.36 - 0.006 * u * u)
+            .yaw(-0.36)
+            .pitch(-0.23));
+        oval(
+            m,
+            &lock,
+            [0.; 3],
+            [0.3, 0.093, 0.112],
+            paint(if i % 3 == 1 { 0x734c32 } else { hair }),
+        );
+    }
+    for y in [-1., 1.] {
+        oval(
+            m,
+            h,
+            [-0.054, y * 0.149, 0.236],
+            [0.22, 0.055, 0.19],
+            paint(grey),
+        );
+        oval(
+            m,
+            h,
+            [0.012, y * 0.17, 0.16],
+            [0.076, 0.055, 0.114],
+            paint(skin),
+        );
+        oval(
+            m,
+            h,
+            [0.14, y * 0.089, 0.14],
+            [0.11, 0.119, 0.124],
+            paint(0xd79068),
+        );
+        oval(
+            m,
+            h,
+            [0.156, y * 0.074, 0.222],
+            [0.084, 0.12, 0.086],
+            paint(0x66352b),
+        );
+        oval(
+            m,
+            h,
+            [0.185, y * 0.074, 0.222],
+            [0.044, 0.085, 0.042],
+            paint(0xffefd7),
+        );
+        oval(
+            m,
+            h,
+            [0.205, y * 0.071 + 0.012 * (t * 1.7).sin(), 0.222],
+            [0.024, 0.036, 0.04],
+            paint(0x193357),
+        );
+        let brow = h.of(Pose::at(0.168, y * 0.074, 0.262).roll(y * 0.24));
+        oval(m, &brow, [0.; 3], [0.087, 0.142, 0.048], paint(hair));
+    }
+    oval(
+        m,
+        &h.of(Pose::at(0.2, 0., 0.177).pitch(-0.33)),
+        [0.; 3],
+        [0.085, 0.066, 0.143],
+        paint(skin),
+    );
+    oval(
+        m,
+        h,
+        [0.229, 0., 0.135],
+        [0.073, 0.088, 0.063],
+        paint(0xedaa79),
     );
     // The smile never stops, not even for the hook.
     let open = if alive {
@@ -209,10 +291,22 @@ fn face(m: &mut Mesh, h: &Pose, t: f32, alive: bool, white: bool) {
     } else {
         0.03
     };
-    slab(m, h, [0.183, 0., 0.05], [0.02, 0.2, 0.09 + open], 0xa86850);
-    m.glow(|m| slab(m, h, [0.195, 0., 0.062], [0.02, 0.17, 0.05], TOOTH));
-    for y in [-0.105, 0.105] {
-        slab(m, h, [0.183, y, 0.085], [0.02, 0.035, 0.05], 0xa86850);
+    oval(
+        m,
+        h,
+        [0.187, 0., 0.058],
+        [0.072, 0.25, 0.098 + open],
+        paint(0x46171d),
+    );
+    for i in -4..=4 {
+        let u = i as f32;
+        oval(
+            m,
+            h,
+            [0.223 - 0.0016 * u * u, u * 0.023, 0.06 + 0.0014 * u * u],
+            [0.028, 0.024, 0.054],
+            paint(if i == 3 { GOLD } else { 0xfff8de }),
+        );
     }
     if alive && (t * 0.6).fract() < 0.12 {
         let star = h.of(Pose::at(0.24, 0.06, 0.07));
@@ -271,9 +365,9 @@ fn secretary(m: &mut Mesh, p: &Player, act: &Act) {
     }
     let root = root.grow(1.36);
     let slam = (t * 5.).sin();
-    let blazer = 0x2456c8;
+    let blazer = 0x183e78;
     let f = Folk {
-        skin: 0xecc0a0,
+        skin: 0xe2a082,
         hair: 0x3a2218,
         top: blazer,
         legs: 0x20242e,
@@ -304,6 +398,7 @@ fn secretary(m: &mut Mesh, p: &Player, act: &Act) {
         let lapel = j.torso.of(Pose::at(0.17, y * 0.11, 0.47).roll(y * 0.2));
         slab(m, &lapel, [0.; 3], [0.05, 0.08, 0.34], paint(0x1a429c));
     }
+    regalia(m, &j, f, white);
     // The passwords are on sticky notes, front and back, where they are safe.
     for (i, (y, z)) in [
         (-0.2, 0.3),
@@ -319,7 +414,7 @@ fn secretary(m: &mut Mesh, p: &Player, act: &Act) {
             let note = j
                 .torso
                 .of(Pose::at(x, y, z).roll(0.3 * (i as f32 * 2.).sin()));
-            let k = [0xffe94a, 0xff8ad0, 0x9cf06a][i % 3];
+            let k = [0xecc85d, 0xd48672, 0xb2bf79][i % 3];
             slab(m, &note, [0.; 3], [0.02, 0.13, 0.13], paint(k));
             for line in [-0.025, 0.025] {
                 slab(m, &note, [0., 0., line], [0.03, 0.09, 0.016], INK);
@@ -328,45 +423,94 @@ fn secretary(m: &mut Mesh, p: &Player, act: &Act) {
     }
     // Face, then hair parted in the middle and down over the shoulders.
     let h = j.head.grow(1.22);
-    slab(m, &h, [0.05, 0., 0.02], [0.23, 0.2, 0.1], paint(f.skin));
-    for y in [-1., 1.] {
-        slab(m, &h, [0.18, y * 0.075, 0.22], [0.02, 0.08, 0.05], 0xffffff);
-        slab(
-            m,
-            &h,
-            [0.19, y * 0.075, 0.22],
-            [0.02, 0.042, 0.05],
-            0x4a3020,
-        );
-        let brow = h.of(Pose::at(0.188, y * 0.08, 0.275).roll(y * 0.22));
-        slab(m, &brow, [0.; 3], [0.03, 0.1, 0.022], paint(f.hair));
-        slab(
-            m,
-            &h,
-            [0.02, y * 0.175, 0.12],
-            [0.25, 0.09, 0.44],
-            paint(f.hair),
-        );
-        slab(
-            m,
-            &h,
-            [0.02, y * 0.19, -0.16],
-            [0.2, 0.12, 0.26],
-            paint(0x52301f),
-        );
-        let part = h.of(Pose::at(0.1, y * 0.09, 0.36).roll(y * -0.3));
-        slab(m, &part, [0.; 3], [0.2, 0.19, 0.07], paint(f.hair));
-    }
-    slab(m, &h, [-0.1, 0., 0.13], [0.18, 0.36, 0.56], paint(f.hair));
-    slab(
+    oval(m, &h, [0.02, 0., 0.18], [0.33, 0.315, 0.38], paint(f.skin));
+    oval(
         m,
         &h,
-        [-0.12, 0., -0.2],
-        [0.14, 0.38, 0.22],
-        paint(0x52301f),
+        [0.096, 0., 0.072],
+        [0.192, 0.225, 0.17],
+        paint(f.skin),
     );
-    slab(m, &h, [0.185, 0., 0.055], [0.02, 0.13, 0.045], 0xc02c44);
-    slab(m, &h, [0.195, 0., 0.065], [0.02, 0.1, 0.018], TOOTH);
+    oval(m, &h, [-0.1, 0., 0.08], [0.27, 0.416, 0.67], paint(f.hair));
+    for y in [-1., 1.] {
+        oval(
+            m,
+            &h,
+            [0.129, y * 0.084, 0.15],
+            [0.092, 0.122, 0.1],
+            paint(0xc67859),
+        );
+        oval(
+            m,
+            &h,
+            [0.161, y * 0.077, 0.222],
+            [0.07, 0.117, 0.075],
+            paint(INK),
+        );
+        oval(
+            m,
+            &h,
+            [0.194, y * 0.073, 0.22],
+            [0.02, 0.065, 0.03],
+            paint(0xffe9c6),
+        );
+        oval(
+            m,
+            &h,
+            [0.204, y * 0.073, 0.22],
+            [0.012, 0.018, 0.032],
+            paint(RED),
+        );
+        let brow = h.of(Pose::at(0.166, y * 0.077, 0.265).roll(y * 0.27));
+        oval(m, &brow, [0.; 3], [0.05, 0.126, 0.031], paint(f.hair));
+        for i in 0..4 {
+            let lock = h.of(Pose::at(
+                0.093 - 0.052 * i as f32,
+                y * (0.159 + 0.014 * i as f32),
+                0.055,
+            )
+            .pitch(0.19));
+            tailor(
+                m,
+                &lock,
+                [0.; 3],
+                [0.154, 0.129, 0.59 + 0.04 * i as f32],
+                paint(if i % 2 == 0 { f.hair } else { 0x653525 }),
+            );
+        }
+        oval(
+            m,
+            &h.of(Pose::at(0.038, y * 0.098, 0.34).roll(-y * 0.44)),
+            [0.; 3],
+            [0.27, 0.236, 0.154],
+            paint(f.hair),
+        );
+        // Stapled smile.
+        for z in [0.058, 0.082] {
+            cast(
+                m,
+                &h,
+                Model::BILLET,
+                [0.188, y * 0.067, z],
+                [0.022, 0.033, 0.012],
+                paint(GOLD),
+            );
+        }
+    }
+    oval(
+        m,
+        &h,
+        [0.188, 0., 0.162],
+        [0.087, 0.06, 0.11],
+        paint(f.skin),
+    );
+    oval(
+        m,
+        &h,
+        [0.188, 0., 0.065],
+        [0.032, 0.143, 0.042],
+        paint(0x901934),
+    );
     // The list in one hand, the stamp in the other.
     let list = j.hands[0].of(Pose::at(0.1, 0., 0.1).pitch(-0.5));
     slab(m, &list, [0., 0., 0.1], [0.04, 0.4, 0.52], paint(0x8a5a34));
@@ -383,6 +527,14 @@ fn secretary(m: &mut Mesh, p: &Player, act: &Act) {
         [0.05, 0., 0.],
         [0.7, 0.11, 0.11],
         paint(0xb5713a),
+    );
+    cast(
+        m,
+        &stamp,
+        Model::BILLET,
+        [0.355, 0., 0.],
+        [0.07, 0.52, 0.36],
+        paint(0xb78244),
     );
     slab(m, &stamp, [0.5, 0., 0.], [0.3, 0.62, 0.42], paint(0x6b2a1c));
     slab(m, &stamp, [0.68, 0., 0.], [0.08, 0.66, 0.46], paint(RED));
@@ -405,7 +557,7 @@ fn petition(m: &mut Mesh, p: &Player, t: f32) {
         stand.point([0.11, -u, 0.8 + v])
     });
     let pen = stand.of(Pose::at(0.25, -0.5, 0.2 + 0.1 * (t * 5.).sin()).roll(-0.6));
-    slab(m, &pen, [0., 0., 0.3], [0.09, 0.09, 0.7], 0x2456c8);
+    slab(m, &pen, [0., 0., 0.3], [0.09, 0.09, 0.7], 0x183e78);
     m.glow(|m| {
         m.ring(p.p, 0.06, COLLECT * 0.85, 0.1, GOLD, 36);
         for i in 0..3 {

@@ -238,3 +238,58 @@ fn boss_triangles() {
         assert!((1..12000).contains(&peak), "{level:?} {peak}");
     }
 }
+
+/// Fold a strip of saddle leather over a brass keeper. Local Z runs up the strap.
+fn strap(m: &mut Mesh, p: &Pose, k: u32, white: bool) {
+    let c = |v| if white { 0xffffff } else { v };
+    slab(m, p, [0.; 3], [0.052, 0.16, 1.], c(k));
+    for side in [-1., 1.] {
+        slab(
+            m,
+            p,
+            [0.034, side * 0.075, 0.],
+            [0.03, 0.03, 0.22],
+            c(0x966130),
+        );
+        slab(
+            m,
+            p,
+            [0.038, 0., side * 0.1],
+            [0.04, 0.17, 0.026],
+            c(0xe1b466),
+        );
+        for i in [-4, -3, -2, 2, 3, 4] {
+            slab(
+                m,
+                p,
+                [0.027, side * 0.054, i as f32 * 0.105],
+                [0.009, 0.014, 0.055],
+                c(0xc09263),
+            );
+        }
+    }
+    cast(
+        m,
+        p,
+        Model::BILLET,
+        [0.05, 0., 0.04],
+        [0.025, 0.032, 0.14],
+        c(0xfad080),
+    );
+}
+/// Knuckles close over the handle, with the thumb on the inside.
+fn grasp(m: &mut Mesh, p: &Pose, side: f32, k: u32) {
+    oval(m, p, [0.; 3], [0.9, 0.86, 0.72], k);
+    for i in 0..4 {
+        let u = i as f32 - 1.5;
+        let finger = p.of(Pose::at(0.33 - 0.035 * u * u, side * 0.195 * u, -0.04).pitch(0.35));
+        oval(m, &finger, [0.; 3], [0.36, 0.24, 0.68 - 0.05 * u * u], k);
+    }
+    oval(
+        m,
+        &p.of(Pose::at(0.14, -side * 0.38, 0.19).yaw(side * 0.44)),
+        [0.; 3],
+        [0.60, 0.34, 0.32],
+        k,
+    );
+}
