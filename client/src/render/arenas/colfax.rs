@@ -177,6 +177,7 @@ pub(super) enum Act {
     Sit,
     Doze,
     Lie,
+    Fold,
     Argue,
     Preach,
 }
@@ -275,9 +276,15 @@ pub(super) fn figure(m: &mut Mesh, q: V, h: f32, f: V, w: Wear, act: Act, t: f32
         Act::Sit => (0.62, 0.02),
         Act::Doze => (0.62, 0.2),
         Act::Lean => (0.95, 0.48),
+        Act::Fold => (0.95, 0.56),
         _ => (0.95, 0.03),
     };
-    let chest = hip + if act == Act::Lean { 0.36 } else { 0.5 };
+    let chest = hip
+        + match act {
+            Act::Lean => 0.36,
+            Act::Fold => -0.02,
+            _ => 0.5,
+        };
     let heel = if w.heels { 0.1 } else { 0. };
     for s in [-1., 1.] {
         let (knee, foot) = if sit {
@@ -314,6 +321,7 @@ pub(super) fn figure(m: &mut Mesh, q: V, h: f32, f: V, w: Wear, act: Act, t: f32
                 [lean + 0.2, chest - 0.22, s * 0.3],
                 [lean + 0.42, chest - 0.2, s * 0.12],
             ),
+            Act::Fold => ([lean, chest - 0.3, s * 0.26], [lean + 0.04, 0.12, s * 0.2]),
             Act::Sit => ([0.05, chest - 0.28, s * 0.3], [0.32, hip + 0.12, s * 0.16]),
             Act::Doze => ([0.2, chest - 0.27, s * 0.26], [0.36, hip + 0.1, -s * 0.05]),
             Act::Argue => {
@@ -367,7 +375,12 @@ pub(super) fn figure(m: &mut Mesh, q: V, h: f32, f: V, w: Wear, act: Act, t: f32
     let nod = if act == Act::Doze { 0.14 } else { 0.03 };
     let head = [
         lean + nod,
-        chest + if act == Act::Doze { 0.22 } else { 0.29 },
+        chest
+            + match act {
+                Act::Doze => 0.22,
+                Act::Fold => -0.24,
+                _ => 0.29,
+            },
         0.,
     ];
     bar(m, p([lean, chest, 0.]), p(head), 0.075, 0.07, w.skin, 6);
@@ -2341,6 +2354,27 @@ pub(super) fn crowd(m: &mut Mesh, huge: bool) {
         (35.4, 13.6, 0., to(-1., 0.5), PLUM, Hip),
         (35.7, 12.6, 0., to(-1., -0.2), LEOPARD, Wait),
         (-17.5, 15.95, 0., to(0.1, -1.), PLUM, Lean),
+        // Business is good on both sides of the street.
+        (-3.2, -16.6, 0., to(-0.3, 1.), LEOPARD, Hip),
+        (2.6, -16.5, 0., to(0.4, 1.), FUR, Hip),
+        (6.6, -17.2, 0., to(0.2, 1.), PLUM, Wait),
+        (-7.1, -17.3, 0., to(0.6, 1.), FUR, Wait),
+        (15.6, -17.6, 0., to(-0.4, 1.), LEOPARD, Hip),
+        (-15.7, -17.6, 0., to(0.4, 1.), PLUM, Hip),
+        (17.2, 10.4, 0., to(-0.2, -1.), FUR, Hip),
+        (-14.3, 11.6, 0., to(0.4, -1.), LEOPARD, Hip),
+        (22.6, 13.2, 0., to(-0.8, -1.), PLUM, Hip),
+        (-22.4, 13.4, 0., to(0.6, -1.), FUR, Wait),
+        // Folded in half and perfectly still.
+        (-1.4, -16.9, 0., to(0.7, 1.), DENIM, Fold),
+        (8.3, -16.7, 0., to(-1., 0.4), PARKA, Fold),
+        (-16.9, -18.2, 0., to(1., 0.6), PUNK, Fold),
+        (17.1, -18.4, 0., to(-1., 0.8), DENIM, Fold),
+        (-10.4, 9.9, 0., to(1., 0.2), PARKA, Fold),
+        (9.8, 10.2, 0., to(-0.4, 1.), PUNK, Fold),
+        (23.6, 6.6, 0., to(-1., 0.3), PARKA, Fold),
+        (-23.8, 6.4, 0., to(0.8, 0.7), DENIM, Fold),
+        (-3.4, 19.2, 0., to(0.6, -1.), PARKA, Fold),
         // Sold out, but optimistic.
         (-5.2, -17.2, 0., to(1., 0.3), PUNK, Wait),
         (-4.3, -17.1, 0., to(1., 0.2), DENIM, Hip),
