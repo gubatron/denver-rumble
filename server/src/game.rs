@@ -1435,7 +1435,7 @@ impl Game {
         } else if a.speed > 0 {
             9.
         } else if a.bot {
-            a.role.figure().pace
+            breed(a.role, a.id).2
         } else {
             6.2
         };

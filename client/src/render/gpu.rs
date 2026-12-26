@@ -781,7 +781,7 @@ fn sun_view(v: &View) -> [f32; 16] {
 }
 #[test]
 fn sun_view_keeps_the_screen_inside_the_shadow_map() {
-    for level in Level::ALL.into_iter().chain([Level::Underground]) {
+    for level in Level::ALL.into_iter().chain(Level::CAMPAIGN_ONLY) {
         let env = Env::of(level);
         let v = View {
             cam: V(12.3, -7.1),

@@ -269,9 +269,9 @@ mod tests {
     fn levels() -> impl Iterator<Item = State> {
         Level::ALL
             .into_iter()
-            .chain([Level::Underground])
+            .chain(Level::CAMPAIGN_ONLY)
             .flat_map(|level| [false, true].map(|hill| (level, hill)))
-            .filter(|&(level, hill)| level != Level::Underground || !hill)
+            .filter(|&(level, hill)| !hill || !Level::CAMPAIGN_ONLY.contains(&level))
             .map(|(level, hill)| State {
                 level,
                 hill,

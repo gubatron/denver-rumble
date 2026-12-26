@@ -137,7 +137,7 @@ mod tests {
     fn every_plan() -> impl Iterator<Item = (Level, bool, Vec<Cover>)> {
         Level::ALL
             .into_iter()
-            .chain([Level::Underground])
+            .chain(Level::CAMPAIGN_ONLY)
             .flat_map(|level| [false, true].map(|hill| (level, hill)))
             .map(|(level, hill)| {
                 let s = State {

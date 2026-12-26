@@ -1,4 +1,5 @@
 use super::comrade::{fist, print, slab};
+use super::folk::{folder, lady};
 use super::*;
 use crate::render::denver::lettering;
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -53,7 +54,12 @@ const DOLLAR: [u16; 10] = [
 fn figure(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) -> bool {
     match p.role {
         Role::Boss(_) => robot(m, puffs, p, act),
-        Role::Minion(_) => meter(m, p, act),
+        Role::Minion(_) => match breed(p.role, p.id).1 {
+            "Expired Meter" => meter(m, p, act),
+            "Fent Folder" => folder(m, p, act, false),
+            "Fent Zombie" => folder(m, p, act, true),
+            _ => lady(m, p, act),
+        },
         Role::Target(_) => loot(m, puffs, p, act.t),
         _ => return false,
     }

@@ -3,6 +3,7 @@ mod airport;
 mod airport_huge;
 mod art_museum;
 mod art_museum_huge;
+mod capitol;
 mod casa_bonita;
 mod casa_bonita_huge;
 mod cheesman;
@@ -67,6 +68,7 @@ pub(super) fn layout(level: Level, huge: bool) -> Option<Vec<Cover>> {
         (Level::Colfax, true) => (colfax_huge::MIDDLE, colfax_huge::PIECES),
         (Level::Airport, false) => (airport::MIDDLE, airport::PIECES),
         (Level::Airport, true) => (airport_huge::MIDDLE, airport_huge::PIECES),
+        (Level::Capitol, _) => (capitol::MIDDLE, capitol::PIECES),
         (Level::Underground, _) => (underground::MIDDLE, underground::PIECES),
         (Level::Denver, true) => (union_station_huge::MIDDLE, union_station_huge::PIECES),
         (Level::Coors, true) => (coors_huge::MIDDLE, coors_huge::PIECES),
@@ -81,7 +83,7 @@ pub(super) fn layout(level: Level, huge: bool) -> Option<Vec<Cover>> {
 #[test]
 fn layouts_leave_room_to_play() {
     let all = Level::ALL.into_iter().flat_map(|l| [(l, false), (l, true)]);
-    for (level, huge) in all.chain([(Level::Underground, false)]) {
+    for (level, huge) in all.chain(Level::CAMPAIGN_ONLY.map(|l| (l, false))) {
         let Some(walls) = layout(level, huge) else {
             continue;
         };

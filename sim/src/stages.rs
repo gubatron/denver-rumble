@@ -3,6 +3,7 @@
 use crate::*;
 mod airport;
 mod art_museum;
+mod capitol;
 mod casa_bonita;
 mod cheesman;
 mod city_park;
@@ -58,6 +59,7 @@ pub fn stage(level: Level) -> &'static Stage {
         Level::Zoo => &zoo::STAGE,
         Level::Airport => &airport::STAGE,
         Level::Underground => &underground::STAGE,
+        Level::Capitol => &capitol::STAGE,
     }
 }
 /// Size, strength and habits of one kind of enemy.
@@ -118,6 +120,16 @@ pub struct Stage {
     /// The share of a wave that are minions instead of soldiers, 0 to 1.
     pub minions: f32,
     pub minion: Figure,
+    /// When the minions are of several kinds: the name of each, and its speed next to
+    /// `minion`. They only differ in looks otherwise. Repeat one to see more of it.
+    pub breeds: &'static [(&'static str, f32)],
+    /// How much bigger and faster the crowd is than usual.
+    pub horde: f32,
+    /// The wave it starts with. A second part has fewer of them.
+    pub first: u32,
+    /// Where the squad goes when the boss falls, without a break. This place is then
+    /// only the first part of the stage.
+    pub then: Option<Level>,
     pub elite: Figure,
     pub target: Figure,
     pub goal: Goal,
@@ -131,6 +143,19 @@ pub struct Stage {
     pub bosses: &'static [(&'static str, V, f32)],
     /// How to survive the boss, in a few words.
     pub tip: &'static str,
+}
+/// Which of its stage's kinds of minion an enemy is: place in `breeds`, name and pace.
+pub fn breed(role: Role, id: u32) -> (usize, &'static str, f32) {
+    let f = role.figure();
+    let kinds = match role {
+        Role::Minion(level) => stage(level).breeds,
+        _ => &[],
+    };
+    if kinds.is_empty() {
+        return (0, f.name, f.pace);
+    }
+    let i = id as usize % kinds.len();
+    (i, kinds[i].0, kinds[i].1 * f.pace)
 }
 /// A plain stage to start from.
 pub const PLAIN: Stage = Stage {
@@ -147,6 +172,10 @@ pub const PLAIN: Stage = Stage {
     waves: [6, 9, 12],
     minions: 0.,
     minion: SOLDIER,
+    breeds: &[],
+    horde: 1.,
+    first: 1,
+    then: None,
     elite: Figure {
         name: "Commissar",
         hp: 500,
@@ -181,12 +210,19 @@ pub const PLAIN: Stage = Stage {
 };
 #[test]
 fn every_stage_is_filled_in() {
-    for level in CAMPAIGN {
+    for level in CAMPAIGN.into_iter().chain([Level::Capitol]) {
         let s = stage(level);
         assert!(!s.story.is_empty() && !s.won.is_empty(), "{level:?} story");
         assert!(!s.cue.is_empty() && !s.hint.is_empty() && !s.tip.is_empty());
         assert!(!s.targets.is_empty() && !s.bosses.is_empty() && !s.names.is_empty());
         assert!((0. ..=1.).contains(&s.minions), "{level:?}");
+        assert!((1..=WAVES).contains(&s.first) && s.horde >= 1., "{level:?}");
+        assert!(s.breeds.iter().all(|b| b.1 > 0.3), "{level:?}");
+        // A part never leads to another stage, or back to itself.
+        assert!(
+            s.then
+                .is_none_or(|l| !CAMPAIGN.contains(&l) && stage(l).then.is_none())
+        );
         for f in [s.minion, s.elite, s.target, s.boss] {
             assert!(
                 f.hp > 0 && f.bulk > 0. && f.tall > 0.5,

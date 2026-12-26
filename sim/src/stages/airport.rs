@@ -67,4 +67,5 @@ pub(super) const STAGE: Stage = Stage {
     // On the pedestal, where the statue was a moment ago.
     bosses: &[("Blucifer Unchained", V(0., -7.), 1.2)],
     tip: "Leave his lane, jump the stomp, and get behind the red eyes",
+    ..PLAIN
 };

@@ -314,8 +314,12 @@ pub enum Level {
     Airport,
     /// Under the airport. Only the campaign goes there.
     Underground,
+    /// Where the squad goes from the mall. Also only in the campaign.
+    Capitol,
 }
 impl Level {
+    /// Places that only the campaign visits.
+    pub const CAMPAIGN_ONLY: [Self; 2] = [Self::Underground, Self::Capitol];
     pub const ALL: [Self; 16] = [
         Self::Denver,
         Self::Coors,
@@ -354,6 +358,7 @@ impl Level {
             Self::Colfax => "COLFAX AVENUE",
             Self::Airport => "DENVER AIRPORT",
             Self::Underground => "THE UNDERGROUND",
+            Self::Capitol => "THE CAPITOL",
         }
     }
     pub fn next(self) -> Self {

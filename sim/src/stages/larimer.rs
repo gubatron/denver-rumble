@@ -58,4 +58,5 @@ pub(super) const STAGE: Stage = Stage {
     },
     bosses: &[("The Rent Freezer", V(0., -7.), 0.)],
     tip: "Sidestep the ice and stay between the lanes",
+    ..PLAIN
 };

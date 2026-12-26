@@ -91,6 +91,8 @@ pub enum Phase {
     Wave,
     Objective,
     Boss,
+    /// The boss of the first part fell, and the second part is next.
+    Moving,
     Won,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]

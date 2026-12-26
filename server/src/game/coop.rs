@@ -86,7 +86,7 @@ impl Game {
         let ready = |c: &Coop| c.host == id && c.phase == Phase::Gather;
         if self.s.coop.as_ref().is_some_and(ready) {
             self.s.coop.as_mut().unwrap().began = self.s.tick;
-            self.wave(1);
+            self.wave(stage(self.s.level).first);
         }
     }
     /// Give everyone who was here for at least half of the stage their points.
@@ -113,6 +113,45 @@ impl Game {
         let n = self.s.coop.as_ref().map_or(0, |c| c.stage);
         self.s.level = CAMPAIGN[n % CAMPAIGN.len()];
         self.reset();
+    }
+    /// On to the second part of the stage. The clock, the kills and the packs carry on, and
+    /// everyone arrives in good health.
+    pub(super) fn move_on(&mut self, level: Level) {
+        let (tick, coop, scores) = (self.s.tick, self.s.coop.clone(), self.s.scores);
+        let squad: Vec<_> = self.s.players.iter().filter(|p| !p.bot).cloned().collect();
+        self.s.level = level;
+        self.reset();
+        (self.s.tick, self.s.coop, self.s.scores) = (tick, coop, scores);
+        self.s.players = squad
+            .into_iter()
+            .map(|p| {
+                let fresh = soldier(level, p.id, p.team, false, p.name);
+                Player {
+                    hero: p.hero,
+                    joined: p.joined,
+                    run: p.run,
+                    lap: p.lap,
+                    kills: p.kills,
+                    counted: p.counted,
+                    deaths: p.deaths,
+                    streak: p.streak,
+                    armor: p.armor.max(fresh.armor),
+                    ammo: p.ammo,
+                    reserve: p.reserve,
+                    medkits: p.medkits,
+                    fuel: p.fuel,
+                    charge: p.charge,
+                    slot: p.slot,
+                    input: Input {
+                        slot: p.slot,
+                        ..Default::default()
+                    },
+                    ..fresh
+                }
+            })
+            .collect();
+        self.news(stage(level).story.into());
+        self.wave(stage(level).first);
     }
     fn enter(&mut self, phase: Phase, pause: u32) {
         let tick = self.s.tick;
@@ -196,7 +235,8 @@ impl Game {
         let level = self.s.level;
         let here = stage(level);
         if self.rng() < here.minions {
-            self.send_in(Role::Minion(level), here.minion.name, p, 0.);
+            let role = Role::Minion(level);
+            self.send_in(role, breed(role, self.seq + 1).1, p, 0.);
         } else {
             let name = here.names[self.seq as usize % here.names.len()];
             self.send_in(Role::Comrade, name, p, 0.);
@@ -278,8 +318,11 @@ impl Game {
             (script.always)(self, tick - c.until);
         }
         // A few at a time, or one player would face a firing squad.
-        let room = 3 + squad * 5 / 4;
+        // Unless the place is known for its crowds.
+        let packed = |n: usize| (n as f32 * here.horde) as usize;
+        let room = packed(3 + squad * 5 / 4);
         let arrivals = |g: &mut Self, every: u32, most: usize| {
+            let every = (every as f32 / here.horde) as u32;
             if (tick - c.since) % every == 0 && g.foes() < most {
                 g.grunt();
                 return true;
@@ -325,7 +368,7 @@ impl Game {
                         self.send_in(Role::Boss(level), name, at * SCALE, height);
                     }
                 } else {
-                    arrivals(self, 75, left.min(3) + 1 + squad);
+                    arrivals(self, 75, left.min(3) + packed(1 + squad));
                 }
             }
             Phase::Boss => {
@@ -340,6 +383,11 @@ impl Game {
                         get_up(p);
                     }
                     self.s.shots.retain(|b| b.team == 0);
+                    if here.then.is_some() {
+                        // A moment to watch it fall, then the next part.
+                        self.enter(Phase::Moving, 4 * HZ);
+                        return;
+                    }
                     self.tally();
                     // The end of the campaign leaves time for the papers and the score.
                     let last = c.stage + 1 == CAMPAIGN.len();
@@ -359,7 +407,12 @@ impl Game {
                         (script.boss)(self, i, tick - c.until);
                     }
                 }
-                arrivals(self, 110, 2 + squad);
+                arrivals(self, 110, packed(2 + squad));
+            }
+            Phase::Moving => {
+                if let Some(level) = here.then {
+                    self.move_on(level);
+                }
             }
             Phase::Won => {
                 let c = self.s.coop.as_mut().unwrap();
@@ -629,6 +682,20 @@ mod tests {
         let ids = (0..n).map(|_| g.enlist("Ace").unwrap()).collect();
         (g, ids)
     }
+    /// Every place in the campaign with the stage it belongs to, second parts included.
+    fn places() -> impl Iterator<Item = (usize, Level)> {
+        let parts = |(n, l): (usize, Level)| [(n, Some(l)), (n, stage(l).then)];
+        let all = CAMPAIGN.into_iter().enumerate().flat_map(parts);
+        all.filter_map(|(n, l)| Some((n, l?)))
+    }
+    /// Start there at once.
+    fn open(g: &mut Game, host: u32, (n, level): (usize, Level)) {
+        g.travel(host, n);
+        g.begin(host);
+        if g.s.level != level {
+            g.move_on(level);
+        }
+    }
     fn phase(g: &Game) -> Phase {
         g.s.coop.as_ref().unwrap().phase
     }
@@ -665,6 +732,63 @@ mod tests {
         assert_eq!(g.s.coop.as_ref().unwrap().host, 0);
         let back = g.enlist("Back").unwrap();
         assert_eq!(g.s.coop.as_ref().unwrap().host, back);
+    }
+    #[test]
+    fn the_second_part_keeps_the_score_and_the_packs() {
+        let (mut g, ids) = squad(2);
+        let n = CAMPAIGN.iter().position(|l| *l == Level::Mall).unwrap();
+        open(&mut g, ids[0], (n, Level::Mall));
+        run(&mut g, 5 * HZ);
+        let began = g.s.coop.as_ref().unwrap().began;
+        let tick = g.s.tick;
+        let p = &mut g.s.players[0];
+        (p.kills, p.deaths, p.reserve[4], p.armor, p.medkits) = (31, 2, 7, 250, 3);
+        g.s.players[1].down = 40;
+        g.s.players[1].hp = 5;
+        g.move_on(Level::Capitol);
+        let c = g.s.coop.as_ref().unwrap();
+        assert_eq!(
+            (c.began, c.stage, c.phase, c.wave),
+            (began, n, Phase::Wave, 2)
+        );
+        assert_eq!((g.s.tick, g.s.players.len()), (tick, 2), "nobody follows");
+        let p = &g.s.players[0];
+        assert_eq!((p.kills, p.deaths, p.reserve[4]), (31, 2, 7));
+        assert_eq!((p.armor, p.medkits), (250, 3));
+        assert!(g.s.players.iter().all(|p| p.down == 0 && p.hp == 100));
+        // The walls are the ones of the new place.
+        assert_eq!(g.walls.len(), Level::Capitol.cover().len());
+        // Winning here wins the stage, once.
+        clear(&mut g);
+        g.enter(Phase::Boss, 0);
+        run(&mut g, 2);
+        assert_eq!(phase(&g), Phase::Won);
+        assert_eq!(g.s.players[0].run.stages, 1 << n);
+    }
+    #[test]
+    fn the_capitol_is_full_of_zombies_and_colfax_of_everyone() {
+        for (at, level, least) in [
+            (8, Level::Capitol, 7),
+            (
+                CAMPAIGN.iter().position(|l| *l == Level::Colfax).unwrap(),
+                Level::Colfax,
+                5,
+            ),
+        ] {
+            let (mut g, ids) = squad(1);
+            open(&mut g, ids[0], (at, level));
+            g.s.players[0].safe = 60 * HZ;
+            run(&mut g, 16 * HZ);
+            let names: Vec<_> = g.s.players.iter().map(|p| p.name.clone()).collect();
+            assert!(g.foes() >= least, "{level:?}: {names:?}");
+            for p in
+                g.s.players
+                    .iter()
+                    .filter(|p| matches!(p.role, Role::Minion(_)))
+            {
+                assert_eq!(p.name, breed(p.role, p.id).1);
+            }
+        }
     }
     #[test]
     fn eight_is_a_full_squad() {
@@ -755,8 +879,8 @@ mod tests {
             assert_eq!(g.s.level, CAMPAIGN[n]);
             g.begin(ids[0]);
             let mut seen = vec![];
-            let (mut elite, mut attacks) = (false, 0);
-            for _ in 0..260 {
+            let (mut elite, mut attacks) = (vec![], vec![]);
+            for _ in 0..460 {
                 // Walk to whatever has to be held or collected.
                 let goal =
                     g.s.players
@@ -770,14 +894,18 @@ mod tests {
                     run(&mut g, 1);
                     let boss = phase(&g) == Phase::Boss;
                     let theirs = g.s.shots.iter().filter(|b| b.team == 1).count();
-                    attacks += if boss { theirs } else { 0 };
+                    if boss && theirs > 0 && !attacks.contains(&g.s.level) {
+                        attacks.push(g.s.level);
+                    }
                     assert!(g.s.players.len() < 60, "{:?} floods the map", CAMPAIGN[n]);
                     assert!(g.s.shots.len() < 200, "{:?} too many shots", CAMPAIGN[n]);
                     for p in &g.s.players {
                         assert!(p.p.len().is_finite() && p.p.len() < 60.);
                     }
                 }
-                elite |= g.count(|r| matches!(r, Role::Elite(_))) > 0;
+                if g.count(|r| matches!(r, Role::Elite(_))) > 0 && !elite.contains(&g.s.level) {
+                    elite.push(g.s.level);
+                }
                 let now = (phase(&g), g.s.coop.as_ref().unwrap().wave);
                 if seen.last() != Some(&now) {
                     seen.push(now);
@@ -795,21 +923,24 @@ mod tests {
                 }
             }
             use Phase::*;
-            assert_eq!(
-                seen,
-                [
-                    (Wave, 1),
-                    (Wave, 2),
-                    (Wave, 3),
-                    (Objective, 3),
-                    (Boss, 3),
-                    (Won, 3),
-                    (Gather, 0)
-                ],
-                "{:?}",
-                CAMPAIGN[n]
-            );
-            assert!(elite && attacks > 0, "{:?} boss never attacks", CAMPAIGN[n]);
+            let parts: Vec<_> = places().filter(|p| p.0 == n).map(|p| p.1).collect();
+            let mut want = vec![];
+            for &part in &parts {
+                want.extend((stage(part).first..=WAVES).map(|w| (Wave, w)));
+                want.extend([(Objective, 3), (Boss, 3)]);
+                want.push((
+                    if stage(part).then.is_some() {
+                        Moving
+                    } else {
+                        Won
+                    },
+                    3,
+                ));
+            }
+            want.push((Gather, 0));
+            assert_eq!(seen, want, "{parts:?}");
+            assert_eq!(elite, parts, "each part has a leader");
+            assert_eq!(attacks, parts, "each boss attacks");
             assert_eq!(g.s.level, CAMPAIGN[(n + 1) % CAMPAIGN.len()]);
             assert_eq!(g.s.players.len(), 1);
         }
@@ -821,14 +952,13 @@ mod tests {
     fn scenes() {
         let want = std::env::var("STAGE").unwrap_or_default().replace('_', "");
         let dir = std::env::var("SCENES").unwrap();
-        for n in 0..CAMPAIGN.len() {
-            let name = format!("{:?}", CAMPAIGN[n]).to_lowercase();
+        for (n, level) in places() {
+            let name = format!("{level:?}").to_lowercase();
             if !name.contains(&want) {
                 continue;
             }
             let (mut g, ids) = squad(2);
-            g.travel(ids[0], n);
-            g.begin(ids[0]);
+            open(&mut g, ids[0], (n, level));
             let save = |g: &mut Game, tag: &str, star: Option<V>| {
                 if let Some(at) = star {
                     // Below and beside the star of the picture on screen.
@@ -842,6 +972,7 @@ mod tests {
                 let text = serde_json::to_string(&g.s).unwrap();
                 std::fs::write(format!("{dir}/{name}-{tag}.json"), text).unwrap();
             };
+            let here = stage(level);
             let (mut shots, mut met, mut last) = (0, 0, Phase::Gather);
             for _ in 0..400 * HZ {
                 run(&mut g, 1);
@@ -859,7 +990,7 @@ mod tests {
                 match now {
                     Phase::Wave => {
                         let elite = find(&g, |r| matches!(r, Role::Elite(_)));
-                        if c.wave == 1 && met == 12 * HZ {
+                        if c.wave == here.first && met == 12 * HZ {
                             let near = g.s.players.iter().find(|p| p.bot).map(|p| p.p);
                             save(&mut g, "wave", near);
                             clear(&mut g);
@@ -868,7 +999,7 @@ mod tests {
                             let elite = find(&g, |r| matches!(r, Role::Elite(_)));
                             save(&mut g, "elite", elite);
                             clear(&mut g);
-                        } else if (c.wave > 1 || met > 13 * HZ) && g.s.tick % HZ == 0 {
+                        } else if (c.wave > here.first || met > 13 * HZ) && g.s.tick % HZ == 0 {
                             clear(&mut g);
                         }
                     }
@@ -913,17 +1044,16 @@ mod tests {
     #[ignore]
     fn balance() {
         let want = std::env::var("STAGE").unwrap_or_default().replace('_', "");
-        for n in 0..CAMPAIGN.len() {
-            let name = format!("{:?}", CAMPAIGN[n]).to_lowercase();
+        for (n, level) in places() {
+            let name = format!("{level:?}").to_lowercase();
             if !name.contains(&want) {
                 continue;
             }
             for players in [1, 2, 4, 8] {
                 for seed in 1..=5u32 {
                     let (mut g, ids) = squad(players);
-                    g.travel(ids[0], n);
                     g.seed = seed * 7919;
-                    g.begin(ids[0]);
+                    open(&mut g, ids[0], (n, level));
                     let mut log = String::new();
                     let mut last = (Phase::Gather, 0);
                     for t in 0..12 * MINUTE {
@@ -935,7 +1065,9 @@ mod tests {
                                     .iter()
                                     .find(|p| p.role.is_target() && p.dead == 0);
                             if let Some(at) = goal.map(|p| p.p) {
-                                c.mv = at - g.s.players[i].p;
+                                // Straight there, with a step aside now and then to get round things.
+                                let aside = [0., 0., 1.3, 0., -1.3][t as usize / 25 % 5];
+                                c.mv = (at - g.s.players[i].p).rot(aside);
                             }
                             g.input(*id, c);
                         }
@@ -945,7 +1077,7 @@ mod tests {
                             last = (c.phase, c.wave);
                             log += &format!("{:?}{}@{}s ", c.phase, c.wave, t / HZ);
                         }
-                        if c.phase == Phase::Won {
+                        if matches!(c.phase, Phase::Won | Phase::Moving) {
                             break;
                         }
                     }

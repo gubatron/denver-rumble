@@ -3,12 +3,14 @@ use super::models::{Act, Kit};
 use super::*;
 mod airport;
 mod art_museum;
+mod capitol;
 mod casa_bonita;
 mod cheesman;
 mod city_park;
 mod colfax;
 mod confluence;
 mod coors;
+mod folk;
 mod larimer;
 mod mall;
 mod meow_wolf;
@@ -77,6 +79,7 @@ pub(super) fn show(level: Level) -> &'static Show {
         Level::Zoo => &zoo::SHOW,
         Level::Airport => &airport::SHOW,
         Level::Underground => &underground::SHOW,
+        Level::Capitol => &capitol::SHOW,
     }
 }
 /// A plain transmitter mast, for stages without a target of their own.

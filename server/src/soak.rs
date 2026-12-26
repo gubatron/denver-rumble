@@ -209,7 +209,7 @@ fn soak(full: bool) {
         }
     }
     for (n, level) in CAMPAIGN.into_iter().enumerate() {
-        if !full && !matches!(level, Level::Mall | Level::Underground) {
+        if !full && !matches!(level, Level::Mall | Level::Colfax | Level::Underground) {
             continue;
         }
         let mut g = Game::campaign("SOAK");

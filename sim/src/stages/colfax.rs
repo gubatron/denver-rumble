@@ -14,8 +14,9 @@ pub(super) const STAGE: Stage = Stage {
         "Couch-Surfer",
         "Barista",
     ],
-    waves: [8, 12, 15],
-    minions: 0.35,
+    waves: [12, 17, 22],
+    horde: 1.7,
+    minions: 0.78,
     minion: Figure {
         name: "Expired Meter",
         hp: 34,
@@ -26,6 +27,16 @@ pub(super) const STAGE: Stage = Stage {
         gun: false,
         ..SOLDIER
     },
+    // Colfax after midnight.
+    breeds: &[
+        ("Lady of Colfax", 1.1),
+        ("Fent Folder", 0.62),
+        ("Lady of the Night", 1.1),
+        ("Fent Zombie", 0.75),
+        ("Expired Meter", 1.),
+        ("Lady of Colfax", 1.),
+        ("Fent Folder", 0.7),
+    ],
     // Legend: he guards a stash of cash in the steam tunnels under the Capitol.
     elite: Figure {
         name: "Henry of the Steam Tunnels",
@@ -62,4 +73,5 @@ pub(super) const STAGE: Stage = Stage {
     },
     bosses: &[("Defund-O-Tron", V(0., -7.6), 0.)],
     tip: "Slip between the beams, and hide behind cover when it inhales",
+    ..PLAIN
 };

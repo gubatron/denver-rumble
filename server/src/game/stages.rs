@@ -2,6 +2,7 @@
 use super::*;
 mod airport;
 mod art_museum;
+mod capitol;
 mod casa_bonita;
 mod cheesman;
 mod city_park;
@@ -43,6 +44,7 @@ pub(super) fn script(level: Level) -> Script {
         Level::Zoo => zoo::SCRIPT,
         Level::Airport => airport::SCRIPT,
         Level::Underground => underground::SCRIPT,
+        Level::Capitol => capitol::SCRIPT,
     }
 }
 /// Nothing special happens.

@@ -281,7 +281,7 @@ fn light_list_fits_the_shader_and_leaves_room_for_lamps() {
     let picked = choose(lots.clone(), &lots, V(0., 0.), V(40., 26.));
     assert_eq!(picked.len(), MOST);
     assert!(choose(lots, &[], V(500., 0.), V(40., 26.)).is_empty());
-    for level in Level::ALL.into_iter().chain([Level::Underground]) {
+    for level in Level::ALL.into_iter().chain(Level::CAMPAIGN_ONLY) {
         let sun = Env::of(level).sun;
         assert!((sun.iter().map(|x| x * x).sum::<f32>() - 1.).abs() < 1e-4);
         assert!(sun[1] > 0.4, "low suns throw shadows across whole arenas");

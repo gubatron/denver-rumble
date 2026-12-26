@@ -3,6 +3,7 @@ mod airport;
 mod airport_huge;
 mod art_museum;
 mod art_museum_huge;
+mod capitol;
 mod casa_bonita;
 mod casa_bonita_huge;
 mod cheesman;
@@ -96,6 +97,7 @@ pub fn arena(level: Level) -> Option<&'static Arena> {
         Level::Colfax => &colfax::ARENA,
         Level::Airport => &airport::ARENA,
         Level::Underground => &underground::ARENA,
+        Level::Capitol => &capitol::ARENA,
         _ => return None,
     })
 }

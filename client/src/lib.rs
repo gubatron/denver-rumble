@@ -510,9 +510,11 @@ fn cue(c: &Coop, level: Level) -> Option<String> {
     let here = stage(level);
     Some(match c.phase {
         Phase::Gather => return None,
-        Phase::Wave => format!("Wave {}", c.wave),
+        Phase::Wave if here.first > 1 && c.wave == here.first => format!("{}!", level.name()),
+        Phase::Wave => format!("Wave {}", c.wave + 1 - here.first),
         Phase::Objective => here.cue.into(),
         Phase::Boss => format!("{}!", here.boss.name),
+        Phase::Moving => "To the Capitol!".into(),
         Phase::Won => format!("{} is free!", level.name()),
     })
 }
@@ -2060,7 +2062,10 @@ impl Client {
             let left = foes.clone().count() + c.queued as usize;
             let (title, rest) = match c.phase {
                 Phase::Gather => ("Camp".to_owned(), c.code.clone()),
-                Phase::Wave => (format!("Wave {}/{WAVES}", c.wave), format!("{left} left")),
+                Phase::Wave => {
+                    let (n, of) = (c.wave + 1 - here.first, WAVES + 1 - here.first);
+                    (format!("Wave {n}/{of}"), format!("{left} left"))
+                }
                 Phase::Objective => {
                     let n = foes.clone().filter(|a| a.role.is_target()).count();
                     let rest = match here.goal {
@@ -2070,6 +2075,7 @@ impl Client {
                     (here.target.name.to_owned(), rest)
                 }
                 Phase::Boss => ("Boss".to_owned(), s.level.name().to_owned()),
+                Phase::Moving => ("Next".to_owned(), "End of the line".to_owned()),
                 Phase::Won => ("Victory".to_owned(), s.level.name().to_owned()),
             };
             let _ = write!(

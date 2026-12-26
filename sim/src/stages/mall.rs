@@ -1,7 +1,7 @@
 use super::*;
 pub(super) const STAGE: Stage = Stage {
     story: "The clock tower counts down to something, and nobody will say what. Bring back its numbers, and never trust a free bus.",
-    won: "The Free Ride is over. Its transfer ticket is good for one struggle session at the Art Museum.",
+    won: "The Free Ride crashed at the end of the line. Everybody off: this is the Capitol.",
     names: &[
         "Free-Rider",
         "Fare-Dodger",
@@ -57,11 +57,13 @@ pub(super) const STAGE: Stage = Stage {
     hint: "Walk into the golden numbers to stop the countdown",
     boss: Figure {
         name: "The Free Ride",
-        hp: 6600,
+        hp: 3600,
         bulk: 3.4,
         tall: 4.6,
         ..PLAIN.boss
     },
     bosses: &[("The Free Ride", V(0., 2.3), 0.)],
     tip: "Get out of the bus lane and jump when it honks",
+    then: Some(Level::Capitol),
+    ..PLAIN
 };
