@@ -268,8 +268,8 @@ impl Game {
         }
         let mut bag = Bag::default();
         bag.packs[2] = 1;
-        let extra = 3 + (self.rng() * 3.) as usize;
-        bag.packs[extra.min(5)] = 1;
+        let extra = (3 + (self.rng() * 3.) as usize).min(5);
+        bag.packs[extra] = supply(extra);
         bag.medkits = u16::from(special || self.rng() < 0.3);
         if let Some(p) = self.clearing(p, false) {
             self.s.drops.push(DropSite {

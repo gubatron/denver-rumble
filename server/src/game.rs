@@ -1533,7 +1533,7 @@ impl Game {
                         // Gone at the end of this tick.
                         d.until = s.tick;
                     }
-                    k @ (6..=9 | 11) => a.reserve[k - 4] += 1,
+                    k @ (6..=9 | 11) => a.reserve[k - 4] += supply(k - 4),
                     BAG_KIND => {
                         a.haul = plunder(a, &d.bag);
                         a.haul_until = s.tick + 4 * HZ;
@@ -1890,7 +1890,7 @@ mod tests {
         }
         assert_eq!(
             a.haul,
-            "40 armor · 4 MG ammo · 1 Shotgun shells · 1 Rocket · 2 Air raid"
+            "40 armor · 4 MG ammo · 1 Shotgun shells · 1 Rockets · 2 Air raid"
         );
         g.tick();
         assert!(g.s.drops.is_empty(), "one bag, one looter");
@@ -2764,7 +2764,8 @@ mod tests {
                 ..Default::default()
             };
             g.input(1, cmd);
-            for count in 2..=3 {
+            for boxes in 1..=2 {
+                let count = 1 + boxes * supply(k);
                 let site =
                     g.s.drops
                         .iter()
@@ -2786,7 +2787,7 @@ mod tests {
                 g.tick();
             }
             assert_eq!(g.s.players[0].ammo[k], MAGS[k]);
-            assert_eq!(g.s.players[0].reserve[k], 2);
+            assert_eq!(g.s.players[0].reserve[k], 2 * supply(k));
             g.s.players[0].reserve[k] = 0;
             g.s.players[0].ammo[k] = 0;
             g.tick();

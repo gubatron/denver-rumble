@@ -129,13 +129,17 @@ pub const LOOT: [&str; 12] = [
     "Invincibility",
     "MG ammo",
     "Shotgun shells",
-    "Rocket",
+    "Rockets",
     "Grenades",
     "Loot",
     "Fuel",
 ];
 /// The chainsaw never runs out, so its one round is never spent.
 pub const MAGS: [u8; 9] = [0, 0, 45, 6, 1, 2, 0, 60, 1];
+/// How many spare magazines a supply for this slot holds. A magazine of the launcher is one rocket.
+pub fn supply(slot: usize) -> u16 {
+    if slot == 4 { 3 } else { 1 }
+}
 pub const TEAMS: [&str; 2] = ["Cobalt", "Amber"];
 #[derive(Default, Clone, Copy, Debug, PartialEq, Deserialize)]
 pub struct V(pub f32, pub f32);
