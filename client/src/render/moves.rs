@@ -1,7 +1,10 @@
 //! What the champions' signature moves look like. See `rumble_sim::MOVES`.
 use super::*;
 
-use comrade::slab;
+use Model::{
+    BEAD, BILLET, BOSS, CHITIN, FANG, FITTING, FLESH, GYRUS, NOZZLE, OGIVE, PINCER, SHANK, SLEEVE,
+    SPUR, WEIGHT,
+};
 use models::Pose;
 use std::f32::consts::{FRAC_PI_2, TAU};
 const RIGHT: V = V(0.8, 0.6);
@@ -97,34 +100,79 @@ pub(super) fn position(b: &Shot, u: f32) -> (V, f32) {
     )
 }
 
-// Two rings and two poles give even the smallest pieces a highlight.
-fn oval(m: &mut Mesh, p: &Pose, at: Pt, [x, y, z]: Pt, k: u32, n: usize) {
-    let v = |i: usize, h: f32| {
-        let (s, c) = (TAU * i as f32 / n as f32).sin_cos();
-        p.point(plus(at, [x * c, y * s, z * h]))
-    };
-    let top = p.point(plus(at, [0., 0., z]));
-    let base = p.point(plus(at, [0., 0., -z]));
-    for i in 0..n {
-        let (a, b, c, d) = (v(i, -0.45), v(i + 1, -0.45), v(i + 1, 0.45), v(i, 0.45));
-        m.tri(top, c, d, k, 1.);
-        m.quad([a, b, c, d], k, 1.);
-        m.tri(base, a, b, k, 1.);
-    }
+/// Stretch in local space. model.vert uses the inverse transpose for the normals.
+fn part(m: &mut Mesh, p: &Pose, model: Model, [x, y, z]: Pt, size: Pt, k: u32) {
+    let mut pose = p.of(Pose::at(x, y, z));
+    pose.x = pose.x.map(|v| v * size[0]);
+    pose.y = pose.y.map(|v| v * size[1]);
+    pose.z = pose.z.map(|v| v * size[2]);
+    m.model(model, pose, Look::of(k));
 }
-// Camera-facing ribbons keep whiskers and toes visible even end on.
-fn stroke(m: &mut Mesh, p: &Pose, a: Pt, b: Pt, w: f32, k: u32) {
-    let (a, b) = (p.point(a), p.point(b));
-    let v = screen(V(b[0] - a[0], b[2] - a[2]), b[1] - a[1]).unit();
-    let offset = unproject(V(-v.1, v.0)) * (w * 0.5 * p.x[0].hypot(p.x[1]).hypot(p.x[2]));
-    let at = |a, s| plus(a, pt(offset * s, 0.));
-    m.quad([at(a, 1.), at(a, -1.), at(b, -1.), at(b, 1.)], k, 1.);
+fn slab(m: &mut Mesh, p: &Pose, at: Pt, size: Pt, k: u32) {
+    part(m, p, BILLET, at, size, k);
+}
+fn limb(m: &mut Mesh, p: &Pose, model: Model, a: Pt, b: Pt, r: f32, k: u32) {
+    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let front = if d[0].abs() + d[1].abs() > d[2].abs() {
+        [0., 0., 1.]
+    } else {
+        [1., 0., 0.]
+    };
+    let bone = p.of(Pose::bone(a, b, front));
+    part(
+        m,
+        &bone,
+        model,
+        [0.; 3],
+        [d[0].hypot(d[1]).hypot(d[2]), r, r],
+        k,
+    );
 }
 fn brain(m: &mut Mesh, p: &Pose, t: f32) {
     let hop = 0.33 * t.sin().abs();
     let head = p.of(Pose::at(0., 0., 0.74 + hop)).roll(0.12 * t.sin());
-    oval(m, &head, [0.; 3], [0.79, 0.76, 0.56], 0xad234f, 8);
+    let pulse = (t * 0.55).sin();
+    let cortex = head.grow(1. + 0.04 * pulse);
+    part(
+        m,
+        &cortex,
+        FLESH,
+        [-0.04, 0., 0.],
+        [0.8, 0.65, 0.55],
+        0x931632,
+    );
+    // The spinal cord lags behind the bounce.
+    let joint = [-0.54, 0.1 * t.sin(), -0.57];
+    limb(m, &head, FANG, [-0.35, 0., -0.22], joint, 0.17, 0xeb7587);
+    limb(
+        m,
+        &head,
+        FANG,
+        joint,
+        [-0.79, 0.21 * (t - 0.9).sin(), -0.64 - hop * 0.6],
+        0.105,
+        0xffab84,
+    );
     for s in [-1., 1.] {
+        for i in 0..4 {
+            let x = i as f32 - 1.5;
+            let r = 1.08 - 0.117 * x * x;
+            let fold = cortex
+                .of(Pose::at(x * 0.355 - 0.08, 0., 0.03))
+                .yaw(s * (0.056 * x + 0.06 * pulse));
+            part(
+                m,
+                &fold,
+                if i == 1 || i == 2 {
+                    Model::VEINED
+                } else {
+                    GYRUS
+                },
+                [0.; 3],
+                [1.28, s * r, r * 0.91],
+                if i % 2 == 0 { 0xffd6ef } else { 0xffffff },
+            );
+        }
         for i in -1..=1 {
             let x = i as f32;
             let foot = [
@@ -132,175 +180,210 @@ fn brain(m: &mut Mesh, p: &Pose, t: f32) {
                 0.69 * s,
                 0.08 + 0.22 * (s * (t + x).sin()).max(0.),
             ];
-            stroke(m, p, [0.32 * x, 0.36 * s, 0.56 + hop], foot, 0.13, INK);
-            stroke(m, p, foot, plus(foot, [0.23, 0., 0.]), 0.15, 0xff7397);
-            let fold = head
-                .of(Pose::at(x * 0.5, 0.37 * s, 0.14 - 0.13 * x.abs()))
-                .yaw(s * 0.32 * (x + t * 0.05).sin());
-            oval(
+            limb(
                 m,
-                &fold,
-                [0.; 3],
-                [0.32, 0.41 - 0.08 * x.abs(), 0.55],
-                if i == 0 { 0xff98b5 } else { 0xff709c },
-                5,
+                p,
+                SHANK,
+                [0.32 * x, 0.36 * s, 0.56 + hop],
+                foot,
+                0.077,
+                0xa42852,
             );
-            stroke(
+            limb(
                 m,
-                &fold,
-                [-0.17, -0.12 * s, 0.47],
-                [0.06, 0.1 * s, 0.55],
-                0.068,
-                0xc73564,
+                p,
+                FANG,
+                foot,
+                plus(foot, [0.23, 0., -0.03]),
+                0.074,
+                0xff8897,
             );
         }
         let eye = [0.62, 0.34 * s, 0.3];
-        oval(m, &head, eye, [0.31; 3], 0xffe14a, 6);
-        oval(
+        part(m, &head, FLESH, eye, [0.31; 3], 0xffdb57);
+        let iris = plus(eye, [0.226, 0.038 * (t + s).sin(), 0.173]);
+        part(m, &head, BEAD, iris, [0.149; 3], 0xb60a12);
+        part(
             m,
             &head,
-            plus(eye, [0.19, 0.045 * (t + s).sin(), 0.23]),
-            [0.13; 3],
-            0xd00018,
-            5,
+            BEAD,
+            plus(iris, [0.068, 0., 0.075]),
+            [0.089; 3],
+            INK,
         );
-        // Brows that meet in the middle, and a jaw full of teeth.
-        stroke(
+        part(
             m,
             &head,
-            [0.74, 0.62 * s, 0.76],
-            [0.98, 0.08 * s, 0.46],
-            0.17,
-            0x5a0820,
-        );
-        oval(
-            m,
-            &head,
-            plus(eye, [0.25, -0.05, 0.36]),
-            [0.05; 3],
+            BEAD,
+            plus(iris, [0.09, -0.044, 0.15]),
+            [0.043; 3],
             0xffffff,
-            4,
+        );
+        limb(
+            m,
+            &head,
+            FANG,
+            [0.92, 0.032 * s, 0.484],
+            [0.56, 0.67 * s, 0.746],
+            0.098,
+            0x590d28,
         );
     }
     let gape = 0.16 + 0.13 * (t * 1.7).sin();
-    oval(
+    part(
         m,
         &head,
-        [0.7, 0., -0.2],
-        [0.3, 0.5, gape + 0.08],
-        0x2a0010,
-        7,
+        FLESH,
+        [0.69, 0., -0.2],
+        [0.31, 0.52, gape + 0.108],
+        0x32061a,
     );
-    for i in 0..5 {
-        let y = (i as f32 - 2.) * 0.2;
-        let x = 1. - y * y * 0.6;
-        for (edge, tip) in [(gape - 0.12, -0.02), (-0.3 - gape, 0.02)] {
-            let base = -0.02 + edge;
-            let point = base + if edge > tip { -0.2 } else { 0.2 };
-            m.tri(
-                head.point([x, y - 0.1, base]),
-                head.point([x, y + 0.1, base]),
-                head.point([x + 0.1, y, point]),
-                0xfffbe8,
-                1.,
+    for s in [-1., 1.] {
+        let lip = -0.2 + s * (gape + 0.055);
+        part(
+            m,
+            &head,
+            BEAD,
+            [0.847, 0., lip],
+            [0.155, 0.49, 0.085],
+            0xb72847,
+        );
+        for i in 0..5 {
+            let y = (i as f32 - 2.) * 0.185 + 0.027 * s;
+            let x = 0.983 - y * y * 0.6;
+            let len = 0.125 + 0.112 * chance(i as f32 + s * 3.);
+            limb(
+                m,
+                &head,
+                FANG,
+                [x, y, lip],
+                [x + 0.099, y * 0.89, lip - s * len],
+                0.088,
+                0xffedb9,
             );
         }
+        let drip = (t * 0.21 + s * 0.24).rem_euclid(1.);
+        let a = [0.95, 0.26 * s, -0.25 - gape];
+        let b = plus(a, [-0.075 * drip, 0., -0.115 - 0.32 * drip]);
+        limb(m, &head, FANG, a, b, 0.026, 0xc5ff64);
+        part(m, &head, BEAD, b, [0.046, 0.046, 0.074], 0xabff50);
     }
-    // Drool.
-    let drip = (t * 0.21).fract();
-    stroke(
-        m,
-        &head,
-        [0.98, 0.16, -0.3],
-        [1.02, 0.16, -0.36 - 0.5 * drip],
-        0.09,
-        0x9dff3a,
-    );
 }
 fn lobster(m: &mut Mesh, p: &Pose, t: f32, king: bool) {
-    const RED: u32 = 0xef2519;
+    const RED: u32 = 0xff4021;
     let body = p.of(Pose::at(0., 0., 0.51 + 0.06 * t.sin())).pitch(-0.53);
-    // Tail paddles fan out behind the shell.
-    for i in -1..=1 {
+    for i in -2..=2 {
+        let x = i as f32;
         let fan = p
-            .of(Pose::at(-0.74, 0.22 * i as f32, 0.21))
-            .yaw(-0.6 * i as f32);
-        oval(
+            .of(Pose::at(-0.72, 0.148 * x, 0.21))
+            .yaw(-0.45 * x)
+            .pitch(0.1 * t.sin());
+        part(
             m,
             &fan,
+            BOSS,
             [0.; 3],
-            [0.245, 0.145, 0.09],
-            if i == 0 { RED } else { 0xaf1014 },
-            5,
+            [0.254, 0.12, 0.068],
+            if i % 2 == 0 { RED } else { 0xb71c19 },
         );
     }
-    oval(m, &body, [-0.37, 0., 0.], [0.34, 0.29, 0.22], 0xcc1711, 6);
-    oval(m, &body, [0.05, 0., 0.06], [0.43, 0.38, 0.39], RED, 8);
-    oval(m, &body, [0.34, 0., 0.01], [0.175, 0.31, 0.33], 0xffab61, 6);
+    for i in 0..4 {
+        let x = i as f32;
+        let r = 0.215 + x * 0.038;
+        part(
+            m,
+            &body,
+            BOSS,
+            [-0.54 + x * 0.147, 0., 0.],
+            [0.156, r, r * 0.91],
+            if i % 2 == 0 { 0xdc2617 } else { 0xff5125 },
+        );
+    }
+    part(m, &body, CHITIN, [0.05, 0., 0.06], [0.43, 0.38, 0.39], RED);
+    part(
+        m,
+        &body,
+        CHITIN,
+        [0.34, 0., 0.01],
+        [0.175, 0.31, 0.33],
+        0xff934e,
+    );
     for s in [-1., 1.] {
         for i in 0..4 {
             let x = i as f32;
             let a = t + s + x * 2.;
             let knee = [x * 0.18 - 0.51, s * 0.48, 0.37];
-            stroke(m, p, [knee[0], s * 0.19, 0.4], knee, 0.105, RED);
-            stroke(
+            let heel = [
+                knee[0] + 0.12 * a.cos(),
+                s * 0.65,
+                0.04 + 0.18 * a.sin().max(0.),
+            ];
+            limb(m, p, SHANK, [knee[0], s * 0.14, 0.38], knee, 0.069, RED);
+            limb(m, p, SPUR, knee, heel, 0.064, 0xe92c15);
+            let knob = [0.18 - x * 0.14, s * 0.19, 0.39 - 0.031 * x * x];
+            part(m, &body, BOSS, knob, [0.068; 3], 0xff8232);
+            limb(
                 m,
-                p,
-                knee,
-                [
-                    knee[0] + 0.12 * a.cos(),
-                    s * 0.65,
-                    0.04 + 0.18 * a.sin().max(0.),
-                ],
-                0.086,
-                0xbf1b19,
+                &body,
+                SPUR,
+                knob,
+                plus(knob, [-0.14, s * 0.067, 0.13]),
+                0.063,
+                0xffb257,
             );
         }
+        let lift = 0.72 + 0.12 * (t + s).sin();
         let claw = p
-            .of(Pose::at(0.32, 0.61 * s, 0.72 + 0.12 * (t + s).sin()))
+            .of(Pose::at(0.32, 0.61 * s, lift))
             .yaw(-0.36 * s)
             .pitch(-0.18);
-        stroke(
-            m,
-            p,
-            [0., 0.24 * s, 0.43],
-            [0.32, 0.61 * s, 0.72],
-            0.19,
-            0xb31512,
-        );
-        oval(m, &claw, [0.; 3], [0.31, 0.287, 0.26], RED, 6);
+        let elbow = [0.018, 0.49 * s, 0.51];
+        limb(m, p, SHANK, [0., 0.22 * s, 0.43], elbow, 0.125, 0xa31214);
+        limb(m, p, SHANK, elbow, [0.32, 0.61 * s, lift], 0.143, RED);
+        part(m, &claw, CHITIN, [0.; 3], [0.31, 0.287, 0.26], RED);
         for side in [-1., 1.] {
-            let gap = 0.15 + 0.13 * (t + s).sin();
-            let tip = [0.56, side * gap, 0.075];
-            let upper = [0.23, side * 0.265, 0.16];
-            let lower = [0.13, side * 0.035, 0.12];
-            m.tri(
-                claw.point(upper),
-                claw.point(lower),
-                claw.point(tip),
-                0xff4325,
-                1.,
-            );
-            stroke(m, &claw, upper, tip, 0.094, RED);
+            // Pause at full stretch and slam the serrations together.
+            let open = (0.6 + 0.72 * (t + s).sin()).clamp(0., 1.);
+            let jaw = claw
+                .of(Pose::at(0.13, side * 0.142, 0.09))
+                .yaw(side * (0.59 * open - 0.275));
+            part(m, &jaw, PINCER, [0.; 3], [1., side, 1.], 0xff5023);
+            for j in 0..2 {
+                let x = 0.14 + j as f32 * 0.123;
+                limb(
+                    m,
+                    &jaw,
+                    SPUR,
+                    [x, 0., 0.],
+                    [x + 0.046, -side * 0.115, 0.],
+                    0.043,
+                    0xffbc70,
+                );
+            }
         }
         let eye = [0.27, 0.183 * s, 0.48];
-        stroke(m, &body, [0.22, 0.14 * s, 0.27], eye, 0.115, INK);
-        oval(m, &body, eye, [0.164; 3], 0xfffbee, 6);
-        oval(m, &body, plus(eye, [0.125, 0., 0.072]), [0.092; 3], INK, 5);
-        let mid = [0.63, 0.34 * s, 0.44];
-        stroke(m, &body, [0.32, 0.22 * s, 0.25], mid, 0.048, INK);
-        stroke(
+        limb(m, &body, SHANK, [0.22, 0.14 * s, 0.27], eye, 0.067, INK);
+        part(m, &body, FLESH, eye, [0.164; 3], 0xfff7cf);
+        part(
             m,
             &body,
-            mid,
-            [
-                0.88,
-                s * 0.46,
-                0.36 + if s > 0. { 0.18 * t.sin() } else { 0. },
-            ],
-            0.043,
+            BEAD,
+            plus(eye, [0.121, 0., 0.084]),
+            [0.093; 3],
             INK,
         );
+        let mut a = [0.32, 0.22 * s, 0.25];
+        for j in 1..=4 {
+            let u = j as f32 * 0.25;
+            let sway = (t * 0.48 - u * 2. + s).sin();
+            let b = [
+                0.32 + 0.688 * u,
+                s * (0.22 + u * (0.39 + 0.16 * sway)),
+                0.25 + 0.85 * u - 0.72 * u * u + 0.17 * u * sway,
+            ];
+            limb(m, &body, SHANK, a, b, 0.036 - 0.019 * u, 0xff6734);
+            a = b;
+        }
     }
     if king {
         let top = p.point([-0.21, 0., 1.18 + 0.06 * t.sin()]);
@@ -313,14 +396,8 @@ fn lobster(m: &mut Mesh, p: &Pose, t: f32, king: bool) {
         for i in -1..=1 {
             let x = i as f32 * 0.215;
             let tip = [x * 1.28, 0., if i == 0 { 0.43 } else { 0.34 }];
-            m.tri(
-                crown.point([x - 0.115, 0., 0.05]),
-                crown.point([x + 0.115, 0., 0.05]),
-                crown.point(tip),
-                0xffce36,
-                1.,
-            );
-            oval(m, &crown, tip, [0.055; 3], GOLD, 4);
+            limb(m, &crown, FITTING, [x, 0., 0.04], tip, 0.058, GOLD);
+            part(m, &crown, BOSS, tip, [0.064; 3], 0xffcc31);
         }
     }
 }
@@ -331,6 +408,17 @@ fn word(m: &mut Mesh, q: V, h: f32, text: &str, r: f32, k: u32) {
     let height = size.clamp(0.086, 0.15);
     slab(m, &face, [0., -0.06, 0.], [r * 2.08, 0.22, height * 13.], k);
     slab(m, &face, [0., 0.04, 0.], [r * 2., 0.16, height * 11.8], INK);
+    for side in [-1., 1.] {
+        limb(
+            m,
+            &face,
+            FITTING,
+            [side * r, 0., -height * 5.7],
+            [side * r, 0., height * 5.7],
+            0.046,
+            STEEL,
+        );
+    }
     print(m, face, text, size, height);
 }
 fn print(m: &mut Mesh, face: Pose, text: &str, size: f32, height: f32) {
@@ -352,15 +440,57 @@ fn bell(m: &mut Mesh, f: &mut Mesh, q: V, h: f32, r: f32, k: u32, t: f32) {
     let d = swing(t);
     let center = q + d * (r - 1.31);
     let p = Pose::stand(center, h + 1.45, d);
-    oval(m, &p, [0.; 3], [1.26, 1.25, 1.24], 0x303342, 14);
-    // Flat base and a thick chrome bail.
-    m.drum(center, h + 0.2, 0.23, 0.86, INK, 14);
-    slab(m, &p, [-1.94, 0., 0.], [0.33, 1.58, 0.36], STEEL);
+    m.model(WEIGHT, p.pitch(-FRAC_PI_2), Look::of(0x697380));
     for s in [-1., 1.] {
-        slab(m, &p, [-1.36, s * 0.72, 0.], [1.32, 0.34, 0.37], STEEL);
-        slab(m, &p, [-1.76, s * 0.56, 0.], [0.5, 0.18, 0.43], INK);
+        limb(
+            m,
+            &p,
+            FITTING,
+            [-0.68, s * 0.72, 0.],
+            [-1.7, s * 0.72, 0.],
+            0.19,
+            STEEL,
+        );
+        limb(
+            m,
+            &p,
+            FITTING,
+            [-1.58, s * 0.72, 0.],
+            [-1.94, s * 0.47, 0.],
+            0.21,
+            STEEL,
+        );
+        limb(
+            m,
+            &p,
+            FITTING,
+            [-1., s * 0.72, 0.],
+            [-1.21, s * 0.72, 0.],
+            0.245,
+            0xc79350,
+        );
     }
-    m.drum(center, h + 2.43, 0.15, 0.72, INK, 12);
+    limb(
+        m,
+        &p,
+        FITTING,
+        [-1.94, -0.56, 0.],
+        [-1.94, 0.56, 0.],
+        0.191,
+        INK,
+    );
+    for i in -3..=3 {
+        let y = i as f32 * 0.131;
+        limb(
+            m,
+            &p,
+            FITTING,
+            [-1.94, y, 0.],
+            [-1.94, y + 0.044, 0.],
+            0.2,
+            STEEL,
+        );
+    }
     m.ring(center, h + 2.61, 0.69, 0.11, k, 18);
     print(
         m,
@@ -404,28 +534,102 @@ fn saw(m: &mut Mesh, f: &mut Mesh, q: V, h: f32, r: f32, k: u32, t: f32) {
     for s in [-1., 1.] {
         slab(m, &p, [-0.85, 0.15 * s, 0.], [0.26, 0.07, 0.09], INK);
         slab(m, &p, [-0.21, 0.31 * s, 0.08], [0.09, 0.08, 0.52], INK);
-        m.glow(|m| {
-            slab(m, &p, [0.30, 0.166 * s, 0.05], [1.06, 0.041, 0.041], k);
-            for i in 0..10 {
-                let x = 0.31 + s * ((i as f32 + (t * 16.).fract()) * 0.103 - 0.515);
-                let tooth = p.of(Pose::at(x, s * 0.204, 0.04)).yaw(0.52);
-                slab(m, &tooth, [0.; 3], [0.057, 0.099, 0.05], 0xfff59b);
-            }
-        });
-    }
-    m.drum(q + d * (0.83 * r), h + 1.1, 0.24, 0.16 * r, STEEL, 12);
-    m.glow(|m| {
-        for i in 0..6 {
-            let a = FRAC_PI_2 - (i as f32 + (t * 16.).fract()) * TAU / 12.;
-            let tip = p
-                .of(Pose::at(0.83, 0., 0.))
-                .yaw(a)
-                .of(Pose::at(0.173, 0., 0.04));
-            slab(m, &tip, [0.; 3], [0.084, 0.062, 0.06], 0xfff59b);
+        part(
+            m,
+            &p,
+            Model::CUTTER,
+            [0.30, 0.166 * s, 0.05],
+            [1.06, 0.041, 0.041],
+            k,
+        );
+        for i in 0..10 {
+            let x = 0.31 + s * ((i as f32 + (t * 16.).fract()) * 0.103 - 0.515);
+            let tooth = p.of(Pose::at(x, s * 0.204, 0.04)).yaw(0.52);
+            part(
+                m,
+                &tooth,
+                Model::CUTTER,
+                [0.; 3],
+                [0.057, 0.099, 0.05],
+                0xfff59b,
+            );
         }
-    });
+    }
+    limb(
+        m,
+        &p,
+        SLEEVE,
+        [0.83, 0., -0.039],
+        [0.83, 0., 0.066],
+        0.16,
+        STEEL,
+    );
+    limb(
+        m,
+        &p,
+        FITTING,
+        [0.83, 0., 0.06],
+        [0.83, 0., 0.082],
+        0.066,
+        DARK,
+    );
+    for s in [-1., 1.] {
+        limb(
+            m,
+            &p,
+            FITTING,
+            [-0.53, 0.24 * s, 0.],
+            [-0.53, 0.31 * s, 0.],
+            0.185,
+            INK,
+        );
+        limb(
+            m,
+            &p,
+            FITTING,
+            [-0.53, 0.3 * s, 0.],
+            [-0.53, 0.322 * s, 0.],
+            0.112,
+            STEEL,
+        );
+        for i in 0..4 {
+            let x = -0.08 + i as f32 * 0.258;
+            limb(
+                m,
+                &p,
+                FITTING,
+                [x, s * 0.086, 0.066],
+                [x, s * 0.086, 0.083],
+                0.022,
+                INK,
+            );
+        }
+    }
+    for i in 0..6 {
+        let a = FRAC_PI_2 - (i as f32 + (t * 16.).fract()) * TAU / 12.;
+        let tip = p
+            .of(Pose::at(0.83, 0., 0.))
+            .yaw(a)
+            .of(Pose::at(0.173, 0., 0.04));
+        part(
+            m,
+            &tip,
+            Model::CUTTER,
+            [0.; 3],
+            [0.084, 0.062, 0.06],
+            0xfff59b,
+        );
+    }
     slab(m, &p, [-0.96, 0., 0.], [0.09, 0.37, 0.09], INK);
-    slab(m, &p, [-0.21, 0., 0.35], [0.09, 0.69, 0.09], INK);
+    limb(
+        m,
+        &p,
+        FITTING,
+        [-0.21, -0.35, 0.35],
+        [-0.21, 0.35, 0.35],
+        0.056,
+        INK,
+    );
     for i in 0..18 {
         let u = i as f32 / 18.;
         let a = d.rot(-u * 2.7);
@@ -446,27 +650,8 @@ fn saw(m: &mut Mesh, f: &mut Mesh, q: V, h: f32, r: f32, k: u32, t: f32) {
         );
     }
 }
-// A lathe around the long axis. Neighbouring panels alternate steel finishes.
-fn hull(m: &mut Mesh, p: &Pose, profile: &[(f32, f32)], k: u32) {
-    for i in 0..16 {
-        let at = |j: f32, (x, r): (f32, f32)| {
-            let (s, c) = (j * TAU / 16.).sin_cos();
-            p.point([x, r * c, r * s])
-        };
-        let a = i as f32;
-        for pair in profile.windows(2) {
-            m.quad(
-                [
-                    at(a, pair[0]),
-                    at(a + 1., pair[0]),
-                    at(a + 1., pair[1]),
-                    at(a, pair[1]),
-                ],
-                k,
-                if i % 3 == 0 { 0.87 } else { 1. },
-            );
-        }
-    }
+fn band(m: &mut Mesh, p: &Pose, x: f32, len: f32, r: f32, k: u32) {
+    part(m, p, SLEEVE, [x, 0., 0.], [len, r, r], k);
 }
 pub(super) fn descent(b: &Shot, sub: f32) -> f32 {
     (b.time as f32 - WRECKAGE as f32 - sub) / DESCENT as f32
@@ -533,31 +718,9 @@ fn rocket(m: &mut Mesh, f: &mut Mesh, b: &Shot, sub: f32, t: f32) {
             .grow(size)
     });
     let [tail, tank, nose] = &poses;
-    hull(
-        m,
-        tail,
-        &[(-1.1, 0.), (-1.1, 1.22), (1.1, 1.22), (1.1, 0.)],
-        STEEL,
-    );
-    hull(
-        m,
-        tank,
-        &[(-1.25, 0.), (-1.25, 1.22), (1.25, 1.22), (1.25, 0.)],
-        STEEL,
-    );
-    hull(
-        m,
-        nose,
-        &[
-            (-1.65, 0.),
-            (-1.65, 1.22),
-            (-0.5, 1.22),
-            (0.4, 1.05),
-            (1.28, 0.56),
-            (1.75, 0.),
-        ],
-        STEEL,
-    );
+    band(m, tail, -1.1, 2.2, 1.22, 0x8c9bac);
+    band(m, tank, -1.25, 2.5, 1.22, 0xe6e9ee);
+    m.model(OGIVE, nose.of(Pose::at(-1.65, 0., 0.)), Look::of(0xe1e5eb));
     for (p, x) in [
         (tail, -0.96),
         (tail, 0.75),
@@ -565,10 +728,41 @@ fn rocket(m: &mut Mesh, f: &mut Mesh, b: &Shot, sub: f32, t: f32) {
         (tank, 1.1),
         (nose, -0.54),
     ] {
-        hull(m, p, &[(x, 1.24), (x + 0.062, 1.24)], DARK);
+        band(m, p, x, 0.072, 1.254, DARK);
     }
-    hull(m, tail, &[(-0.2, 1.24), (0.15, 1.24)], k);
-    hull(m, nose, &[(-0.05, 1.17), (0.33, 1.12)], INK);
+    band(m, tail, -0.2, 0.35, 1.24, k);
+    band(m, nose, -0.05, 0.38, 1.185, INK);
+    for i in 0..8 {
+        let rail = tank.roll(i as f32 * TAU / 8.);
+        limb(
+            m,
+            &rail,
+            FITTING,
+            [-1.13, 1.205, 0.],
+            [1.1, 1.205, 0.],
+            0.054,
+            0x78869a,
+        );
+        let port = nose.roll(i as f32 * TAU / 8.);
+        limb(
+            m,
+            &port,
+            FITTING,
+            [-1.04, 1.17, 0.],
+            [-1.04, 1.27, 0.],
+            0.236,
+            0xd59344,
+        );
+        limb(
+            m,
+            &port,
+            FITTING,
+            [-1.04, 1.26, 0.],
+            [-1.04, 1.29, 0.],
+            0.181,
+            0x173042,
+        );
+    }
     let plate = tank.roll(0.86).of(Pose::at(0., 1.22, 0.));
     slab(m, &plate, [0.; 3], [2.46, 0.2, 1.1], INK);
     print(m, plate, "OOPS!", 0.078, 0.095);
@@ -583,10 +777,10 @@ fn rocket(m: &mut Mesh, f: &mut Mesh, b: &Shot, sub: f32, t: f32) {
         let a = i as f32 * TAU / 6.;
         let r = if i == 6 { 0. } else { 0.76 };
         let engine = tail.of(Pose::at(-1., r * a.cos(), r * a.sin()));
-        hull(m, &engine, &[(0., 0.21), (-0.65, 0.36), (-0.65, 0.28)], INK);
+        part(m, &engine, NOZZLE, [0.; 3], [1.; 3], 0xc0b6a4);
         // They cough all the way down.
         if age < 0. && (t * 17. + i as f32 * 2.4).sin() > -0.3 {
-            hull(m, &engine, &[(-0.64, 0.29), (-0.68, 0.)], 0xffdd84);
+            m.model(Model::IGNITION, engine, Look::of(0xffdd84));
         }
     }
     if age < 0. {
@@ -725,7 +919,7 @@ fn the_rocket_speeds_up_and_breaks_apart() {
             ..Default::default()
         };
         rocket(&mut m, &mut f, &b, 0., 0.);
-        m.0.chunks_exact(6).map(|v| v[1]).fold(0., f32::max)
+        m.1.iter().find(|i| i.model == OGIVE).unwrap().data[7]
     };
     let at = |past: u32| top(WRECKAGE + DESCENT - past);
     assert!(at(0) > 20.);
@@ -744,6 +938,8 @@ fn every_tick_is_visible_finite_and_fits_three_casts() {
         (AFUERA, 1, 70, 3.),
     ] {
         let mut peak = 0;
+        let mut total = 0;
+        let mut upload = 0;
         for time in 0..=span {
             for sub in [0., 0.5, 0.999] {
                 m.clear();
@@ -759,7 +955,7 @@ fn every_tick_is_visible_finite_and_fits_three_casts() {
                         team: time as usize % 2,
                         ..Default::default()
                     };
-                    let start = m.0.len();
+                    let start = m.1.len();
                     draw(
                         &mut m,
                         &mut f,
@@ -768,14 +964,29 @@ fn every_tick_is_visible_finite_and_fits_three_casts() {
                         sub,
                         (time as f32 + sub) / HZ as f32,
                     );
-                    assert!(m.0.len() > start + 18 * 28);
+                    assert!(m.1.len() > start);
                 }
                 assert!(m.0.iter().chain(&f.0).all(|v| v.is_finite()));
-                peak = peak.max((m.0.len() + f.0.len()) / 18);
+                let dynamic = (m.0.len() + f.0.len()) / 18;
+                peak = peak.max(dynamic);
+                upload = upload.max(dynamic * 18 + m.1.len() * 20);
+                assert!(m.1.iter().flat_map(|i| &i.data).all(|v| v.is_finite()));
+                total = total.max(
+                    dynamic
+                        + m.1
+                            .iter()
+                            .map(|i| models::range(i.model).1 as usize / 3)
+                            .sum::<usize>(),
+                );
             }
         }
-        println!("{kind} peak {peak} triangles");
-        assert!(peak * 3 <= 12000);
+        println!(
+            "{kind} peak {peak} streamed, {total} total triangles, {} upload bytes",
+            upload * 4
+        );
+        // Three simultaneous casts share the old 12k dynamic triangle budget.
+        assert!(upload * 3 <= 12000 * 18);
+        assert!(total <= 24000);
     }
 }
 #[test]

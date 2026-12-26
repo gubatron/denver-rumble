@@ -107,7 +107,7 @@ impl Pose {
         }
     }
     /// A bone from `a` to `b` with its front towards `front`.
-    fn bone(a: Pt, b: Pt, front: Pt) -> Self {
+    pub(super) fn bone(a: Pt, b: Pt, front: Pt) -> Self {
         let x = norm(less(b, a));
         let z = norm(less(front, times(x, dot(front, x))));
         Self {
