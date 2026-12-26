@@ -43,7 +43,7 @@ vec3 specular(vec3 l,vec3 n,float rough,vec3 f0){
   float nl=max(dot(n,l),0.),nv=max(dot(n,EYE),.05),nh=max(dot(n,h),0.),a=rough*rough,a2=a*a;
   float d=nh*nh*(a2-1.)+1.;
   float k=(rough+1.)*(rough+1.)*.125;
-  vec3 f=f0+(1.-f0)*pow(1.-max(dot(EYE,h),0.),5.);
+  vec3 f=f0+(1.-f0)*pow(1.-clamp(dot(EYE,h),0.,1.),5.);
   return min(a2/(PI*d*d)*f/(4.*(nl*(1.-k)+k)*(nv*(1.-k)+k)),vec3(14.))*nl;
 }
 // Tilts a normal by a height in units of the world, without needing coordinates.
@@ -52,8 +52,11 @@ vec3 carve(vec3 n,float h){
   vec3 a=cross(sy,n),b=cross(n,sx);
   float det=dot(sx,a);
   vec3 slope=sign(det)*(dFdx(h)*a+dFdy(h)*b);
-  float steep=length(slope)/(abs(det)+1e-9);
-  return normalize(n-slope/(abs(det)+1e-9)*min(1.,1.6/(steep+1e-4)));
+  slope/=abs(det)+1e-9;
+  float steep=length(slope);
+  // At the edge of a triangle the differences mean nothing.
+  float sure=smoothstep(.1,.4,dot(n,EYE));
+  return steep<1e4?normalize(n-slope*min(1.,1.1/(steep+1e-4))*sure):n;
 }
 // Distance to the joints of uneven slabs, and a number for each slab.
 vec2 slabs(vec2 p){
@@ -81,6 +84,9 @@ void main(){
   vec3 o=vLocal;
   vec2 uv=axis.y>.6?o.xz:axis.x>axis.z?o.zy:o.xy;
   bool figure=dot(vNormal,vNormal)>.01;
+  // Up close, scenery needs finer grain.
+  float fine=!figure&&bias<.5?2.6:1.;
+  uv*=fine;
   float turn=0.;
   vec3 albedo=vTint,glow=vec3(0.);
   float rough=.7,metal=0.,sheen=0.,bump=0.,alpha=1.;
@@ -136,9 +142,9 @@ void main(){
   }else if(vKind==CLOTH){
     // Boiled leather and coarse cloth: creased, stained, a little greasy.
     float lump=noise(o.xz*11.+o.y*9.);
-    float crease=abs(noise(o.xz*7.+vec2(o.y*13.,-o.y*5.)+.8*lump)-.5);
+    float crease=abs(noise(o.xz*6.+o.y*vec2(3.1,-2.3)+.8*lump)-.5);
     float fold=smoothstep(.0,.13,crease);
-    float weave=sin((o.x+o.z)*140.)*sin(o.y*140.);
+    float weave=sin((o.x+o.z)*140.)*sin(o.y*140.)*(1.-smoothstep(.25,.9,140.*(fwidth(o.x+o.z)+fwidth(o.y))));
     tall=.016*fold+.008*lump+.0012*weave;
     albedo*=(.52+.6*lump)*mix(.45,1.,fold);
     rough=.5+.3*lump;sheen=.2;
@@ -240,13 +246,13 @@ void main(){
   }else if(vKind==CAPE){
     // Heavy cloth with a woven glint.
     vec2 w=vec2(o.x+o.z,o.y)*150.;
-    albedo*=.88+.1*sin(w.x)*sin(w.y)+.12*noise(o.zy*7.);
+    albedo*=.88+.1*sin(w.x)*sin(w.y)*(1.-smoothstep(.25,.9,fwidth(w.x)+fwidth(w.y)))+.12*noise(o.zy*7.);
     rough=.6;sheen=.0;
   }
   // Nothing here has been washed for years.
   float plain=dot(albedo,vec3(.3,.58,.12));
   if(vKind!=GLOW&&vKind!=BLOOD)albedo=mix(vec3(plain),albedo,figure?.88:.74)*(figure?1.:.86);
-  if(tall!=0.)n=carve(n,tall);
+  if(tall!=0.)n=carve(n,tall/fine);
   if(bump>0.)n=normalize(n+(vec3(noise(uv*8.+2.),noise(uv*8.+31.),noise(uv*8.+57.))-.5)*bump*2.);
   // Standing water after rain: dark, flat and glossy.
   if(ground>0. && wet>0. && (vKind==0||vKind==STONE||vKind==ASPHALT||vKind==BRICK||vKind==PAINT)){
@@ -271,7 +277,7 @@ void main(){
   albedo*=1.-vFx.y*(vKind==BLOOD?0.:1.);
   vec3 f0=mix(vec3(.04+.055*mirror),albedo,metal);
   vec3 diffuse=albedo*(1.-metal);
-  float nv=max(dot(n,EYE),0.);
+  float nv=clamp(dot(n,EYE),0.,1.);
   float lit=sunlight(vPos,n);
   vec3 c=sunColor*lit*(diffuse*max(dot(n,sunDir),0.)/PI+specular(sunDir,n,rough,f0));
   if(vKind==SKIN){
@@ -298,7 +304,7 @@ void main(){
     c+=power*(diffuse*max(dot(n,l)*.85+.15,0.)/PI+specular(l,n,max(rough,.12),f0));
   }
   // A cool edge separates fighters from the ground at any hour.
-  if(vFx.z>0.)c+=vFx.z*pow(1.-nv,2.6)*(skyColor*3.4+sunColor*.2)*(.35+.65*max(n.y,0.));
+  if(vFx.z>0.)c+=vFx.z*pow(1.-nv,2.8)*(skyColor*2.6+sunColor*.15)*(.35+.65*max(n.y,0.));
   c+=glow;
   if(zone.x>0.){
     vec2 edge=abs(vPos.xz)-zone;
@@ -307,5 +313,5 @@ void main(){
     float beam=exp(-abs(dist)*5.)+.7*step(abs(dist),.1);
     c+=vec3(.12,1.9,1.3)*beam*(.75+.25*sin((vPos.x+vPos.z)*2.-time*5.));
   }
-  outColor=vec4(c,alpha);
+  outColor=vec4(clamp(c,0.,80.),alpha);
 }

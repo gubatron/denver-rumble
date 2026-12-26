@@ -137,8 +137,7 @@ const EYE: Pt = [-0.3936, 0.755, 0.5248];
 fn seen(right: f32, up: f32, near: f32) -> Pt {
     std::array::from_fn(|i| RIGHT[i] * right + UP[i] * up + EYE[i] * near)
 }
-/// Sets of light and backdrop, one for each champion: the light rays, the dark
-/// ones, then the glow from behind on either side.
+/// Colors of each champion: two of their own, then the glow from behind on either side.
 const SETS: [[u32; 4]; 6] = [
     [0x1f6f96, 0x12405c, 0x46d8ff, 0xff7a3c],
     [0x7d6a2a, 0x453a18, 0xffd45a, 0x9ad0ff],
@@ -169,20 +168,121 @@ pub(super) fn ready(m: &mut Mesh, p: &Player, t: f32) {
         }
     });
 }
+/// Where the two torches burn, seen from the feet of the figure: on either side of
+/// the head, however close the camera is and however narrow the screen.
+fn torches(star: &Star, span: V) -> [(f32, f32); 2] {
+    let (tall, middle) = framing(star);
+    let aside = (span.1 * 0.4).min(span.0 * 0.36);
+    [
+        (-aside * 0.93, middle + tall * 0.2),
+        (aside, middle + tall * 0.17),
+    ]
+}
+const WALL: f32 = -1.5;
+/// An old wall of rough stone, with iron for the torches.
+fn hall(m: &mut Mesh, star: &Star, span: V) {
+    let (stand, middle) = (feet(star, span), framing(star).1);
+    let (wide, high) = (0.46, 0.235);
+    let rows = (span.1 / high) as i32 + 4;
+    let columns = (span.0 / wide) as i32 + 4;
+    let wall = |x: f32, y: f32, z: f32| {
+        let p = seen(x, y, WALL + z);
+        [stand[0] + p[0], stand[1] + p[1], stand[2] + p[2]]
+    };
+    let off = -(stand[0] * RIGHT[0] + stand[1] * RIGHT[1] + stand[2] * RIGHT[2]);
+    for j in 0..rows {
+        let y = (j - rows / 2) as f32 * high + middle;
+        for i in 0..columns {
+            let odd = (i * 73 + j * 151).rem_euclid(97) as f32 / 97.;
+            let bond = if j % 2 == 0 { 0. } else { 0.5 };
+            let base = ((off / wide).round() + (i - columns / 2) as f32 + bond) * wide;
+            let block = Pose {
+                x: EYE,
+                y: RIGHT.map(|v| -v),
+                z: UP,
+                o: wall(base, y, 0.11 * odd),
+            }
+            .yaw((odd - 0.5) * 0.13)
+            .pitch((odd * 7.).fract() * 0.12 - 0.06);
+            let k =
+                [0x4a4740, 0x565149, 0x3f3d39, 0x4e4a45][(i * 7 + j * 3).rem_euclid(4) as usize];
+            slab(m, &block, [0.; 3], [0.3, wide * 0.975, high * 0.955], k);
+        }
+    }
+    for (x, y) in torches(star, span) {
+        let iron = Pose {
+            x: EYE,
+            y: RIGHT.map(|v| -v),
+            z: UP,
+            o: wall(x, y, 0.42),
+        };
+        slab(m, &iron, [-0.1, 0., -0.24], [0.34, 0.05, 0.05], 0x26231f);
+        slab(m, &iron, [0., 0., -0.2], [0.07, 0.07, 0.34], 0x3a2a1c);
+        slab(m, &iron, [0., 0., -0.05], [0.17, 0.17, 0.07], 0x26231f);
+    }
+}
+/// Fire, smoke and sparks in the hall.
+pub(super) fn smoulder(puffs: &mut Mesh, star: &Star, view: &View, t: f32) {
+    let stand = feet(star, view.span);
+    let mut put = |x: f32, y: f32, z: f32, r: f32, strength: f32, kind: f32| {
+        let p = seen(x, y, z);
+        let at = V(stand[0] + p[0], stand[2] + p[2]);
+        particle(puffs, at, stand[1] + p[1], r, strength, kind);
+    };
+    for (n, (x, y)) in torches(star, view.span).into_iter().enumerate() {
+        let n = n as f32;
+        // Small and not too hot, or its halo swallows the wall.
+        for i in 0..14 {
+            let i = i as f32;
+            let u = (t * 1.3 + n * 0.37 + i / 14.).fract();
+            let sway = (0.012 + 0.045 * u) * (t * 6. + i * 2.4 + n).sin();
+            let r = 0.075 * (1. - 0.65 * u);
+            put(
+                x + sway,
+                y + u * 0.27,
+                WALL + 0.45,
+                r,
+                0.62 - 0.42 * u,
+                FIERY,
+            );
+        }
+    }
+    for i in 0..34 {
+        let n = i as f32;
+        let u = (t * (0.07 + 0.05 * (n * 0.73).fract()) + n * 0.618).fract();
+        let x = ((n * 0.377).fract() - 0.5) * 4.4 + 0.16 * (t * 0.9 + n).sin();
+        let show = (u * 6.).min((1. - u) * 3.).min(1.) * (0.6 + 0.4 * (t * 8. + n * 3.).sin());
+        put(
+            x,
+            u * 2.9 - 0.2,
+            -0.9 + (n * 0.531).fract() * 1.8,
+            0.012,
+            0.55 * show,
+            SPARK,
+        );
+    }
+}
+/// Height and width of what the camera sees, and the middle of it over the feet.
+fn framing(star: &Star) -> (f32, f32) {
+    let mix = |a: f32, b: f32| a + (b - a) * star.close;
+    (mix(2.45, 1.02), mix(1.07, 1.68))
+}
+fn feet(star: &Star, span: V) -> Pt {
+    seen(
+        star.at.0 * span.0 * 0.5,
+        -star.at.1 * span.1 * 0.5 - framing(star).1,
+        0.,
+    )
+}
 /// Puts the figure on its stage and returns the camera and the light.
 pub(super) fn pose(m: &mut Mesh, star: &Star, wh: V, t: f32) -> (View<'static>, Env) {
     static NONE: std::sync::OnceLock<Env> = std::sync::OnceLock::new();
-    let n = (star.hero as usize - 1).min(5);
     // Height of what fills the room, and of its middle over the feet.
     let mix = |a: f32, b: f32| a + (b - a) * star.close;
-    let (tall, middle) = (mix(2.45, 1.02), mix(1.07, 1.68));
+    let (tall, _) = framing(star);
     let span = (tall / star.room.1).max(mix(1.9, 0.95) / star.room.0 * wh.1 / wh.0);
     let span = V(span * wh.0 / wh.1, span);
-    let stand = seen(
-        star.at.0 * span.0 * 0.5,
-        -star.at.1 * span.1 * 0.5 - middle,
-        0.,
-    );
+    let stand = feet(star, span);
     let front = Pose {
         x: EYE,
         y: RIGHT.map(|v| -v),
@@ -219,32 +319,18 @@ pub(super) fn pose(m: &mut Mesh, star: &Star, wh: V, t: f32) -> (View<'static>, 
         ..Default::default()
     };
     models::operator(m, &who, &models::Gait::default(), act);
-    // Rays turn slowly behind the figure, like the cover of a comic.
-    let [light, dark, ..] = SETS[n];
-    let hub = std::array::from_fn(|i| stand[i] + UP[i] * middle * 1.25 - EYE[i] * 5.);
-    let far = span.0 + span.1;
-    let ray = |a: f32| -> Pt {
-        let (s, c) = a.sin_cos();
-        std::array::from_fn(|i| hub[i] + (RIGHT[i] * c + UP[i] * s) * far)
-    };
-    m.glow(|m| {
-        for i in 0..28 {
-            let a = (i as f32 + t * 0.12) * std::f32::consts::TAU / 28.;
-            let k = if i % 2 == 0 { light } else { dark };
-            m.tri(hub, ray(a), ray(a + std::f32::consts::TAU / 28.), k, 0.62);
-        }
-    });
+    hall(m, star, span);
     let env = Env {
         sun: light::toward_of(seen(-0.62, 0.62, 0.62)),
-        sun_color: [4.2, 3.7, 3.1],
-        sky: [0.5, 0.6, 0.82],
-        ground: [0.42, 0.34, 0.32],
+        sun_color: [2.5, 2.35, 2.3],
+        sky: [0.13, 0.17, 0.26],
+        ground: [0.15, 0.10, 0.08],
         backdrop: [0.02, 0.02, 0.03],
-        exposure: 0.56,
+        exposure: 0.95,
         wet: 0.,
         lamps: 0.,
         haze: 0.,
-        tints: [[0.98, 1.0, 1.05], [1.03, 1.0, 0.96]],
+        tints: [[0.92, 0.98, 1.08], [1.05, 1.0, 0.93]],
     };
     let view = View {
         cam: V(0., 0.),
@@ -261,17 +347,31 @@ pub(super) fn pose(m: &mut Mesh, star: &Star, wh: V, t: f32) -> (View<'static>, 
     };
     (view, env)
 }
-/// Two colored lamps behind the figure draw its edges, and a soft one fills the face.
-pub(super) fn lamps(star: &Star) -> [Light; 3] {
+/// The torches, the champion's own color from behind, and a soft one that fills the face.
+pub(super) fn lamps(star: &Star, view: &View, t: f32) -> [Light; 5] {
     let [.., warm, cool] = SETS[(star.hero as usize - 1).min(5)];
+    let stand = feet(star, view.span);
     let lamp = |at: Pt, reach: f32, color: u32, power: f32| Light {
         at,
         ..light::light(V(0., 0.), 0., reach, color, power)
     };
+    let torch = |n: usize| {
+        let (x, y) = torches(star, view.span)[n];
+        let p = seen(x, y + 0.2, WALL + 0.75);
+        let flicker = 0.86 + 0.09 * (t * 11. + n as f32 * 2.).sin() + 0.05 * (t * 27.).sin();
+        lamp(
+            std::array::from_fn(|i| stand[i] + p[i]),
+            5.,
+            0xff8a35,
+            15. * flicker,
+        )
+    };
     [
-        lamp(seen(1.9, 1.1, -1.5), 7., warm, 42.),
-        lamp(seen(-2., 0.6, -1.5), 7., cool, 34.),
-        lamp(seen(1.3, 0.1, 2.4), 7., 0xffe6d0, 5.),
+        torch(0),
+        torch(1),
+        lamp(seen(1.9, 1.1, -1.2), 7., warm, 15.),
+        lamp(seen(-2., 0.6, -1.2), 7., cool, 13.),
+        lamp(seen(1.3, 0.1, 2.4), 7., 0xffe6d0, 9.),
     ]
 }
 /// A chainsaw nobody should be able to lift. `gun` points along the blade.

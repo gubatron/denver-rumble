@@ -110,6 +110,7 @@ fn surface_of(k: u32, scenery: bool) -> u8 {
         0x428c9c | 0xb8efed | 0xc2f9ff => WATER,
         0xfff59b | 0xffffb9 | 0xfff6ba | 0xff2727 | 0xffd682 | 0xffdd84 | 0xffb038 | 0xff467d
         | 0xc08adf | 0xff3574 | 0xff8531 | 0xffce36 | 0x23efdf | 0x2595ff | 0x933dff => GLOWING,
+        0x4a4740 | 0x565149 | 0x3f3d39 | 0x4e4a45 => STONE,
         k if scenery && !TEAM.contains(&k) && k != 0xffebcc && k != 0xe2383a => STONE,
         k if scenery && TEAM.contains(&k) => GLOWING,
         _ => PAINTED,
@@ -910,7 +911,8 @@ impl Render {
         puffs.clear();
         marks.clear();
         let (view, env) = heroes::pose(m, star, wh, t);
-        let lights = heroes::lamps(star);
+        let lights = heroes::lamps(star, &view, t);
+        heroes::smoulder(puffs, star, &view, t);
         self.gpu.frame(
             &View {
                 env: &env,
