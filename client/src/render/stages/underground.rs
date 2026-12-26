@@ -643,6 +643,27 @@ fn planner(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
     slab(m, &r, [0., 0., 3.95], [3.8, 4.6, 2.1], k(CREAM));
     slab(m, &r, [0., 0., 5.05], [3.9, 4.9, 0.24], k(RED));
     for s in [-1., 1.] {
+        for end in [-1., 1.] {
+            let bracket = r.of(Pose::at(1.51 * end, s * 2.31, 3.99).yaw(s * PI * 0.5));
+            cast(
+                m,
+                &bracket,
+                Model::BILLET,
+                [0.; 3],
+                [0.28, 0.242, 2.134],
+                k(0x765345),
+            );
+            for i in 0..6 {
+                cast(
+                    m,
+                    &bracket,
+                    Model::BILLET,
+                    [0.139, 0., i as f32 * 0.332 - 0.83],
+                    [0.106; 3],
+                    k(0xc79957),
+                );
+            }
+        }
         // Side cabinets with the emblem of the department.
         slab(m, &r, [0., 2.35 * s, 3.9], [2.8, 0.4, 1.7], k(OLIVE));
         let side = r.of(Pose::at(0., 0., 0.).yaw(PI / 2. * s));
@@ -858,6 +879,20 @@ fn tank(m: &mut Mesh, puffs: &mut Mesh, p: &Player, r: &Pose, act: &Act, now: us
         RED,
         28,
     );
+    // Clamped copper rim and ceramic insulators on the tank.
+    let c = hit(act);
+    for i in 0..14 {
+        let point = ring.yaw(i as f32 * TAU / 14.);
+        cast(
+            m,
+            &point,
+            Model::BILLET,
+            [1.989, 0., 0.104],
+            [0.389, 0.147, 0.305],
+            c(0xb97947),
+        );
+        oval(m, &point, [1.995, 0., 0.258], [0.137; 3], c(0xdec69c));
+    }
     // Highlights on the near side of the glass.
     if gone < 0.1 {
         m.glow(|m| {
