@@ -51,7 +51,7 @@ void main(){
   vCut=vec3(0.,0.,-1.);
   if(fx.w>0.){
     vec2 e=w.xz-cam.xy;
-    vCut=vec3(dot(e,vec2(.8,.6)),w.y*.656-dot(e,vec2(-.6,.8))*.755,1.);
+    vCut=vec3(dot(e,vec2(.8,.6)),w.y*.656-dot(e,vec2(-.6,.8))*.755,50.+dot(e,vec2(-.6,.8)));
   }
   gl_Position=PLACE(w);
 }

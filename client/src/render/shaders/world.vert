@@ -32,7 +32,7 @@ void main(){
   if(c.g>3.){
     c.g-=4.;
     vec2 q=p.xz-cam.xy;
-    vCut=vec3(dot(q,vec2(.8,.6)),p.y*.656-dot(q,vec2(-.6,.8))*.755,1.);
+    vCut=vec3(dot(q,vec2(.8,.6)),p.y*.656-dot(q,vec2(-.6,.8))*.755,50.+dot(q,vec2(-.6,.8)));
   }
   vKind=int(floor(c.b/8.));
   c.b-=8.*float(vKind);

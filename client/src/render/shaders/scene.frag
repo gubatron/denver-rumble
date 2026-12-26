@@ -75,7 +75,9 @@ void main(){
   if(vCut.z>0. && cutaway>0.){
     // Screen-door cutaway keeps depth correct through stacked roads and vehicles.
     float d=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
-    if(d>smoothstep(5.,12.,length(vCut.xy)))discard;
+    // Only what stands between the player and the camera has to give way.
+    float hides=smoothstep(-.6,.6,vCut.z-50.);
+    if(d>mix(1.,smoothstep(5.,12.,length(vCut.xy)),hides))discard;
   }
   vec3 face=cross(dFdx(vPos),dFdy(vPos));
   vec3 n=dot(vNormal,vNormal)>.01?normalize(vNormal):normalize(face+vec3(0.,1e-12,0.));
