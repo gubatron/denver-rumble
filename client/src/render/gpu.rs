@@ -113,6 +113,8 @@ struct Screen {
     depth: WebGlTexture,
     occlusion: Target,
     fog: Target,
+    /// Reflections in puddles and lakes.
+    wet: Target,
     /// Fighters in flat color, to draw outlines from.
     mask: Target,
     soft: Target,
@@ -160,6 +162,7 @@ impl Screen {
             depth,
             occlusion: Target::new(g, Gl::RGBA8, w / 2, h / 2),
             fog: Target::new(g, hdr, w / 4, h / 4),
+            wet: Target::new(g, hdr, w / 2, h / 2),
             mask,
             soft: Target::new(g, hdr, w / 2, h / 2),
             bloom: (1..=BLOOM)
@@ -172,6 +175,7 @@ impl Screen {
             &self.scene,
             &self.occlusion,
             &self.fog,
+            &self.wet,
             &self.mask,
             &self.soft,
         ]
@@ -378,6 +382,8 @@ pub(super) struct Gpu {
     shade: Program,
     fog: Program,
     veil: Program,
+    wet: Program,
+    sheen: Program,
     focus: Program,
     down: Program,
     up: Program,
@@ -473,6 +479,8 @@ impl Gpu {
                 &[common, shader!("fog.frag")],
             ),
             veil: screen(shader!("veil.frag")),
+            wet: screen(shader!("wet.frag")),
+            sheen: screen(shader!("sheen.frag")),
             focus: screen(shader!("focus.frag")),
             down: screen(shader!("down.frag")),
             up: screen(shader!("up.frag")),
@@ -622,8 +630,11 @@ impl Gpu {
         }
         self.crowd.draw(&g, &self.cast);
         self.lit(&self.scene[0], v, &sun);
+        let gloss = self.scene[0].at("gloss");
         if !v.studio {
+            g.uniform1f(gloss, 1.);
             self.base.draw(&g);
+            g.uniform1f(gloss, 0.);
         }
         g.enable(Gl::BLEND);
         g.blend_func(Gl::SRC_ALPHA, Gl::ONE_MINUS_SRC_ALPHA);
@@ -666,6 +677,23 @@ impl Gpu {
             self.image(p, 0, "depth", &s.depth);
             self.image(p, 1, "occlusion", &s.occlusion.image);
             self.fill();
+            if !v.studio {
+                s.wet.bind(&g);
+                g.disable(Gl::BLEND);
+                let p = &self.wet;
+                g.use_program(Some(&p.0));
+                g.uniform4f(p.at("cam"), 0., 0., 2. / v.span.0, 2. / v.span.1);
+                g.uniform1f(p.at("time"), v.time % 3600.);
+                self.image(p, 0, "image", &s.scene.image);
+                self.image(p, 1, "depth", &s.depth);
+                self.fill();
+                s.scene.bind(&g);
+                g.enable(Gl::BLEND);
+                g.blend_func(Gl::ONE, Gl::ONE_MINUS_SRC_ALPHA);
+                g.use_program(Some(&self.sheen.0));
+                self.image(&self.sheen, 0, "image", &s.wet.image);
+                self.fill();
+            }
         }
         // Outline the fighters. The mask only keeps what the scenery leaves in sight,
         // and smoke still covers the result.
