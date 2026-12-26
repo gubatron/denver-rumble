@@ -720,6 +720,12 @@ impl Game {
         if !p.opponent(by, team, self.s.hill) || p.safe > 0 || p.power > 0 {
             return;
         }
+        // However many enemies crowd around the wounded, a friend has time to get there.
+        let wounded = self.s.coop.is_some() && !p.bot && p.down > 0;
+        if wounded && self.s.tick < p.hurt + WOUNDED_REST {
+            return;
+        }
+        let amount = if wounded { amount.min(5) } else { amount };
         let (pos, height) = (p.p, p.height);
         let mut close = false;
         if let Some(a) = self.s.players.iter_mut().find(|a| a.id == by) {
@@ -1102,8 +1108,7 @@ impl Game {
             if t.id == a.id || t.aboard || t.chute {
                 continue;
             }
-            // Campaign enemies leave the wounded to their friends.
-            if self.s.coop.is_some() && (t.down > 0 || t.bulletproof()) {
+            if self.s.coop.is_some() && t.bulletproof() {
                 continue;
             }
             let v = t.p - p;
@@ -1124,7 +1129,10 @@ impl Game {
                 continue;
             }
             let clear = ray(&self.walls, p, v.unit(), d, a.height, t.height) >= d;
-            let cost = d + if clear { 0. } else { 14. } - if ally { 20. } else { 0. };
+            // Campaign enemies finish off the wounded, but whoever still stands comes first.
+            let spared = self.s.coop.is_some() && !ally && t.down > 0;
+            let cost = d + if clear { 0. } else { 14. } + if spared { 8. } else { 0. }
+                - if ally { 20. } else { 0. };
             if cost < best {
                 best = cost;
                 aim = t.p;
@@ -3338,3 +3346,5 @@ mod tests {
         assert_eq!(g.s.players[0].hero, 4);
     }
 }
+/// A wounded player in the campaign can only be hurt this often.
+const WOUNDED_REST: u32 = 2 * HZ / 3;

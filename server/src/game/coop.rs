@@ -611,11 +611,7 @@ impl Game {
             let (p, id, h) = (a.p, a.id, a.height - f.hover);
             let far = 0.7 + f.bulk * 0.87;
             let hit = self.s.players.iter().position(|t| {
-                t.team == 0
-                    && t.dead == 0
-                    && t.down == 0
-                    && (t.p - p).len() < far
-                    && (t.height - h).abs() < 1.2
+                t.team == 0 && t.dead == 0 && (t.p - p).len() < far && (t.height - h).abs() < 1.2
             });
             if let Some(j) = hit {
                 self.s.players[i].cooldown = HZ;
@@ -1113,5 +1109,45 @@ mod tests {
     fn more_players_meet_a_bigger_crowd() {
         assert_eq!((crowd(12, 1), crowd(12, 8)), (12, 33));
         assert_eq!((tough(3000, 1), tough(3000, 8)), (3000, 18750));
+    }
+    #[test]
+    fn enemies_go_for_the_wounded_but_prefer_who_stands() {
+        for melee in [false, true] {
+            let (mut g, ids) = squad(2);
+            g.begin(ids[0]);
+            let role = if melee {
+                Role::Minion(
+                    CAMPAIGN
+                        .into_iter()
+                        .find(|&l| stage(l).minion.melee > 0)
+                        .unwrap(),
+                )
+            } else {
+                Role::Soldier
+            };
+            g.walls.clear();
+            let i = g.send_in(role, "Foe", V(0., 0.), 0.);
+            for (j, p) in g.s.players[..2].iter_mut().enumerate() {
+                (p.p, p.safe, p.armor) = (V(0., if j == 0 { 5. } else { -9. }), 0, 0);
+            }
+            let towards = |g: &mut Game| {
+                (0..60)
+                    .map(|_| {
+                        g.s.tick += 1;
+                        g.ai(i).aim.1
+                    })
+                    .sum::<f32>()
+            };
+            assert!(towards(&mut g) > 0., "the closer one");
+            (g.s.players[0].down, g.s.players[0].hp) = (LAST_STAND, 35);
+            assert!(towards(&mut g) < 0., "the one who stands");
+            g.s.players[1].down = LAST_STAND;
+            assert!(towards(&mut g) > 0., "the closer of two wounded");
+            if melee {
+                g.s.players[i].p = g.s.players[0].p;
+                g.chop();
+                assert!(g.s.players[0].hp < 35);
+            }
+        }
     }
 }

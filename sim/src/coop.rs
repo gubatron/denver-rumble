@@ -5,7 +5,7 @@ pub const SQUAD: usize = 8;
 /// Waves of enemies before the objective.
 pub const WAVES: u32 = 3;
 /// A downed player has this long to be revived, get a kill or reach a supply.
-pub const LAST_STAND: u32 = 25 * HZ;
+pub const LAST_STAND: u32 = BLEED;
 /// Kills without dying that earn a star. Enemies come in crowds here.
 pub const SQUAD_STREAK: u32 = 15;
 /// Shot kinds that only campaign enemies use. All of them warn before they hit.
