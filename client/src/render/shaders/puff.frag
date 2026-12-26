@@ -45,6 +45,8 @@ void main(){
     // Tongues tear along noise that rises through the world, so neighbors burn as one
     // fire. It cools from yellow-white through orange to soot, and glows more than it hides.
     vec2 w=vec2(dot(vPos,RIGHT),dot(vPos,UP));
+    // Close up, as on the champion screen, a torch needs tongues of its own size.
+    w*=clamp(.014/max(fwidth(w.x),1e-4),1.,5.);
     float slow=fbm(w*1.3-vec2(0.,time*1.5));
     float fast=noise(w*5.+slow*3.-vec2(0.,time*5.));
     float lick=slow*.65+fast*.35;

@@ -237,17 +237,29 @@ pub(super) fn smoulder(puffs: &mut Mesh, star: &Star, view: &View, t: f32) {
     for (n, (x, y)) in torches(star, view.span).into_iter().enumerate() {
         let n = n as f32;
         // Small and not too hot, or its halo swallows the wall.
-        for i in 0..14 {
-            let i = i as f32;
-            let u = (t * 1.3 + n * 0.37 + i / 14.).fract();
-            let sway = (0.012 + 0.045 * u) * (t * 6. + i * 2.4 + n).sin();
-            let r = 0.075 * (1. - 0.65 * u);
-            put(
-                x + sway,
-                y + u * 0.27,
-                WALL + 0.45,
-                r,
-                0.62 - 0.42 * u,
+        // Tall tongues that lean and leap, and scraps that tear off at the top.
+        for i in 0..9 {
+            let k = i as f32;
+            let loose = i > 5;
+            let u = (t * 1.5 + n * 0.37 + k / 3.).fract();
+            let beat = (t * (5. + k * 0.9) + k * 2.4 + n * 1.7).sin();
+            let side = (k % 3. - 1.) * 0.026;
+            let (low, tall, wide) = if loose {
+                (0.1 + 0.2 * u, 0.09 * (1. - u), 0.022 * (1. - u))
+            } else {
+                (-0.07, 0.25 + 0.05 * beat - side.abs() * 2.6, 0.05)
+            };
+            let sway = 0.02 * beat;
+            let place = |x: f32, y: f32| {
+                let p = seen(x, y, WALL + 0.45);
+                [stand[0] + p[0], stand[1] + p[1], stand[2] + p[2]]
+            };
+            super::effects::streak(
+                puffs,
+                place(x + side, y + low),
+                place(x + side * 0.4 + sway, y + low + tall),
+                wide,
+                if loose { 0.5 * (1. - u) } else { 0.56 },
                 FIERY,
             );
         }
