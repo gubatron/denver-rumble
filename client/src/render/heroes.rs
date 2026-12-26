@@ -229,11 +229,6 @@ fn hall(m: &mut Mesh, star: &Star, span: V) {
 /// Fire, smoke and sparks in the hall.
 pub(super) fn smoulder(puffs: &mut Mesh, star: &Star, view: &View, t: f32) {
     let stand = feet(star, view.span);
-    let mut put = |x: f32, y: f32, z: f32, r: f32, strength: f32, kind: f32| {
-        let p = seen(x, y, z);
-        let at = V(stand[0] + p[0], stand[2] + p[2]);
-        particle(puffs, at, stand[1] + p[1], r, strength, kind);
-    };
     for (n, (x, y)) in torches(star, view.span).into_iter().enumerate() {
         let n = n as f32;
         // Small and not too hot, or its halo swallows the wall.
@@ -264,6 +259,11 @@ pub(super) fn smoulder(puffs: &mut Mesh, star: &Star, view: &View, t: f32) {
             );
         }
     }
+    let mut put = |x: f32, y: f32, z: f32, r: f32, strength: f32, kind: f32| {
+        let p = seen(x, y, z);
+        let at = V(stand[0] + p[0], stand[2] + p[2]);
+        particle(puffs, at, stand[1] + p[1], r, strength, kind);
+    };
     for i in 0..34 {
         let n = i as f32;
         let u = (t * (0.07 + 0.05 * (n * 0.73).fract()) + n * 0.618).fract();
