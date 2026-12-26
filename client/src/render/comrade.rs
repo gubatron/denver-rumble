@@ -103,8 +103,44 @@ pub(super) fn wear(m: &mut Mesh, id: u32, part: Model, p: &Pose, look: Look, clo
         joint.y = joint.y.map(|v| v * [1.09, 1.04, 0.91, 0.98][kind]);
     }
     // A zipped jacket, scarf over the nose and a rolled banner on the pack.
+    let sign = n % 5 == 2;
     let rally = n / TYPES % 3 == 1;
-    if part == Model::HEAD && rally {
+    if part == Model::HEAD && !close {
+        // Eyelids are smaller than one voxel at arena resolution.
+        let c = |k| if look.hurt > 0.3 { 0xffffff } else { k };
+        for side in [-1., 1.] {
+            let brow = joint.of(Pose::at(0.192, side * 0.082, 0.339)
+                .yaw(side * 0.26)
+                .roll(side * 0.145));
+            slab(
+                m,
+                &brow,
+                [0.; 3],
+                [0.063, 0.135, if kind % 3 == 0 { 0.118 } else { 0.079 }],
+                c(0x2e1417),
+            );
+            for (x, y, w, k) in [
+                (0.041, 0., 0.041, 0xe1b688),
+                (0.048, -side * 0.008, 0.016, 0x1c1317),
+            ] {
+                let eye = [
+                    [x, y - w, -0.029],
+                    [x, y + w, -0.029],
+                    [x, y + w, 0.011],
+                    [x, y - w, 0.011],
+                ];
+                m.quad(eye.map(|v| brow.point(v)), c(k), 1.);
+            }
+        }
+        slab(
+            m,
+            &joint,
+            [0.188, 0., 0.147],
+            [0.045, 0.112, 0.044],
+            c(0x641922),
+        );
+    }
+    if part == Model::HEAD && rally && !sign {
         let c = |k| if look.hurt > 0.3 { 0xffffff } else { k };
         stages::slab(
             m,
@@ -121,26 +157,100 @@ pub(super) fn wear(m: &mut Mesh, id: u32, part: Model, p: &Pose, look: Look, clo
             c(0xcc4829),
         );
     }
-    if part == Model::BODY && rally {
+    if part == Model::BODY && !close {
         m.model(Model::JERKIN, joint, look);
         let c = |k| if look.hurt > 0.3 { 0xffffff } else { k };
-        stages::slab(m, p, [-0.26, 0., 0.33], [0.24, 0.44, 0.47], c(0x59321c));
-        stages::slab(m, p, [-0.26, 0., 0.63], [0.17, 0.63, 0.16], c(0xb53420));
-        for side in [-1., 1.] {
-            stages::slab(
-                m,
-                p,
-                [-0.26, side * 0.16, 0.63],
-                [0.185, 0.045, 0.18],
-                c(0x261820),
-            );
-            stages::slab(
-                m,
-                &p.roll(side * 0.12),
-                [0.177, side * 0.234, 0.43],
-                [0.072, 0.066, 0.49],
-                c(0x653820),
-            );
+        if rally && !sign {
+            slab(m, p, [-0.26, 0., 0.33], [0.24, 0.44, 0.47], c(0x59321c));
+            slab(m, p, [-0.26, 0., 0.63], [0.17, 0.63, 0.16], c(0xb53420));
+            for side in [-1., 1.] {
+                slab(
+                    m,
+                    p,
+                    [-0.26, side * 0.16, 0.63],
+                    [0.185, 0.045, 0.18],
+                    c(0x261820),
+                );
+                slab(
+                    m,
+                    &p.roll(side * 0.12),
+                    [0.177, side * 0.234, 0.43],
+                    [0.072, 0.066, 0.49],
+                    c(0x653820),
+                );
+            }
+        } else {
+            match kind {
+                0 => fist(m, &joint, 0.235, 0.36, 0.301, c(0xe9a03f)),
+                1 => {
+                    let belt = joint.of(Pose::at(0.219, 0., 0.342).roll(0.641));
+                    slab(m, &belt, [0.; 3], [0.058, 0.087, 0.762], c(0x6c4026));
+                    slab(
+                        m,
+                        &belt,
+                        [0.032, 0., 0.071],
+                        [0.034, 0.104, 0.087],
+                        c(0xd3a444),
+                    );
+                    slab(
+                        m,
+                        &joint,
+                        [0., -0.327, 0.031],
+                        [0.214, 0.145, 0.198],
+                        c(0x542819),
+                    );
+                }
+                2 => {
+                    for side in [-1., 1.] {
+                        slab(
+                            m,
+                            &joint.of(Pose::at(0.222, 0., 0.354).roll(0.644 * side)),
+                            [0.; 3],
+                            [0.038, 0.058, 0.295],
+                            c(0xe03a1c),
+                        );
+                        for i in -1..=1 {
+                            slab(
+                                m,
+                                &joint,
+                                [i as f32 * 0.077, side * 0.256, 0.644],
+                                [0.043, 0.036, 0.083],
+                                c(0xd6b587),
+                            );
+                        }
+                    }
+                }
+                _ => {
+                    slab(
+                        m,
+                        &joint,
+                        [0., 0., 0.647],
+                        [0.34, 0.392, 0.118],
+                        c(0xb41c22),
+                    );
+                    slab(
+                        m,
+                        &joint,
+                        [-0.31, 0., 0.341],
+                        [0.263, 0.415, 0.481],
+                        c(0x754126),
+                    );
+                    slab(
+                        m,
+                        &joint,
+                        [-0.441, 0., 0.302],
+                        [0.074, 0.289, 0.174],
+                        c(0x422221),
+                    );
+                    slab(
+                        m,
+                        &joint.of(Pose::at(-0.305, 0.074, 0.726).pitch(-0.204)),
+                        [0.; 3],
+                        [0.097, 0.104, 0.477],
+                        c(0xd4bc8e),
+                    );
+                }
+            }
         }
     } else if !close && let Some(model) = street_part(part) {
         let width = [0.94, 1.06, 0.83, 1.][kind];
@@ -150,7 +260,7 @@ pub(super) fn wear(m: &mut Mesh, id: u32, part: Model, p: &Pose, look: Look, clo
     } else {
         m.clay(heroes::clay(HEROES.len() + kind, name, close), joint, look);
     }
-    if part == Model::BODY && n % 5 == 2 {
+    if part == Model::BODY && sign {
         let q = p.of(Pose::at(-0.46, 0.27, 1.4).roll(-0.17));
         let c = |k| if look.hurt > 0.3 { 0xffffff } else { k };
         slab(m, &q, [0., 0., -0.42], [0.049, 0.05, 1.36], c(0x69432d));
@@ -202,32 +312,42 @@ fn prints_read_from_left_to_right_on_both_sides() {
 #[test]
 fn crowd_budget() {
     let atelier = clay::Atelier::new(heroes::CLAY);
-    for id in [12, 17, 2, 27, 52, 37, 42, 7] {
-        let kind = id % TYPES as u32;
-        let mut m = Mesh::default();
-        for part in [
-            Model::HEAD,
-            Model::BODY,
-            Model::ARM,
-            Model::FORE,
-            Model::THIGH,
-            Model::SHIN,
-            Model::FOOT,
-        ] {
-            for _ in 0..if street_part(part).is_some() { 2 } else { 1 } {
-                wear(&mut m, id, part, &Pose::HOME, Look::of(0), false);
-            }
-        }
-        let mut n = m.0.len() / 18;
-        for i in m.1 {
-            n += if i.clay == 0 {
-                models::range(i.model).1 as usize / 3
-            } else {
-                let (hero, part, detail) = heroes::unclay(i.clay as usize - 1);
-                atelier.part(hero, part, detail).len() / 60
+    let mut counts = [None; heroes::CLAYS];
+    let mut peak = [0; TYPES];
+    // A full cycle of bodies, jackets and signs, including the held weapon.
+    for id in 0..60 {
+        for slot in [2, 3, 4, 5] {
+            let mut m = Mesh::default();
+            let p = Player {
+                role: Role::Comrade,
+                id,
+                slot,
+                dir: V(1., 0.),
+                hp: 70,
+                max: 70,
+                moving: true,
+                ..Default::default()
             };
+            models::operator(&mut m, &p, &models::Gait::default(), models::Act::default());
+            let mut n = m.0.len() / 18;
+            for i in m.1 {
+                n += if i.clay == 0 {
+                    models::range(i.model).1 as usize / 3
+                } else {
+                    let j = i.clay as usize - 1;
+                    *counts[j].get_or_insert_with(|| {
+                        let (hero, part, detail) = heroes::unclay(j);
+                        atelier.part(hero, part, detail).len() / 60
+                    })
+                };
+            }
+            assert!(
+                (1..=3500).contains(&n),
+                "{id} slot {slot} has {n} triangles"
+            );
+            let kind = id as usize % TYPES;
+            peak[kind] = peak[kind].max(n);
         }
-        println!("comrade {kind} {n} including placard");
-        assert!(n <= 3500);
     }
+    println!("armed comrade peaks {peak:?}");
 }

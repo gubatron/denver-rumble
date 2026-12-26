@@ -203,9 +203,6 @@ fn boss_triangles() {
         let mut m = Mesh::default();
         let act = Act {
             t,
-            // Measure the fighter with an empty hand after a throw. Built-in
-            // weapons on custom figures still count toward their geometry.
-            toss: if p.role.is_boss() { 0. } else { 1. },
             ..Default::default()
         };
         if !(show(level).figure)(&mut m, &mut Mesh::default(), p, &act) {
@@ -240,7 +237,7 @@ fn boss_triangles() {
                     hp: 100,
                     max: 100,
                     moving: true,
-                    slot: 5,
+                    slot: 2,
                     ..Default::default()
                 };
                 peak = peak.max(triangles(level, &p, 0.83));
@@ -258,6 +255,10 @@ fn boss_triangles() {
             }
             let state: State = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             for p in &state.players {
+                if let Role::Minion(l) | Role::Elite(l) = p.role {
+                    let n = triangles(l, p, state.tick as f32 / HZ as f32);
+                    assert!((1..=3500).contains(&n), "{l:?} {n}");
+                }
                 if let Role::Boss(l) = p.role {
                     let n = triangles(l, p, state.tick as f32 / HZ as f32);
                     println!("SCENE {:?} {n}", path.file_stem().unwrap());
