@@ -4,7 +4,7 @@ The woke mind virus has taken over Denver, and a squad of Independent Patriots i
 
 ![The route on a map of Denver](campaign-map.png)
 
-The tone is a tall tale: every conspiracy theory about Denver turns out to be true. Bosses are invented characters, never real people. Local legends are folklore, and they are marked as such below. "Invented" means we found no legend for that place and made one up.
+The tone is a tall tale: every conspiracy theory about Denver turns out to be true. Bosses are invented characters. A few are parodies of public figures, under names of their own. Local legends are folklore, and they are marked as such below. "Invented" means we found no legend for that place and made one up.
 
 Each stage: three waves with a mini-boss in the last one, one objective, then the boss. Wash Park and City Park send three bosses. The host can pick any stage in the waiting room. Each stage lives in three files of the same name: who is there (`sim/src/stages`), how the boss fights (`server/src/game/stages`) and how it looks (`client/src/render/stages`). More players meet bigger crowds (+25% of the one-player count for each extra player). Soldiers and minions keep their health. Elites, objectives and bosses gain 75% of their one-player health for each extra player.
 
@@ -18,15 +18,21 @@ Each stage: three waves with a mini-boss in the last one, one objective, then th
 | 6 | Union Station | The People's Conductor | Legend: travellers who died waiting still walk the halls, and the Oxford Hotel nearby has the ghost of room 320 [7] |
 | 7 | Coors Field | The Equalizer | True: dinosaur bones were dug up during construction. Myth: a seven-foot triceratops skull [8]. The Equalizer wakes up |
 | 8 | Larimer Street | The Rent Freezer | Rumour: tunnels link the old hotels to the Capitol [9]. True: a famous con man joined the City Hall War nearby [10] |
-| 9 | 16th St Mall | The Free Ride | Invented: the clock tower counts down to something |
+| 9 | 16th St Mall, then the Capitol | The Free Ride, then Mayor Mike Johnstoned | Invented: the clock tower counts down to something. True: a step of the Capitol is marked as one mile above sea level |
 | 10 | Art Museum | The Struggle Sessionist | Legend: the heads of the Espinosa brothers float through the Capitol across the park [11] |
 | 11 | Wash Park | The HOA Politburo | Legend: Smith Lake boils when people misbehave, and a swimmer who drowned in 1914 circles in his canoe [12] |
 | 12 | Cheesman Park | The Ghost of Karl | True: it was a cemetery, and 2,000 to 3,000 bodies are still there [13]. Legend: the hanged man's tree casts no shadow [14] |
-| 13 | Colfax Avenue | Defund-O-Tron | Legend: "Henry" guards a stash of cash in the steam tunnels under the Capitol [11] |
+| 13 | Colfax Avenue | Defund-O-Tron | Ladies of the night with heavy handbags, and people folded in half. Legend: "Henry" guards a stash of cash in the steam tunnels under the Capitol [11] |
 | 14 | City Park | The Goose Committee | Invented: the geese are surveillance drones |
 | 15 | Denver Zoo | The Liberator | True: the zoo began with one bear cub given to the mayor [15]. Invented: he is back, and he is enormous |
 | 16 | Denver Airport | Blucifer Unchained | True: a piece of the blue horse fell and killed its sculptor, so people call it cursed [16] |
 | 17 | The Underground | The Central Planner | Theories: a bunker for the elite, lizard people, aliens, gargoyles, secret murals and a Masonic capstone [16] |
+
+## The Capitol
+
+The 16th Street Mall has two parts. The Free Ride crashes at the end of the line, and the squad walks into the rotunda of the Capitol with its score, weapons and supplies. A horde of zombies has moved in with tents, blankets and shopping carts. Secretary Jenna Grizwald leads the second wave: she keeps her passwords on sticky notes and stamps VOID on whoever stands still. Sign the five recall petitions to bring out Mayor Mike Johnstoned. He hands out hotel keys that explode, gives speeches that knock people over, cuts ribbons and drops tiny homes. When he falls, he is recalled. All of it is satire.
+
+Any stage can have a second part: set `then` in its file in `sim/src/stages` to a level that is in `Level::CAMPAIGN_ONLY`. `breeds` gives a stage several kinds of small enemy, and `horde` makes its crowds bigger.
 
 ## The Underground
 
