@@ -425,11 +425,20 @@ fn every_champion_is_complete_and_unlike_the_others() {
     let mut heads = vec![];
     for hero in 0..FIGURES {
         let mut total = 0;
+        let mut drawn = 0;
         for part in 0..PARTS.len() {
             let mesh = atelier.part(hero, part, DETAIL[0]);
             // Weapons are counted with the weapons.
             if part < 11 {
-                total += mesh.len() / 60;
+                let triangles = mesh.len() / 60;
+                total += triangles;
+                // In play both limbs and both eyes draw. Only the studio blinks.
+                drawn += triangles
+                    * match PARTS[part] {
+                        "ARM" | "FORE" | "THIGH" | "SHIN" | "FOOT" | "EYE" => 2,
+                        "LID" => 0,
+                        _ => 1,
+                    };
             }
             // Everybody has a body. Not everybody has a cape or a chainsaw.
             assert!(
@@ -446,7 +455,15 @@ fn every_champion_is_complete_and_unlike_the_others() {
                 heads.push(mesh);
             }
         }
-        // Forty of them have to fit in a frame.
+        // Keep the cost of fifty champions within 25% of the original cast.
+        let baseline = [13_760, 15_832, 12_516, 10_360, 13_208, 16_396];
+        if let Some(&before) = baseline.get(hero) {
+            println!(
+                "Champion {} draws {drawn} triangles ({total} unique)",
+                hero + 1
+            );
+            assert!(drawn * 4 <= before * 5, "{hero} draws {drawn} triangles");
+        }
         assert!(
             total < if hero < HEROES.len() { 14_500 } else { 9_000 },
             "{hero} has {total} triangles"
