@@ -1,6 +1,6 @@
 use super::*;
 pub(super) const SHOW: Show = Show {
-    tint: |role| if role.is_boss() { 0xd01028 } else { 0x9fd8c8 },
+    tint: |role| if role.is_boss() { 0x912032 } else { 0x9fd8c8 },
     helmet: |_| false,
     dress,
     figure,
@@ -15,22 +15,93 @@ pub(super) const SHOW: Show = Show {
 fn dress(k: &mut Kit, p: &Player) {
     match p.role {
         Role::Boss(_) => {
-            const HAIR: u32 = 0xd9d6cf;
-            const SKIN: u32 = 0xc98d68;
-            const BLACK: u32 = 0x15161c;
-            // Face, mane and beard, then the sunglasses and headphones.
-            k.head([0.02, 0., 0.14], [0.26, 0.28, 0.34], SKIN);
-            k.head([-0.06, 0., 0.36], [0.36, 0.44, 0.16], HAIR);
-            k.head([-0.13, 0., 0.16], [0.22, 0.54, 0.38], HAIR);
-            k.head([0.12, 0., 0.0], [0.16, 0.4, 0.14], HAIR);
-            k.head([0.14, 0., -0.12], [0.15, 0.32, 0.16], HAIR);
-            k.head([0.15, 0., -0.23], [0.12, 0.2, 0.1], HAIR);
-            k.head([0.17, 0., 0.13], [0.06, 0.08, 0.08], SKIN);
-            k.head([0.16, 0., 0.2], [0.05, 0.32, 0.08], BLACK);
-            k.head([-0.04, 0., 0.47], [0.09, 0.6, 0.06], BLACK);
+            let h = k.root.of(k.head);
+            let b = k.root.of(k.body);
+            let white = k.hurt;
+            let c = |v| if white { 0xffffff } else { v };
+            let m = &mut *k.m;
+            let silver = 0xc2bbaa;
+            let leather = 0x301918;
+            let brass = 0xc78a3a;
+            oval(m, &h, [0., 0., 0.151], [0.338, 0.345, 0.387], c(0xb97654));
+            oval(m, &h, [-0.1, 0., 0.196], [0.322, 0.548, 0.468], c(0x625752));
+            for i in -4..=4 {
+                let u = i as f32 * 0.057;
+                let curl = h.of(Pose::at(-0.044, u, 0.336 - 1.43 * u * u).roll(-2. * u));
+                oval(
+                    m,
+                    &curl,
+                    [0.; 3],
+                    [0.34, 0.103, 0.227],
+                    c(if i % 2 == 0 { silver } else { 0x968577 }),
+                );
+                let tuft = h.of(Pose::at(0.127, u * 0.73, -0.078 + 1.74 * u * u)
+                    .roll(1.79 * u)
+                    .pitch(-0.24));
+                tailor(
+                    m,
+                    &tuft,
+                    [0.; 3],
+                    [0.18, 0.091, 0.39 - 2.61 * u * u],
+                    c(if i % 2 == 0 { silver } else { 0x8d7761 }),
+                );
+            }
+            oval(m, &h, [0.174, 0., 0.127], [0.116, 0.09, 0.123], c(0xbd7958));
+            slab(m, &h, [0.168, 0., 0.209], [0.045, 0.36, 0.028], c(brass));
+            oval(m, &h, [-0.04, 0., 0.452], [0.106, 0.56, 0.09], c(leather));
             for s in [-1., 1.] {
-                k.head([-0.04, s * 0.29, 0.36], [0.09, 0.06, 0.24], BLACK);
-                k.head([-0.04, s * 0.31, 0.2], [0.2, 0.09, 0.22], 0xffcf30);
+                oval(
+                    m,
+                    &h,
+                    [0.124, s * 0.091, 0.113],
+                    [0.101, 0.152, 0.101],
+                    c(0xbc7654),
+                );
+                let lens = h.of(Pose::at(0.166, s * 0.091, 0.191).roll(s * 0.22));
+                oval(m, &lens, [0.; 3], [0.077, 0.193, 0.134], c(brass));
+                oval(
+                    m,
+                    &lens,
+                    [0.016, 0., 0.],
+                    [0.072, 0.173, 0.114],
+                    c(0x0e111f),
+                );
+                // The two channels watch the crowd independently.
+                oval(
+                    m,
+                    &lens,
+                    [0.05, 0.027 * (k.t * 4. + s).sin(), 0.],
+                    [0.018, 0.021, 0.047],
+                    c(0xff2932),
+                );
+                oval(
+                    m,
+                    &h.of(Pose::at(0.19, s * 0.067, 0.058).roll(-s * 0.37)),
+                    [0.; 3],
+                    [0.087, 0.18, 0.074],
+                    c(0xe6d6bd),
+                );
+                oval(
+                    m,
+                    &h.of(Pose::at(-0.04, s * 0.241, 0.361).roll(0.69 * s)),
+                    [0.; 3],
+                    [0.11, 0.079, 0.245],
+                    c(leather),
+                );
+                for (y, d, color) in [
+                    (0.27, 0.264, leather),
+                    (0.312, 0.218, brass),
+                    (0.329, 0.145, 0x282027),
+                    (0.348, 0.063, 0xb51529),
+                ] {
+                    oval(m, &h, [-0.04, s * y, 0.19], [d, 0.087, d], c(color));
+                }
+                strap(
+                    m,
+                    &b.of(Pose::at(0.195, s * 0.17, 0.36).roll(-s * 0.28).grow(0.48)),
+                    leather,
+                    white,
+                );
             }
         }
         Role::Elite(_) => {

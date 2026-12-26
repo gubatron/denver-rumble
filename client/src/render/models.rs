@@ -740,7 +740,7 @@ pub(super) struct Kit<'a> {
 
     /// Seconds, in the same steps as the animation.
     pub t: f32,
-    hurt: bool,
+    pub hurt: bool,
 }
 impl Kit<'_> {
     /// A box that is `box_` deep, wide and high, centered on `at`.

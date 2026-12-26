@@ -214,20 +214,34 @@ fn sopapilla(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
             o: skin(s * 0.26, 0.24, 0.),
             ..Pose::HOME
         });
+        oval(
+            m,
+            &eye,
+            [-0.065, 0., 0.],
+            [0.39, 0.82, 0.92],
+            paint(0x74371b),
+        );
+        oval(
+            m,
+            &body,
+            skin(s * 0.42, -0.012, 0.),
+            [0.38, 0.63, 0.42],
+            paint(0xcb792f),
+        );
         ball(m, &eye, [0., 0., 0.], [0.17, 0.33, 0.36], paint(0xfffbea));
         if dizzy {
             for a in [0.785, -0.785] {
                 slab(m, &eye.roll(a), [0.17, 0., 0.], [0.06, 0.5, 0.11], 0x1c1014);
             }
         } else {
-            slab(
+            oval(
                 m,
                 &eye,
                 [0.16, -s * 0.07, -0.05],
                 [0.07, 0.2, 0.24],
                 0x1c1014,
             );
-            slab(
+            oval(
                 m,
                 &eye,
                 [0.2, -s * 0.02, 0.03],
@@ -236,13 +250,38 @@ fn sopapilla(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
             );
         }
         let frown = eye.roll(s * 0.42);
-        slab(
+        oval(
             m,
             &frown,
             [0.17, 0., 0.33],
             [0.2, 0.78, 0.19],
             paint(0x54270c),
         );
+    }
+    oval(
+        m,
+        &body,
+        skin(0., 0.027, 0.113),
+        [0.48, 0.365, 0.42],
+        paint(0xd88b35),
+    );
+    // Puckered crimping along the fried edges.
+    for s in [-1., 1.] {
+        for i in -7..=7 {
+            let v = i as f32 * 0.12;
+            let mark = body.of(Pose {
+                o: skin(s * 0.934, v, 0.),
+                ..Pose::HOME
+            }
+            .roll(0.38 * s));
+            oval(
+                m,
+                &mark,
+                [0.; 3],
+                [0.14, 0.16, 0.268],
+                paint(if i % 3 == 0 { 0x9d4518 } else { 0xd08836 }),
+            );
+        }
     }
     let shout = match pose {
         SQUIRT | SHARE | DIVE => 0.42,
@@ -259,13 +298,25 @@ fn sopapilla(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         [0.13, 0.62, shout],
         paint(0x5a0d12),
     );
-    slab(
-        m,
-        &mouth,
-        [0.09, 0., shout * 0.62],
-        [0.12, 0.72, 0.13],
-        paint(0xfff6de),
-    );
+    // A second row of burnt sugar teeth behind the first.
+    for i in -3..=3 {
+        let u = i as f32;
+        let z = shout * (0.66 - 0.022 * u * u);
+        tailor(
+            m,
+            &mouth,
+            [0.119, u * 0.126, z],
+            [0.123, 0.151, 0.19 + 0.084 * (i % 2) as f32],
+            paint(0xf7ce85),
+        );
+        oval(
+            m,
+            &mouth,
+            [0.11, u * 0.144, -z],
+            [0.095, 0.122, 0.14],
+            paint(0xb26826),
+        );
+    }
     ball(
         m,
         &mouth,
@@ -323,6 +374,18 @@ fn sopapilla(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         star(m, &hat.of(Pose::at(x, 0.1, 0.2).yaw(a).pitch(-0.35)), 0.33);
     }
 
+    for i in 0..24 {
+        let brim = hat.of(Pose::at(-0.05, -0.2, 0.246).yaw(i as f32 * TAU / 24.));
+        let (y, x) = (i as f32 * TAU / 24.).sin_cos();
+        let edge = 1. / ((x / 0.88).powi(2) + (y / 1.28).powi(2)).sqrt();
+        oval(
+            m,
+            &brim,
+            [edge, 0., 0.013],
+            [0.047, 0.147, 0.049],
+            paint(0xf1bb78),
+        );
+    }
     // Arms: a fist for the cause and a bottle of honey.
     for (n, s) in [(0, 1.), (1, -1.)] {
         let shoulder = [0.15, s * 1.7, 0.1];
@@ -334,7 +397,17 @@ fn sopapilla(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
             shoulder[2] - 1.05 * cos,
         ];
         limb(m, &body, shoulder, hand, 0.25, paint(DOUGH));
-        ball(m, &body, hand, [0.36; 3], paint(PUFF));
+        grasp(
+            m,
+            &body
+                .of(Pose {
+                    o: hand,
+                    ..Pose::HOME
+                })
+                .grow(0.77),
+            s,
+            paint(PUFF),
+        );
         if n == 1 {
             let nose = if pose == SQUIRT { 1.35 } else { 0. };
             let jar = body.of(Pose {
@@ -351,17 +424,12 @@ fn sopapilla(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
                 paint(0xffe14a),
             );
             slab(m, &jar, [0.1, 0., 0.98], [0.16, 0.16, 0.3], paint(0xffe14a));
-        } else {
-            for f in 0..4 {
-                let y = -0.24 + f as f32 * 0.16;
-                slab(
-                    m,
-                    &body,
-                    [hand[0] + 0.3, hand[1] + y, hand[2] + 0.06],
-                    [0.18, 0.13, 0.3],
-                    paint(DOUGH),
-                );
-            }
+            strap(
+                m,
+                &jar.of(Pose::at(0.42, 0., 0.31).grow(0.62)),
+                0x612e16,
+                white,
+            );
         }
     }
     // Stubby legs. They kick in the air and stick out behind him when he is flat.
