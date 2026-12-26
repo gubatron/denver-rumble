@@ -249,14 +249,8 @@ fn paths(m: &mut Mesh) {
 }
 fn water(m: &mut Mesh) {
     // Raised a little, so that the banks cover the promenades' edges.
-    let mut wakes = vec![(0., 2., 1.3)];
-    for s in [-1., 1.] {
-        for (x, z) in [(9., -5.), (14.4, 5.), (23., -6.6), (22.6, 10.)] {
-            wakes.push((s * x, z, 0.));
-        }
-    }
     let start = m.0.len();
-    lake(m, LAKE.0, LAKE.1, &wakes);
+    lake(m, LAKE.0, LAKE.1);
     lilies(m, LAKE.0, LAKE.1, |p| {
         p.0.abs() > 24. && (p.1 - 1.5).abs() < 4.
     });
@@ -1550,16 +1544,6 @@ fn live(m: &mut Mesh, lights: &mut Vec<Light>, t: f32) {
                 );
             });
         }
-    }
-    // Evening glitter on the lake.
-    for i in 0..110 {
-        let phase = t * (0.7 + hash(i)) + hash(i + 31) * 9.;
-        let on = phase.fract();
-        let n = i + 110 * (phase as i32 % 7);
-        let p = V(hash(n + 11) * 60. - 30., -9.6 + hash(n + 77) * 23.);
-        let w = 0.17 * (on * PI).sin();
-        let k = if p.1 < -4. { 0xffc36a } else { 0xffe8c8 };
-        m.glow(|m| m.line(p - V(w, 0.), p + V(w, 0.), 0.05, 0.035, k));
     }
     // Families of geese paddle clear of the boats.
     for (i, &(x, z, r)) in [(-4., -6.6, 1.5), (18., 11., 1.3), (-28., -6.6, 1.5)]

@@ -723,8 +723,8 @@ pub(super) fn shore(q: V, size: V, a: f32) -> V {
         q.1 + soft(s, 0.62) * size.1 * wob,
     )
 }
-/// The lake with its curb and shallows. Wakes are x, z and extra radius.
-pub(super) fn lake(m: &mut Mesh, c: V, size: V, wakes: &[(f32, f32, f32)]) {
+/// The lake with its curb and shallows.
+pub(super) fn lake(m: &mut Mesh, c: V, size: V) {
     // The lake, its stone curb and the wet stones inside it.
     let n = 120;
     let v = |i: usize| shore(c, size, i as f32 * TAU / n as f32);
@@ -753,40 +753,19 @@ pub(super) fn lake(m: &mut Mesh, c: V, size: V, wakes: &[(f32, f32, f32)]) {
             1.,
         );
     }
-    // Shallows pale towards the bank, and the wakes of drifting boats.
+    // Shallows pale towards the bank.
     for i in 0..n {
         let (a, b) = (v(i), v(i + 1));
         let q = |p: V, t: f32, y: f32| pt(c + (p - c) * t, y);
-        m.quad(
-            [
-                q(a, 0.93, 0.0305),
-                q(b, 0.93, 0.0305),
-                pt(b, 0.0305),
-                pt(a, 0.0305),
-            ],
-            WATER_BLUE,
-            1.6,
-        );
-        m.quad(
-            [
-                q(a, 0.87, 0.0295),
-                q(b, 0.87, 0.0295),
-                pt(b, 0.0295),
-                pt(a, 0.0295),
-            ],
-            WATER_BLUE,
-            1.28,
-        );
-    }
-    for &(x, z, far) in wakes {
-        for j in 0..3 {
-            let r = 2.5 + 0.75 * j as f32 + far;
-            for i in 0..26 {
-                let e = |i: i32| V(x, z) + V(r, 0.).rot(i as f32 * TAU / 26.);
-                if hash(i + j * 40 + x as i32) > 0.3 && (e(i).1 - c.1).abs() < size.1 * 0.9 {
-                    m.line(e(i), e(i + 1), 0.033, 0.07, 0xb8efed);
-                }
-            }
+        for k in 0..10 {
+            let (u, w) = (k as f32 / 10., (k + 1) as f32 / 10.);
+            let y = 0.0285 + 0.0002 * k as f32;
+            let t = |u: f32| 0.8 + 0.2 * u;
+            m.quad(
+                [q(a, t(u), y), q(b, t(u), y), q(b, t(w), y), q(a, t(w), y)],
+                WATER_BLUE,
+                1. + 0.7 * w * w,
+            );
         }
     }
 }
@@ -866,20 +845,7 @@ pub(super) fn ground(m: &mut Mesh) {
         let (a, b) = (v * 1.1, v * if i % 2 == 0 { 3.8 } else { 2.5 });
         m.line(a + V(0., 1.), b + V(0., 1.), 0.0345, 0.1, 0xb98d6c);
     }
-    lake(
-        m,
-        V(0., -13.2),
-        V(27.3, 8.4),
-        &[
-            (9., -14.5, 0.),
-            (14.6, -8., 0.),
-            (15.8, -20., 0.),
-            (-9., -14.5, 0.),
-            (-14.6, -8., 0.),
-            (-15.8, -20., 0.),
-            (0., -11., 1.3),
-        ],
-    );
+    lake(m, V(0., -13.2), V(27.3, 8.4));
     // Boardwalk along the south bank.
     m.line(V(-27.9, -2.95), V(27.9, -2.95), 0.0375, 3.5, 0x4a3a2c);
     for i in -66..=66 {
@@ -1662,20 +1628,6 @@ pub(super) fn build(m: &mut Mesh, layout: &[Cover]) {
 pub(super) const PRISM: [u32; 5] = [0xff5a6e, 0xffb84a, 0x59e08c, 0x4ec4ff, 0xb87cff];
 pub(super) fn live(m: &mut Mesh, lights: &mut Vec<Light>, t: f32) {
     jets(m, lights, FOUNTAIN, t);
-    // Evening glitter, warmest below the pavilion.
-    for i in 0..150 {
-        let phase = t * (0.7 + hash(i)) + hash(i + 31) * 9.;
-        let on = phase.fract();
-        let n = i + 150 * (phase as i32 % 7);
-        let p = V(hash(n + 11) * 46. - 23., -20.2 + hash(n + 77) * 14.);
-        let w = 0.17 * (on * PI).sin();
-        let k = if (p.0 - HALL.0).abs() < 15. && p.1 < -14. {
-            0xffc36a
-        } else {
-            0xffe8c8
-        };
-        m.glow(|m| m.line(p - V(w, 0.), p + V(w, 0.), 0.039, 0.035, k));
-    }
     // Families of geese paddle clear of the boats.
     for (i, &(x, z, r)) in [
         (-4.6, -7.4, 1.6),

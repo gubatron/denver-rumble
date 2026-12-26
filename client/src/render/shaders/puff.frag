@@ -21,6 +21,23 @@ void main(){
     outColor=vec4((vec3(2.6,1.05,.28)*heart+vec3(3.,2.3,1.3)*heart*heart*heart)*vStrength*3.4*soft,0.);
     return;
   }
+  if(vKind>=4){
+    // Water in the air. A single drop is clear with a glint, a spray is a crowd of them.
+    vec3 around=mix(groundColor,skyColor,.8)*1.1+sunColor*.10+min(vLight*.22,vec3(.9));
+    float a;
+    if(vKind==5){
+      float glint=smoothstep(.45,.0,length(d-vec2(.2,.35)));
+      a=(.35+.5*smoothstep(.2,.9,r)+glint)*smoothstep(1.,.75,r);
+      around*=.8+1.6*glint;
+    }else{
+      vec2 g=d*4.5+vPos.xz*2.+vPos.y*3.;
+      float beads=noise(g)*.5+noise(g*2.7)*.5;
+      a=shape*(.25+.95*smoothstep(.42,.66,beads));
+    }
+    a=clamp(a*vStrength,0.,1.)*soft;
+    outColor=vec4(around*vec3(.86,.95,1.)*a,a*.8);
+    return;
+  }
   vec2 q=vPos.xz*.9+vPos.y*vec2(.4,-.7);
   float churn=fbm(d*1.5+q+time*vec2(.12,-.2));
   float body=clamp(shape*1.35-(1.-churn)*(vKind==1?.75:.95)*(.35+.65*r)-.05,0.,1.);

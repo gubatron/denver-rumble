@@ -902,7 +902,7 @@ impl Render {
                 fixed.retain(|l| !r.covers(V(l.at[0], l.at[2]), 0.3));
             }
         }
-        self.water.draw(m, puffs, s, sub_tick, id, visible);
+        self.water.draw(puffs, s, sub_tick, id, visible);
         effects::motes(puffs, cam, span, t);
         let mut glows = light::fight(s, sub_tick, t);
         // You carry a little light of your own.
@@ -940,6 +940,7 @@ impl Render {
             lights: &lights,
             focus,
             deep: self.deep.0,
+            rings: &self.water.rings,
             studio: false,
         };
         self.gpu.frame(&view, m, puffs, marks, &self.pools);

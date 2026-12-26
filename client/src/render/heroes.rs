@@ -343,6 +343,7 @@ pub(super) fn pose(m: &mut Mesh, star: &Star, wh: V, t: f32) -> (View<'static>, 
         lights: &[],
         focus: 0.,
         deep: 0.,
+        rings: &[],
         studio: true,
     };
     (view, env)

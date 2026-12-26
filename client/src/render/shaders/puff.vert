@@ -1,5 +1,5 @@
 // Camera-facing particles. Color holds the local corner and a negative strength;
-// eights added to local x choose the kind: smoke, blood, fire, spark.
+// eights added to local x choose the kind: smoke, blood, fire, spark, spray, drop.
 layout(location=0) in vec3 p;
 layout(location=1) in vec3 color;
 out vec3 vPos;

@@ -7,6 +7,8 @@ uniform float cutaway,wet,night;
 uniform mat4 sunView;
 uniform highp sampler2DShadow shadowMap;
 uniform float shadowTexel,bias,gloss;
+uniform int ringCount;
+uniform vec4 rings[24]; // x, z, radius, strength
 out vec4 outColor;
 // Surface kinds. Mesh::tri and build.rs use the same numbers.
 const int PAINT=1,GLOW=2,POLYMER=3,CLOTH=4,METAL=5,VISOR=6,WOOD=7,LEAF=8,STONE=9,BRICK=10,
@@ -99,7 +101,7 @@ void main(){
   float px=max(fw.x,fw.y);
 #define SEEN(f) (1.-smoothstep(.22,.6,float(f)*px))
 #define SOFT(v,f) mix(.5,v,SEEN(f))
-  float turn=0.,coat=0.;
+  float turn=0.,coat=0.,calm=1.;
   vec3 albedo=vTint,glow=vec3(0.);
   float rough=.7,metal=0.,sheen=0.,bump=0.,alpha=1.;
   float ground=vPos.y<.12&&axis.y>.8?1.:0.;
@@ -132,7 +134,7 @@ void main(){
       float light=smoothstep(.36,.5,dot(vTint,vec3(.3,.6,.1)))*step(max(vTint.r,vTint.g)-vTint.b,.22);
       if(light>0.){
         float rub=fbm(uv*1.9+5.)*.7+.3*SOFT(noise(uv*13.),13);
-        albedo=mix(albedo,vec3(.05,.052,.058),light*smoothstep(.52,.64,rub)*.72);
+        albedo=mix(albedo,vec3(.05,.052,.058),light*smoothstep(.54,.7,rub)*.42);
       }
     }else if(axis.y<.5){
       // Rain draws soot down the walls.
@@ -249,9 +251,33 @@ void main(){
     if(axis.y<.6)glow=mix(vec3(1.,.55,.22),vec3(.6,.78,1.),step(.86,hash(room)))*on*shape*blinds*GLOW_WINDOWS;
     albedo*=.5;rough=.07;
   }else if(vKind==WATER){
-    vec2 w=uv*2.2;
-    n=normalize(vec3(noise(w+time*.9)-noise(w-time*.7+5.),4.2,noise(w.yx+time*.8+9.)-noise(w-time)));
-    albedo*=.35;rough=.05;
+    // Night water: slow swell, fine ripples, and rings around whoever wades through.
+    vec2 w=uv*.8;
+    vec2 tilt=vec2(noise(w+time*.35)-noise(w-time*.3+5.),noise(w.yx+time*.32+9.)-noise(w-time*.38+3.))*.10;
+    w=uv*vec2(2.3,3.4);
+    tilt+=vec2(noise(w+time*.9)-noise(w-time*.7+5.),noise(w.yx+time*.8+9.)-noise(w-time))*.09*SEEN(3.4);
+    float foam=0.,crest=0.;
+    if(axis.y>.8)for(int i=0;i<ringCount;i++){
+      vec2 v=vPos.xz-rings[i].xy;
+      float d=length(v),g=d-rings[i].z,k=rings[i].w;
+      if(g>.45||k<=0.)continue;
+      // A steep front with smaller waves behind it.
+      vec2 wave=v/(d+.01)*sin(g*11.)*exp(g*(g<0.?1.3:-9.))*k;
+      tilt+=wave*.8;
+      // Slopes that face the sky's bright side shine, the others go dark.
+      crest+=dot(wave,vec2(.5,-.86));
+      foam+=k*smoothstep(1.,.2,d/(.4+.6*rings[i].z))+.55*k*k*exp(-g*g*60.);
+    }
+    n=normalize(vec3(-tilt.x,1.,-tilt.y));
+    // White water breaks up into bubbles.
+    if(foam>0.){
+      vec2 b=vPos.xz*7.;
+      float froth=noise(b+time*.8)*.55+noise(b*2.3-time)*.45;
+      foam=smoothstep(.55,.85,froth+.5*min(foam,1.)-.2)*min(foam*2.,1.);
+    }
+    albedo=mix(albedo*.3,vec3(.55,.64,.66),foam*.9);rough=mix(.06,.6,foam);
+    glow+=(skyColor*.9+sunColor*.05)*max(crest,0.)*.5;albedo*=1.-.6*clamp(-crest,0.,1.);
+    calm=1.-foam-min(dot(tilt,tilt)*2.,.45);
   }else if(vKind==BLOOD){
     alpha=1.-vFx.w;
     float clot=noise(uv*9.);
@@ -364,6 +390,6 @@ void main(){
     c+=vec3(.12,1.9,1.3)*beam*(.75+.25*sin((vPos.x+vPos.z)*2.-time*5.));
   }
   // The scenery leaves a note in alpha: how much of a mirror it is. See wet.frag.
-  if(gloss>0.)alpha=1.-(vKind==WATER?.8*step(.8,axis.y):gleam);
+  if(gloss>0.)alpha=1.-(vKind==WATER?.8*step(.8,axis.y)*max(calm,0.):gleam);
   outColor=vec4(clamp(c,0.,80.),alpha);
 }

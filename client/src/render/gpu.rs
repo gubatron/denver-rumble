@@ -366,6 +366,8 @@ pub(super) struct View<'a> {
     pub focus: f32,
     /// Everything this close to that plane is sharp, however far the camera is zoomed in.
     pub deep: f32,
+    /// Waves on open water: x, z, radius and strength. At most 24.
+    pub rings: &'a [[f32; 4]],
     /// A single figure up close: sharp everywhere, with finer shadows.
     pub studio: bool,
 }
@@ -556,6 +558,10 @@ impl Gpu {
             }
             g.uniform4fv_with_f32_array(p.at("lightAt"), &at);
             g.uniform3fv_with_f32_array(p.at("lightColor"), &color);
+        }
+        g.uniform1i(p.at("ringCount"), v.rings.len() as i32);
+        if !v.rings.is_empty() {
+            g.uniform4fv_with_f32_array(p.at("rings"), v.rings.as_flattened());
         }
         g.uniform2f(p.at("zone"), v.zone.0, v.zone.1);
         g.uniform1f(p.at("cutaway"), f32::from(u8::from(v.cutaway)));
@@ -855,6 +861,7 @@ fn sun_view_keeps_the_screen_inside_the_shadow_map() {
             lights: &[],
             focus: 0.,
             deep: 0.,
+            rings: &[],
             studio: false,
         };
         let m = sun_view(&v);

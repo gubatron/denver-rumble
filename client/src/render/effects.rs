@@ -79,7 +79,7 @@ pub(super) fn shot(
     }
 }
 /// A particle drawn out from `a` to `b`: a flying spark, or a tongue of fire.
-fn streak(puffs: &mut Mesh, a: Pt, b: Pt, wide: f32, strength: f32, kind: f32) {
+pub(super) fn streak(puffs: &mut Mesh, a: Pt, b: Pt, wide: f32, strength: f32, kind: f32) {
     // Towards the camera, as in the shaders.
     const EYE: Pt = [-0.3936, 0.755, 0.5248];
     let d: Pt = std::array::from_fn(|i| b[i] - a[i]);

@@ -130,7 +130,10 @@ impl Surface {
 
 const BURSTS: usize = 128;
 const DROPS: usize = 420;
-const LINES: usize = 1400;
+/// Rings on the surface that the shader can draw at once.
+const RINGS: usize = 24;
+const SPRAY: f32 = 32.;
+const DROP: f32 = 40.;
 
 #[derive(Default)]
 pub(super) struct Water {
@@ -139,6 +142,8 @@ pub(super) struct Water {
     bursts: std::collections::VecDeque<Burst>,
     tick: u32,
     now: f32,
+    /// x, z, radius and strength of the newest waves, for the water's shader.
+    pub rings: Vec<[f32; 4]>,
 }
 #[derive(Default)]
 struct Foot {
@@ -187,13 +192,13 @@ impl Water {
     }
     pub(super) fn draw(
         &mut self,
-        m: &mut Mesh,
         puffs: &mut Mesh,
         s: &State,
         sub: f32,
         id: u32,
         visible: impl Fn(V, f32) -> bool,
     ) {
+        self.rings.clear();
         if self.map.cells.is_empty() {
             return;
         }
@@ -208,10 +213,9 @@ impl Water {
         self.bursts.retain(|b| now - b.born < b.life() * HZ as f32);
         let mut ink = Ink {
             map: &self.map,
-            m,
             puffs,
             drops: DROPS,
-            lines: LINES,
+            rings: &mut self.rings,
         };
         let mut emit = |b: Burst| {
             if self.bursts.len() == BURSTS {
@@ -303,9 +307,6 @@ impl Water {
             } else {
                 f.idle = now + HZ as f32 * 0.8;
                 let run = ((f.speed - 6.4) / 3.1).clamp(0., 1.);
-                if run > 0. {
-                    ink.wake(p.p, y, f.dir, run, bulk)
-                }
                 if (f.stride / step) as i32 == foot {
                     continue;
                 }
@@ -334,7 +335,7 @@ impl Water {
         }
         for b in self.bursts.iter().rev() {
             if visible(b.p, 6.) {
-                ink.draw(b, (now - b.born) / HZ as f32)
+                ink.draw(b, (now - b.born).max(0.) / HZ as f32)
             }
         }
     }
@@ -342,98 +343,78 @@ impl Water {
 
 struct Ink<'a> {
     map: &'a Surface,
-    m: &'a mut Mesh,
     puffs: &'a mut Mesh,
     drops: usize,
-    lines: usize,
+    rings: &'a mut Vec<[f32; 4]>,
 }
 impl Ink<'_> {
-    fn line(&mut self, a: V, b: V, y: f32, w: f32, light: f32) {
-        if self.lines == 0
-            || w < 0.003
-            || self.map.water(a) != Some(y)
-            || self.map.water(b) != Some(y)
-        {
-            return;
-        }
-        self.lines -= 1;
-        self.m.tri(
-            pt(a, y + 0.065),
-            pt(b, y + 0.065),
-            pt((a + b) * 0.5 + (b - a).unit().rot(PI * 0.5) * w, y + 0.073),
-            0xc2f9ff,
-            light,
-        );
-    }
-    fn wake(&mut self, p: V, y: f32, dir: V, run: f32, size: f32) {
-        for side in [-1., 1.] {
-            let across = V(-dir.1, dir.0) * side;
-            let point =
-                |u: f32| p + (across * (0.21 + 0.86 * u.sqrt()) - dir * (2.45 * u)) * size.sqrt();
-            for j in 0..8 {
-                let u = j as f32 / 8.;
-                self.line(
-                    point(u),
-                    point(u + 0.13),
-                    y,
-                    0.104 * run * (1. - u),
-                    1.6 - u * 0.7,
-                );
-            }
+    fn spray(&mut self, p: V, y: f32, r: f32, strength: f32) {
+        let start = self.puffs.0.len();
+        puff(self.puffs, p, y, r, strength);
+        for v in self.puffs.0[start..].chunks_exact_mut(6) {
+            v[3] += SPRAY
         }
     }
     fn draw(&mut self, b: &Burst, age: f32) {
         let u = age / b.life();
-        let seed = b.p.0 * 3.71 + b.p.1 * 6.13 + b.born % 37.;
         let blast = b.kind == Kind::Blast;
         let idle = b.kind == Kind::Idle;
         let heavy = blast || b.kind == Kind::Fall;
-        let n = if heavy { 32 } else { 16 };
-        let power = if idle {
-            0.035
-        } else if heavy {
-            0.145
-        } else {
-            0.084
-        };
-        for ring in 0..if heavy { 3 } else { 1 } {
-            let v = u - ring as f32 * 0.13;
-            if v < 0. || self.lines == 0 {
-                break;
-            }
-            let r = (0.12 + 1.24 * (2. * v - v * v)) * b.size;
-            let mut edge = V(1., 0.).rot(seed);
-            let turn = TAU / n as f32;
-            for i in 0..n {
-                let next = edge.rot(turn);
-                let glint = 0.5 + 0.5 * (seed + i as f32 * 1.7 + u * 3.).sin();
-                self.line(
-                    b.p + edge * r,
-                    b.p + next * r,
-                    b.y,
-                    power * (1. - u) * (0.45 + glint),
-                    0.68 + (1. - u) * (0.42 + glint * 0.66),
-                );
-                edge = next;
-            }
+        // Rings run ahead of the splash. The surface itself bends in the shader.
+        if self.rings.len() < RINGS {
+            let power = match b.kind {
+                Kind::Idle => 0.16,
+                Kind::Bullet => 0.5,
+                Kind::Step => 0.75,
+                Kind::Fall | Kind::Blast => 1.1,
+            };
+            let r = 0.1 + (2. * u - u * u) * 1.5 * b.size.sqrt() * if heavy { 1.6 } else { 1. };
+            self.rings.push([b.p.0, b.p.1, r, power * (1. - u)]);
         }
         if idle || self.drops == 0 {
             return;
         }
-        let count = if blast { 76 } else { (11. * b.size) as usize };
+        let seed = b.p.0 * 3.71 + b.p.1 * 6.13 + b.born % 37.;
         let mut random = seed.to_bits();
         let mut rand = || {
             random = random.wrapping_mul(1664525).wrapping_add(1013904223);
             (random >> 8) as f32 / 16777216.
         };
+        let root = b.size.sqrt();
+        // A crown of spray opens around the foot and falls back.
+        let crown = if heavy { 0.7 } else { 0.42 } * root;
+        if age < crown {
+            let v = age / crown;
+            let n = if blast { 16 } else { 7 };
+            for i in 0..n {
+                let out = V(1., 0.).rot((i as f32 + rand() * 0.6) * TAU / n as f32);
+                // Most of it is thrown the way the runner goes.
+                let lean = 0.65 + 0.45 * out.dot(b.dir);
+                let tall = (0.55 + 0.6 * rand()) * lean * if blast { 3.4 } else { 1. };
+                let at = b.p + out * ((0.16 + 0.55 * v) * root * lean) + b.dir * (0.45 * v);
+                if self.drops == 0 || self.map.water(at) != Some(b.y) {
+                    continue;
+                }
+                self.drops -= 1;
+                let h = b.y + 0.06 + 4. * v * (1. - v) * tall * 0.62 * root;
+                let r = (0.17 + 0.25 * v) * root * if blast { 1.9 } else { 1. };
+                self.spray(
+                    at,
+                    h,
+                    r,
+                    if blast { 0.7 } else { 1.5 } * (1. - v) * (v * 9.).min(1.),
+                );
+            }
+        }
+        let count = if blast { 60 } else { (15. * b.size) as usize };
         for i in 0..count.min(self.drops) {
             let radial = V(1., 0.).rot(i as f32 * 2.4 + seed + rand() * 0.4);
             let column = blast && i % 3 != 0;
             let speed = if column { 0.24 } else { 1. };
-            let drift = (radial * (1.2 + rand() * 1.65) * speed + b.dir * 1.65) * b.size.sqrt();
-            let flight = (0.24 + rand() * 0.23) * b.size.sqrt() * if column { 1.52 } else { 1. };
+            let drift = (radial * (0.9 + rand() * 1.5) * speed + b.dir * 1.65) * root;
+            let flight = (0.24 + rand() * 0.25) * root * if column { 1.52 } else { 1. };
             let t = age - rand() * 0.042;
-            let w = (0.021 + rand() * 0.028) * b.size.sqrt();
+            let w = (0.022 + rand() * 0.03) * root;
             if t < 0. || t > flight {
                 continue;
             }
@@ -441,25 +422,18 @@ impl Ink<'_> {
             if self.map.water(at) != Some(b.y) {
                 continue;
             }
-            // A parabola through both contacts. Its previous position
-            // stretches the drop along the direction of travel.
-            let h = b.y + 0.08 + 11. * t * (flight - t);
-            let tail = (0.017 + 0.018 * b.size).min(t);
-            let a = pt(at - drift * tail, h - 11. * tail * (flight - 2. * t + tail));
-            let across = V(0.8, 0.6) * (w * (1. - 0.4 * t / flight));
-            // A wet facet for the reflection, a fine bright lip, and soft spray.
-            let l = pt(at - across, h);
-            let r = pt(at + across, h);
-            self.m.tri(a, l, r, 0xc2f9ff, 1.6);
-            self.m
-                .glow(|m| m.tri(a, r, pt(at + across * 0.62, h + 0.012), 0xcffaff, 0.78));
-            puff(self.puffs, at, h, w * 2.1, 0.26);
+            // A parabola through both contacts. The drop stretches along its path.
+            let h = |t: f32| b.y + 0.06 + 11. * t * (flight - t);
+            let tail = (0.012 + 0.008 * root).min(t) + 0.002;
+            effects::streak(
+                self.puffs,
+                pt(at - drift * tail, h(t - tail)),
+                pt(at + drift * 0.006, h(t + 0.006)),
+                w,
+                0.95,
+                DROP,
+            );
             self.drops -= 1;
-            if t < 0.16 {
-                let q = b.p + radial * ((0.1 + t * 1.9) * b.size);
-                let d = V(-radial.1, radial.0) * (0.11 * b.size);
-                self.line(q - d, q + d, b.y, 0.16 * (1. - t / 0.16), 1.85);
-            }
         }
     }
 }
@@ -561,10 +535,15 @@ mod tests {
         }
     }
     fn frame(w: &mut Water, s: &State) -> (usize, usize) {
-        let (mut m, mut mist) = (Mesh::default(), Mesh::default());
-        w.draw(&mut m, &mut mist, s, 0., 1, |_, _| true);
-        assert!(m.0.iter().chain(&mist.0).all(|v| v.is_finite()));
-        (m.0.len() / 18, mist.0.len() / 36)
+        let mut mist = Mesh::default();
+        w.draw(&mut mist, s, 0., 1, |_, _| true);
+        assert!(
+            mist.0
+                .iter()
+                .chain(w.rings.as_flattened())
+                .all(|v| v.is_finite())
+        );
+        (w.rings.len(), mist.0.len() / 36)
     }
     #[test]
     fn fifty_runners_are_bounded() {
@@ -576,8 +555,8 @@ mod tests {
             for p in &mut s.players {
                 p.p.0 += if tick % 14 < 7 { 0.32 } else { -0.32 }
             }
-            let (triangles, drops) = frame(&mut w, &s);
-            assert!(w.bursts.len() <= BURSTS && drops <= DROPS && triangles <= LINES + 2 * DROPS);
+            let (rings, drops) = frame(&mut w, &s);
+            assert!(w.bursts.len() <= BURSTS && drops <= DROPS && rings <= RINGS);
             peak = peak.max(drops);
         }
         assert_eq!(peak, DROPS);
@@ -613,13 +592,13 @@ mod tests {
             for b in &mut s.shots {
                 b.time -= 2
             }
-            let (triangles, drops) = frame(&mut w, &s);
-            assert_eq!(frame(&mut w, &s), (triangles, drops));
+            let (rings, drops) = frame(&mut w, &s);
+            assert_eq!(frame(&mut w, &s), (rings, drops));
             if wet {
                 assert_eq!(w.bursts.len(), 4);
-                assert!(triangles > 0 && drops > 0);
+                assert!(rings > 0 && drops > 0);
             } else {
-                assert_eq!((triangles, drops), (0, 0));
+                assert_eq!((rings, drops), (0, 0));
                 s.shots.clear();
                 s.players[0].dead = 0;
                 for _ in 0..60 {
