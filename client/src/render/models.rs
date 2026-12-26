@@ -569,8 +569,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
             root: torso,
             head,
             body,
-            size,
-            dir: p.dir,
+
             t,
             hurt: act.hurt > 0.3,
         };
@@ -738,8 +737,7 @@ pub(super) struct Kit<'a> {
     pub root: Pose,
     pub head: Pose,
     pub body: Pose,
-    size: f32,
-    dir: V,
+
     /// Seconds, in the same steps as the animation.
     pub t: f32,
     hurt: bool,
@@ -747,18 +745,8 @@ pub(super) struct Kit<'a> {
 impl Kit<'_> {
     /// A box that is `box_` deep, wide and high, centered on `at`.
     pub fn block(&mut self, pose: Pose, at: Pt, box_: Pt, k: u32) {
-        let q = self.root.of(pose).point(at);
         let k = if self.hurt { 0xffffff } else { k };
-        self.m.oriented(
-            q,
-            [
-                box_[0] * self.size,
-                box_[2] * self.size,
-                box_[1] * self.size,
-            ],
-            k,
-            self.dir,
-        );
+        stages::slab(self.m, &self.root.of(pose), at, box_, k);
     }
     pub fn head(&mut self, at: Pt, box_: Pt, k: u32) {
         self.block(self.head, at, box_, k);

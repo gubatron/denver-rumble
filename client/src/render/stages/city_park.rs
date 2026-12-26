@@ -1,4 +1,4 @@
-use super::super::comrade::{fist, slab};
+use super::super::comrade::fist;
 use super::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 pub(super) const SHOW: Show = Show {

@@ -1,4 +1,3 @@
-use super::comrade::slab;
 use super::*;
 use std::f32::consts::TAU;
 pub(super) const SHOW: Show = Show {

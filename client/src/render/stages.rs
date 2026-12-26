@@ -143,3 +143,98 @@ pub(super) fn attack(
         (look.blow)(m, puffs, b, u, t);
     }
 }
+
+/// Keep glow and the white damage pulse independent of the casting's material.
+fn cast(m: &mut Mesh, p: &Pose, model: Model, at: Pt, size: Pt, k: u32) {
+    if m.2 == Finish::Glow && model != Model::EMBER {
+        return comrade::slab(m, p, at, size, k);
+    }
+    if size.iter().any(|v| v.abs() < 0.00001) {
+        return;
+    }
+    let mut q = *p;
+    q.o = p.point(at);
+    q.x = p.x.map(|v| v * size[0]);
+    q.y = p.y.map(|v| v * size[1]);
+    q.z = p.z.map(|v| v * size[2]);
+    m.model(
+        model,
+        q,
+        Look {
+            hurt: if k == 0xffffff { 1. } else { 0. },
+            ..Look::of(k)
+        },
+    );
+}
+
+pub(super) fn slab(m: &mut Mesh, p: &Pose, at: Pt, size: Pt, k: u32) {
+    cast(m, p, Model::PANEL, at, size, k);
+}
+fn oval(m: &mut Mesh, p: &Pose, at: Pt, size: Pt, k: u32) {
+    cast(
+        m,
+        p,
+        if m.2 == Finish::Glow {
+            Model::EMBER
+        } else {
+            Model::OVAL
+        },
+        at,
+        size,
+        k,
+    );
+}
+fn tailor(m: &mut Mesh, p: &Pose, at: Pt, size: Pt, k: u32) {
+    cast(m, p, Model::TAILORED, at, size, k);
+}
+
+#[test]
+fn boss_triangles() {
+    let atelier = clay::Atelier::new(heroes::CLAY);
+    let mut counts = [None; heroes::CLAYS];
+    for level in Level::ALL
+        .into_iter()
+        .chain([Level::Underground, Level::Capitol])
+    {
+        let mut peak = 0;
+        for slot in 0..=16 {
+            for (load, hp, t) in [(0, 100, 0.), (10, 10, 0.8), (30, 50, 1.6)] {
+                let p = Player {
+                    role: Role::Boss(level),
+                    id: slot as u32 + 1,
+                    dir: V(1., 0.),
+                    hp,
+                    max: 100,
+                    moving: true,
+                    slot,
+                    load,
+                    ..Default::default()
+                };
+                let mut m = Mesh::default();
+                let act = Act {
+                    t,
+                    ..Default::default()
+                };
+                if !(show(level).figure)(&mut m, &mut Mesh::default(), &p, &act) {
+                    models::operator(&mut m, &p, &models::Gait::default(), act);
+                }
+                let mut n = m.0.len() / 18;
+                for i in m.1 {
+                    assert!(i.data.iter().all(|v| v.is_finite()));
+                    n += if i.clay == 0 {
+                        models::range(i.model).1 as usize / 3
+                    } else {
+                        let j = i.clay as usize - 1;
+                        *counts[j].get_or_insert_with(|| {
+                            let (hero, part, detail) = heroes::unclay(j);
+                            atelier.part(hero, part, detail).len() / 60
+                        })
+                    };
+                }
+                peak = peak.max(n);
+            }
+        }
+        println!("{level:?} {peak}");
+        assert!((1..12000).contains(&peak), "{level:?} {peak}");
+    }
+}

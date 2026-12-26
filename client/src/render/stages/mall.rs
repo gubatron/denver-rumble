@@ -1,6 +1,6 @@
 use super::larimer::{fallen, spike, text};
 use super::*;
-use comrade::{fist, slab};
+use comrade::fist;
 use std::f32::consts::{FRAC_PI_2, TAU};
 pub(super) const SHOW: Show = Show {
     tint: |_| 0x23305c,

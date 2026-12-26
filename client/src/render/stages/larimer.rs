@@ -1,5 +1,5 @@
 use super::*;
-use comrade::{fist, slab};
+use comrade::fist;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_3, TAU};
 pub(super) const SHOW: Show = Show {
     tint: |_| 0x23202a,

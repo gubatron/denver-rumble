@@ -1,4 +1,3 @@
-use super::comrade::slab;
 use super::folk::{Folk, Stance, body, fallen, zombie};
 use super::larimer::text;
 use super::*;
@@ -511,8 +510,12 @@ fn a_full_horde_stays_cheap_to_draw() {
         let mut m = Mesh::default();
         assert!(figure(&mut m, &mut Mesh::default(), &p, &act));
         m.0.len() / 18
+            + m.1
+                .iter()
+                .map(|i| models::range(i.model).1 as usize / 3)
+                .sum::<usize>()
     };
     let horde: usize = (0..45).map(|id| of(Role::Minion(Level::Capitol), id)).sum();
     assert!(horde < 45 * 700, "{horde} triangles");
-    assert!(of(Role::Boss(Level::Capitol), 1) < 2000);
+    assert!(of(Role::Boss(Level::Capitol), 1) < 12000);
 }

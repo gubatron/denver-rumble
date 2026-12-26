@@ -1,4 +1,4 @@
-use super::comrade::{fist, print, slab};
+use super::comrade::{fist, print};
 use super::folk::{folder, lady};
 use super::*;
 use crate::render::denver::lettering;

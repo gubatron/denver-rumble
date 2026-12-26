@@ -1,4 +1,3 @@
-use super::super::comrade::slab;
 use super::super::models::Pose;
 use super::*;
 use std::f32::consts::{PI, TAU};
@@ -72,25 +71,7 @@ pub(super) fn tube(m: &mut Mesh, p: &Pose, a: Pt, b: Pt, wide: (f32, f32), k: u3
 }
 /// A rough ball around `at`, in the space of `p`.
 pub(super) fn ball(m: &mut Mesh, p: &Pose, at: Pt, r: Pt, k: u32) {
-    let spot = |i: usize, j: usize| {
-        let (s, c) = (i as f32 * PI / 5.).sin_cos();
-        let (y, x) = (j as f32 * TAU / 8.).sin_cos();
-        p.point([at[0] + r[0] * s * x, at[1] + r[1] * s * y, at[2] + r[2] * c])
-    };
-    for i in 0..5 {
-        for j in 0..8 {
-            m.quad(
-                [
-                    spot(i, j),
-                    spot(i, j + 1),
-                    spot(i + 1, j + 1),
-                    spot(i + 1, j),
-                ],
-                k,
-                1.,
-            );
-        }
-    }
+    oval(m, p, at, r.map(|x| 2. * x), k);
 }
 /// A round plate that faces forward, `x` ahead of `p`.
 fn disc(m: &mut Mesh, p: &Pose, x: f32, (y, z): (f32, f32), (w, h): (f32, f32), k: u32) {

@@ -1,4 +1,4 @@
-use super::super::comrade::{fist, slab};
+use super::super::comrade::fist;
 use super::city_park::{dizzy, fallen, pipe};
 use super::*;
 use std::f32::consts::{FRAC_PI_2, TAU};

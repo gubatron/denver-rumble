@@ -1,5 +1,5 @@
 use super::*;
-use crate::render::comrade::{fist, slab};
+use crate::render::comrade::fist;
 use crate::render::denver::lettering;
 pub(super) const SHOW: Show = Show {
     figure,

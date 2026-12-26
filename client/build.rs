@@ -74,6 +74,8 @@ fn smooth(faces: &[[Point; 3]], color: [u8; 4], out: &mut Vec<Vertex>) {
 }
 #[path = "assets/move_parts.rs"]
 mod move_parts;
+#[path = "assets/stage_parts.rs"]
+mod stage_parts;
 fn main() {
     println!("cargo:rerun-if-changed=assets/move_parts.rs");
     let mut groups = BTreeMap::<String, Vec<Vertex>>::new();
@@ -117,6 +119,8 @@ fn main() {
             smooth(&faces, color, groups.entry(group).or_default());
         }
     }
+    println!("cargo:rerun-if-changed=assets/stage_parts.rs");
+    stage_parts::bake(&mut groups);
     move_parts::bake(&mut groups);
     let mut names = String::from(
         "#[allow(clippy::upper_case_acronyms)]\n#[derive(Clone, Copy, PartialEq, Eq, Debug)]\npub enum Model {",

@@ -1,4 +1,4 @@
-use super::super::comrade::{fist, slab};
+use super::super::comrade::fist;
 use super::super::models::Pose;
 use super::meow_wolf::{ball, pieces, tube};
 use super::*;

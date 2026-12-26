@@ -1,5 +1,5 @@
 use super::*;
-use crate::render::comrade::{fist, print, slab};
+use crate::render::comrade::{fist, print};
 use std::f32::consts::{PI, TAU};
 pub(super) const SHOW: Show = Show {
     figure,

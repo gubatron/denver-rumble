@@ -1,5 +1,5 @@
 use super::*;
-use crate::render::comrade::{fist, slab};
+use crate::render::comrade::fist;
 pub(super) const SHOW: Show = Show {
     tint: |role| match role {
         Role::Elite(_) => 0x231f2b,
@@ -43,21 +43,7 @@ fn stretched(p: Pose, by: Pt) -> Pose {
 }
 /// A round lump at `at`, `r` in each direction.
 fn ball(m: &mut Mesh, p: &Pose, at: Pt, r: Pt, k: u32) {
-    const N: usize = 9;
-    const ROWS: usize = 5;
-    let v = |i: usize, j: usize| {
-        let (a, b) = (i as f32 * TAU / N as f32, j as f32 * TAU / 2. / ROWS as f32);
-        p.point([
-            at[0] + r[0] * b.sin() * a.cos(),
-            at[1] + r[1] * b.sin() * a.sin(),
-            at[2] + r[2] * b.cos(),
-        ])
-    };
-    for i in 0..N {
-        for j in 0..ROWS {
-            m.quad([v(i, j), v(i + 1, j), v(i + 1, j + 1), v(i, j + 1)], k, 1.);
-        }
-    }
+    oval(m, p, at, r.map(|x| 2. * x), k);
 }
 /// A tube of dough from `a` to `b`.
 fn limb(m: &mut Mesh, p: &Pose, a: Pt, b: Pt, r: f32, k: u32) {

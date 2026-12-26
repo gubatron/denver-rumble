@@ -1,5 +1,4 @@
 use super::*;
-use crate::render::comrade::slab;
 use crate::render::denver::lettering;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 pub(super) const SHOW: Show = Show {
@@ -48,16 +47,7 @@ pub(super) fn tube(m: &mut Mesh, p: &Pose, a: Pt, b: Pt, ra: f32, rb: f32, k: u3
 }
 /// A ball with its own radius along each axis of `p`.
 pub(super) fn ball(m: &mut Mesh, p: &Pose, at: Pt, r: Pt, k: u32) {
-    let v = |i: usize, j: usize| {
-        let (s, c) = (i as f32 * PI / 6.).sin_cos();
-        let (t, u) = (j as f32 * TAU / 10.).sin_cos();
-        p.point([at[0] + r[0] * s * u, at[1] + r[1] * s * t, at[2] + r[2] * c])
-    };
-    for i in 0..6 {
-        for j in 0..10 {
-            m.quad([v(i, j), v(i, j + 1), v(i + 1, j + 1), v(i + 1, j)], k, 1.);
-        }
-    }
+    oval(m, p, at, r.map(|x| 2. * x), k);
 }
 /// A five-pointed star on an upright surface at `x`.
 fn star(m: &mut Mesh, p: &Pose, at: Pt, size: f32, k: u32) {

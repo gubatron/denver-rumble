@@ -1,6 +1,6 @@
 use super::art_museum::{STAR, rod};
 use super::*;
-use crate::render::comrade::{print, slab};
+use crate::render::comrade::print;
 use crate::render::denver::lettering;
 use std::f32::consts::{PI, TAU};
 pub(super) const SHOW: Show = Show {

@@ -1,4 +1,3 @@
-use super::super::comrade::slab;
 use super::*;
 use std::f32::consts::{PI, TAU};
 pub(super) const SHOW: Show = Show {
@@ -295,8 +294,8 @@ thread_local! {
 impl Skin {
     /// One quad for every grid edge that crosses the hide.
     fn carve() -> Self {
-        const STEP: f32 = 0.15;
-        const N: [usize; 3] = [47, 69, 23];
+        const STEP: f32 = 0.18;
+        const N: [usize; 3] = [40, 58, 20];
         let corner = |i: usize, j: usize, k: usize| {
             [
                 -2.3 + i as f32 * STEP,

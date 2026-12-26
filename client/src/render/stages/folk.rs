@@ -1,5 +1,4 @@
 // People of the street: zombies at the Capitol, and Colfax after midnight.
-use super::comrade::slab;
 use super::*;
 use std::f32::consts::PI;
 
@@ -37,29 +36,35 @@ pub(super) struct Joints {
 }
 /// A body 1.9 high. Clothes and props go on the joints it returns.
 pub(super) fn body(m: &mut Mesh, root: &Pose, f: Folk, s: Stance, white: bool) -> Joints {
+    dressed(m, root, f, s, white, false)
+}
+fn dressed(m: &mut Mesh, root: &Pose, f: Folk, s: Stance, white: bool, crowd: bool) -> Joints {
+    let cheap = |m: &mut Mesh, p: &Pose, at, size, k| cast(m, p, Model::WALKER, at, size, k);
+    let tailor: fn(&mut Mesh, &Pose, Pt, Pt, u32) = if crowd { cheap } else { tailor };
+    let oval: fn(&mut Mesh, &Pose, Pt, Pt, u32) = if crowd { cheap } else { oval };
     let paint = |k: u32| if white { 0xffffff } else { k };
     for side in [-1., 1.] {
         let hip = root.of(Pose::at(0., side * 0.13, 0.92).pitch(-0.6 * s.step * side));
-        slab(m, &hip, [0., 0., -0.2], [0.21, 0.2, 0.46], paint(f.legs));
+        tailor(m, &hip, [0., 0., -0.2], [0.24, 0.25, 0.50], paint(f.legs));
         let knee = hip.of(Pose::at(0., 0., -0.42).pitch(0.25 + 0.3 * (s.step * side).max(0.)));
-        slab(m, &knee, [0., 0., -0.18], [0.17, 0.17, 0.42], paint(f.legs));
+        tailor(m, &knee, [0., 0., -0.18], [0.20, 0.21, 0.46], paint(f.legs));
         let shoe = [0.07, 0., -0.42];
-        slab(m, &knee, shoe, [0.34, 0.18, 0.13], paint(f.shoes));
+        oval(m, &knee, shoe, [0.34, 0.18, 0.13], paint(f.shoes));
     }
     let torso = root.of(Pose::at(0., 0., 0.9).pitch(s.bend));
-    slab(m, &torso, [0., 0., 0.03], [0.27, 0.42, 0.2], paint(f.legs));
-    slab(m, &torso, [0., 0., 0.24], [0.27, 0.42, 0.3], paint(f.top));
-    slab(m, &torso, [0., 0., 0.5], [0.31, 0.54, 0.3], paint(f.top));
-    slab(m, &torso, [0., 0., 0.67], [0.15, 0.17, 0.12], paint(f.skin));
+    tailor(m, &torso, [0., 0., 0.03], [0.27, 0.42, 0.2], paint(f.legs));
+    tailor(m, &torso, [0., 0., 0.24], [0.32, 0.53, 0.36], paint(f.top));
+    tailor(m, &torso, [0., 0., 0.5], [0.35, 0.63, 0.36], paint(f.top));
+    tailor(m, &torso, [0., 0., 0.67], [0.15, 0.17, 0.12], paint(f.skin));
     let head = torso.of(Pose::at(0.03, 0., 0.7).pitch(s.nod));
-    slab(
+    oval(
         m,
         &head,
         [0.02, 0., 0.18],
         [0.31, 0.29, 0.34],
         paint(f.skin),
     );
-    slab(
+    oval(
         m,
         &head,
         [0.19, 0., 0.15],
@@ -69,10 +74,22 @@ pub(super) fn body(m: &mut Mesh, root: &Pose, f: Folk, s: Stance, white: bool) -
     let hands = [1., -1.].map(|side: f32| {
         let (turn, tip) = s.arms[usize::from(side < 0.)];
         let up = torso.of(Pose::at(0., side * 0.33, 0.58).yaw(turn * side).pitch(tip));
-        slab(m, &up, [0.17, 0., 0.], [0.42, 0.16, 0.16], paint(f.top));
+        tailor(
+            m,
+            &up.of(Pose::at(0.17, 0., 0.).pitch(-1.57)),
+            [0.; 3],
+            [0.19, 0.20, 0.44],
+            paint(f.top),
+        );
         let low = up.of(Pose::at(0.36, 0., 0.).pitch(-0.22));
-        slab(m, &low, [0.15, 0., 0.], [0.36, 0.13, 0.13], paint(f.top));
-        slab(m, &low, [0.38, 0., 0.], [0.16, 0.12, 0.08], paint(f.skin));
+        tailor(
+            m,
+            &low.of(Pose::at(0.15, 0., 0.).pitch(-1.57)),
+            [0.; 3],
+            [0.16, 0.16, 0.38],
+            paint(f.top),
+        );
+        oval(m, &low, [0.38, 0., 0.], [0.16, 0.12, 0.08], paint(f.skin));
         low.of(Pose::at(0.4, 0., 0.))
     });
     Joints { torso, head, hands }
@@ -122,7 +139,8 @@ pub(super) fn zombie(m: &mut Mesh, p: &Player, act: &Act, kind: usize) {
         arms,
         step,
     };
-    let j = body(m, &root, f, s, white);
+    use comrade::slab;
+    let j = dressed(m, &root, f, s, white, true);
     // Torn hem and a hole at the ribs.
     for i in 0..4 {
         let y = -0.17 + 0.115 * i as f32;
@@ -239,6 +257,7 @@ pub(super) fn zombie(m: &mut Mesh, p: &Player, act: &Act, kind: usize) {
 }
 /// A shopping cart with everything in it, `1.2` long, centered on `p`.
 pub(super) fn cart(m: &mut Mesh, p: &Pose, id: usize, white: bool) {
+    use comrade::slab;
     let paint = |k: u32| if white { 0xffffff } else { k };
     const WIRE: u32 = 0xa8b0b8;
     slab(m, p, [0., 0., 0.42], [0.95, 0.56, 0.05], paint(WIRE));
