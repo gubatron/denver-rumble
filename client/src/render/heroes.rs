@@ -243,6 +243,7 @@ pub(super) fn pose(m: &mut Mesh, star: &Star, wh: V, t: f32) -> (View<'static>, 
         exposure: 0.56,
         wet: 0.,
         lamps: 0.,
+        haze: 0.,
         tints: [[0.98, 1.0, 1.05], [1.03, 1.0, 0.96]],
     };
     let view = View {

@@ -56,6 +56,7 @@ pub(super) fn env() -> Env {
         exposure: 1.15,
         wet: 0.95,
         lamps: 2.1,
+        haze: 0.,
         tints: [[0.98, 0.98, 1.08], [1.06, 1.0, 0.93]],
     }
 }

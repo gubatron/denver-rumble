@@ -46,6 +46,28 @@ vec3 specular(vec3 l,vec3 n,float rough,vec3 f0){
   vec3 f=f0+(1.-f0)*pow(1.-max(dot(EYE,h),0.),5.);
   return min(a2/(PI*d*d)*f/(4.*(nl*(1.-k)+k)*(nv*(1.-k)+k)),vec3(14.))*nl;
 }
+// Tilts a normal by a height in units of the world, without needing coordinates.
+vec3 carve(vec3 n,float h){
+  vec3 sx=dFdx(vPos),sy=dFdy(vPos);
+  vec3 a=cross(sy,n),b=cross(n,sx);
+  float det=dot(sx,a);
+  vec3 slope=sign(det)*(dFdx(h)*a+dFdy(h)*b);
+  float steep=length(slope)/(abs(det)+1e-9);
+  return normalize(n-slope/(abs(det)+1e-9)*min(1.,1.6/(steep+1e-4)));
+}
+// Distance to the joints of uneven slabs, and a number for each slab.
+vec2 slabs(vec2 p){
+  vec2 i=floor(p),f=fract(p);
+  float a=9.,b=9.,id=0.;
+  for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){
+    vec2 g=vec2(x,y);
+    float k=hash(i+g);
+    vec2 q=g+.5+.38*vec2(k-.5,hash(i+g+41.)-.5)*2.-f;
+    float d=max(abs(q.x),abs(q.y))*.65+length(q)*.35;
+    if(d<a){b=a;a=d;id=k;}else if(d<b)b=d;
+  }
+  return vec2(b-a,id);
+}
 void main(){
   if(vCut.z>0. && cutaway>0.){
     // Screen-door cutaway keeps depth correct through stacked roads and vehicles.
@@ -64,6 +86,7 @@ void main(){
   float rough=.7,metal=0.,sheen=0.,bump=0.,alpha=1.;
   float ground=vPos.y<.12&&axis.y>.8?1.:0.;
   float grain=0.,broad=0.;
+  float tall=0.; // height of the carving, in units of the world
   bool scenery=vKind==0||vKind>=STONE&&vKind<=WATER;
   if(scenery||vKind==WOOD){grain=noise(uv*17.);broad=fbm(uv*.55);}
   if(vKind==0||vKind==STONE){
@@ -71,7 +94,25 @@ void main(){
     albedo*=.93+.12*hash(floor(uv*24.));
     // Dirt gathers low on walls and in broad stains on the ground.
     if(axis.y<.5)albedo*=mix(.62,1.,smoothstep(0.,1.1,vPos.y+broad*.6-.2));
-    rough=.62+.25*grain;bump=.10;
+    float pits=noise(uv*6.5),chips=noise(uv*23.);
+    tall=.030*pits+.010*chips+.05*broad;
+    float vein=abs(noise(uv*.9+.4*noise(uv*4.))-.5);
+    float split=smoothstep(.0,.028,vein+.03*noise(uv*11.));
+    float old=smoothstep(.42,.62,fbm(uv*.21+17.));
+    tall-=.05*(1.-split)*old;
+    albedo*=mix(1.,mix(.35,1.,split),old);
+    if(ground>0.){
+      // Worn paving under the paint.
+      vec2 slab=slabs(uv*.62);
+      float joint=smoothstep(.0,.055,slab.x-.02*pits);
+      tall+=.055*joint+.02*slab.y;
+      albedo*=mix(.42,1.,joint)*(.84+.3*slab.y);
+    }else if(axis.y<.5){
+      // Rain draws soot down the walls.
+      float streak=noise(vec2(uv.x*5.,uv.y*.45))*.6+noise(vec2(uv.x*17.,uv.y*.8))*.4;
+      albedo*=mix(1.,.45,smoothstep(.48,.8,streak));
+    }
+    rough=.58+.3*grain;
   }else if(vKind==PAINT){
     float wear=noise(o.xz*9.+o.y*7.);
     albedo*=.88+.17*wear;
@@ -82,28 +123,36 @@ void main(){
       float chip=smoothstep(5.,13.,turn*(.35+1.1*noise(o.xz*26.+o.y*19.)));
       albedo=mix(albedo,vec3(.50,.49,.47),chip*.85);
       metal=.25+.75*chip;rough=mix(rough,.3,chip);
-      bump=.028;
+      // Dents, scratches and soot in the corners.
+      float dent=noise(o.xz*13.+o.y*11.),scar=smoothstep(.49,.5,noise(vec2(o.x*7.+o.y*40.,o.z*34.)));
+      tall=.012*dent-.004*scar;
+      albedo*=.55+.6*dent;
+      metal=max(metal,.55);rough=mix(rough,.36+.25*dent,.6);
     }
   }else if(vKind==GLOW){
     glow=albedo*GLOW_LEVEL;rough=.35;
   }else if(vKind==POLYMER){
     rough=.46;bump=.03;
   }else if(vKind==CLOTH){
-    // Pressed clay: matte, slightly lumpy, with traces of fingerprints.
+    // Boiled leather and coarse cloth: creased, stained, a little greasy.
     float lump=noise(o.xz*11.+o.y*9.);
-    vec2 w=uv*7.+noise(uv*5.)*1.5;
-    float print=sin(length(fract(w)-.5)*46.)*smoothstep(.5,.2,length(fract(w)-.5));
-    albedo*=.84+.26*lump+.05*print;
-    n=normalize(n+EYE*print*.05);
-    rough=.74;sheen=.35;bump=.09;
+    float crease=abs(noise(o.xz*7.+vec2(o.y*13.,-o.y*5.)+.8*lump)-.5);
+    float fold=smoothstep(.0,.13,crease);
+    float weave=sin((o.x+o.z)*140.)*sin(o.y*140.);
+    tall=.016*fold+.008*lump+.0012*weave;
+    albedo*=(.52+.6*lump)*mix(.45,1.,fold);
+    rough=.5+.3*lump;sheen=.2;
   }else if(vKind==METAL){
     float brushed=noise(vec2(o.x+o.z,o.y)*vec2(6.,90.));
-    rough=.26+.2*brushed;metal=1.;
+    float pit=noise(o.xz*31.+o.y*27.),rust=smoothstep(.52,.8,noise(o.xz*6.+o.y*8.)*.7+pit*.3);
+    tall=.007*pit;
+    albedo=mix(albedo*(.7+.4*brushed),vec3(.13,.055,.025),rust*.6);
+    rough=mix(.24+.22*brushed,.75,rust);metal=1.-.7*rust;
   }else if(vKind==VISOR){
     rough=.06;metal=.0;albedo*=.6;
   }else if(vKind==WOOD){
     float ring=noise(uv*vec2(3.,34.)+broad*3.);
-    albedo*=.62+.55*ring;rough=.55+.2*ring;bump=.06;
+    albedo*=.38+.7*ring;rough=.5+.25*ring;tall=.02*ring+.015*grain;
   }else if(vKind==LEAF){
     // Model-railway foliage: clumps of dyed foam.
     float leaf=noise(o.xz*11.+o.y*8.)*.45+noise(o.zy*27.+o.x*19.)*.55;
@@ -120,9 +169,9 @@ void main(){
       float id=hash(floor(b));
       albedo*=.66+.55*id;
       albedo=mix(albedo,vec3(.36,.31,.27),joint*.75);
-      n=normalize(n+vec3(0.,(fract(b.y)-.5)*.16*joint,0.));
+      tall=.045*(1.-joint)*(1.-smoothstep(.5,1.1,w*4.))+.02*id;
     }
-    albedo*=.8+.35*broad;rough=.82;bump=.08;
+    albedo*=.55+.6*broad;rough=.78;tall+=.018*grain;
   }else if(vKind==GRASS){
     float blades=noise(vec2(uv.x*31.,uv.y*11.)+broad*4.)*.55+noise(uv.yx*vec2(37.,14.))*.45;
     albedo*=(.42+.95*blades)*(.72+.5*broad);
@@ -135,14 +184,16 @@ void main(){
     float pit=fbm(uv*2.7);
     albedo*=mix(1.,.62+.62*strata,axis.y<.7?1.:.25)*(.6+.72*pit);
     albedo=mix(vec3(dot(albedo,vec3(.3,.6,.1))),albedo,.8);
-    rough=.88;bump=.32;
+    tall=.16*pit+.05*strata*step(axis.y,.7)+.03*noise(uv*9.);
+    rough=.8;
   }else if(vKind==ASPHALT){
     float chip=hash(floor(uv*34.));
     albedo*=(.74+.3*broad)*(.78+.42*chip*grain);
     float crack=abs(noise(uv*.7+.35*noise(uv*6.))-.5)+.05*noise(uv*9.);
     float worn=smoothstep(.5,.72,fbm(uv*.13+21.));
     albedo*=mix(1.,mix(.55,1.,smoothstep(.022,.045,crack)),worn);
-    rough=.8;bump=.12;
+    tall=.02*chip*grain+.03*broad-.05*worn*(1.-smoothstep(.0,.05,crack));
+    rough=.74;
   }else if(vKind==WINDOW){
     // Rooms behind the panes: some lit, with blinds and furniture shapes.
     vec2 room=floor(uv*vec2(.42,.36)+.13);
@@ -167,7 +218,10 @@ void main(){
     float pore=noise(o.xz*95.+o.y*83.);
     albedo*=.95+.07*pore+.05*noise(o.xz*9.+o.y*11.);
     n=normalize(n+(vec3(pore,noise(o.zy*95.),noise(o.xy*97.))-.5)*.05);
-    rough=.44+.1*pore;
+    // Dirt and old scars.
+    float dirt=fbm(o.xz*5.+o.y*6.);
+    albedo*=mix(.55,1.05,smoothstep(.3,.62,dirt));
+    rough=.4+.2*pore;
   }else if(vKind==HAIR){
     float strand=noise(vec2(o.x*18.+o.y*14.,o.z*26.)+noise(o.xz*9.)*3.)*.4+noise(vec2(o.z*130.+o.y*30.,o.x*130.-o.y*40.))*.6;
     albedo*=.62+.68*strand;
@@ -178,8 +232,9 @@ void main(){
   }else if(vKind==GLOSS){
     // Sprayed plastic with a few scuffs.
     float scuff=smoothstep(.62,.8,noise(o.xz*31.+o.y*47.));
-    albedo*=.93+.09*noise(o.xz*9.+o.y*7.)-.1*scuff;
-    rough=.3+.25*scuff;
+    float worn=noise(o.xz*9.+o.y*7.);
+    albedo*=.6+.45*worn-.1*scuff;tall=.006*worn;
+    rough=.34+.3*scuff+.15*worn;
   }else if(vKind==WET){
     rough=.16;
   }else if(vKind==CAPE){
@@ -188,6 +243,10 @@ void main(){
     albedo*=.88+.1*sin(w.x)*sin(w.y)+.12*noise(o.zy*7.);
     rough=.6;sheen=.0;
   }
+  // Nothing here has been washed for years.
+  float plain=dot(albedo,vec3(.3,.58,.12));
+  if(vKind!=GLOW&&vKind!=BLOOD)albedo=mix(vec3(plain),albedo,figure?.88:.74)*(figure?1.:.86);
+  if(tall!=0.)n=carve(n,tall);
   if(bump>0.)n=normalize(n+(vec3(noise(uv*8.+2.),noise(uv*8.+31.),noise(uv*8.+57.))-.5)*bump*2.);
   // Standing water after rain: dark, flat and glossy.
   if(ground>0. && wet>0. && (vKind==0||vKind==STONE||vKind==ASPHALT||vKind==BRICK||vKind==PAINT)){
@@ -239,7 +298,7 @@ void main(){
     c+=power*(diffuse*max(dot(n,l)*.85+.15,0.)/PI+specular(l,n,max(rough,.12),f0));
   }
   // A cool edge separates fighters from the ground at any hour.
-  if(vFx.z>0.)c+=vFx.z*pow(1.-nv,3.)*(skyColor*1.4+sunColor*.12)*(.35+.65*max(n.y,0.));
+  if(vFx.z>0.)c+=vFx.z*pow(1.-nv,2.6)*(skyColor*3.4+sunColor*.2)*(.35+.65*max(n.y,0.));
   c+=glow;
   if(zone.x>0.){
     vec2 edge=abs(vPos.xz)-zone;

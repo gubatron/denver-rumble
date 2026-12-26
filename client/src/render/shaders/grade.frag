@@ -9,17 +9,21 @@ void main(){
   vec3 c=texture(image,uv).rgb;
   vec4 soft=texture(blurred,uv);
   c=mix(c,soft.rgb,smoothstep(.04,.3,soft.a));
-  c+=texture(bloom,uv).rgb*.055;
+  // Crisp edges: the lens is sharp now, so bring out cracks and rivets.
+  vec2 px=1./vec2(textureSize(image,0));
+  vec3 near=.25*(texture(image,uv+vec2(px.x,0.)).rgb+texture(image,uv-vec2(px.x,0.)).rgb+texture(image,uv+vec2(0.,px.y)).rgb+texture(image,uv-vec2(0.,px.y)).rgb);
+  c=max(c+clamp(c-near,-.25,.25)*.45,0.);
+  c+=texture(bloom,uv).rgb*.05;
   vec2 d=uv-.5;
-  c*=exposure*(1.-dot(d,d)*.55);
+  c*=.82*exposure*(1.-smoothstep(.12,.62,dot(d,d))*.62);
   // Very bright colors drift to white, as they do on film.
   float peak=max(c.r,max(c.g,c.b));
   c=mix(c,vec3(peak),smoothstep(1.4,9.,peak)*.55);
   c=pow(film(c),vec3(1./2.2));
   float l=dot(c,vec3(.25,.65,.1));
   c*=mix(shadowsTint,lightsTint,smoothstep(.1,.75,l));
-  c=mix(vec3(l),c,1.2);
-  c=mix(c,c*c*(3.-2.*c),.42);
+  c=mix(vec3(l),c,mix(.86,1.12,smoothstep(.08,.6,l)));
+  c=mix(c,c*c*(3.-2.*c),.5);
   c+=(fract(52.98*fract(dot(gl_FragCoord.xy+fract(time)*60.,vec2(.0671,.00584))))-.5)*.014;
   outColor=vec4(c,1.);
 }

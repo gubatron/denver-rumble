@@ -11,5 +11,5 @@ void main(){
     sum+=k*texture(occlusion,q).r;w+=k;
   }
   float ao=sum/max(w,1e-4);
-  outColor=vec4(mix(vec3(.05,.055,.09),vec3(1.),ao),1.);
+  outColor=vec4(mix(vec3(.018,.02,.035),vec3(1.),ao*ao*(1.6-.6*ao)),1.);
 }

@@ -28,5 +28,5 @@ void main(){
     float m=length(d);
     sum+=max(0.,dot(n,d)/(m+1e-4)-.12)*smoothstep(2.4,.2,m/size);
   }
-  outColor=vec4(clamp(1.-sum/14.*2.5,0.,1.),0.,0.,1.);
+  outColor=vec4(clamp(1.-sum/14.*2.9,0.,1.),0.,0.,1.);
 }

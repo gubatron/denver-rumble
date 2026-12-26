@@ -1,5 +1,9 @@
 use super::*;
 
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0., 1.);
+    x * x * (3. - 2. * x)
+}
 /// Unit vector from x, height and z.
 pub(super) fn toward(x: f32, y: f32, z: f32) -> Pt {
     let l = (x * x + y * y + z * z).sqrt();
@@ -22,9 +26,32 @@ pub(super) struct Env {
     /// Strength of street lamps and signs.
     pub lamps: f32,
     pub tints: [Pt; 2],
+    /// How thick the mist on the ground is.
+    pub haze: f32,
 }
 impl Env {
     pub fn of(level: Level) -> Self {
+        Self::day(level).grim()
+    }
+    /// The same hour in a darker world: a pale sun, cold shadows and lamps that matter.
+    fn grim(self) -> Self {
+        let luma = |c: Pt| c[0] * 0.3 + c[1] * 0.58 + c[2] * 0.12;
+        // By day the light has further to fall than at night.
+        let day = smooth((luma(self.sun_color) - 1.8) / 3.2);
+        let fade = |c: Pt, keep: f32, k: f32| c.map(|x| (luma(c) + (x - luma(c)) * keep) * k);
+        let sun = fade(self.sun_color, 0.8, 0.86 - 0.22 * day);
+        let sky = fade(self.sky, 0.72, 0.62 - 0.14 * day);
+        Self {
+            sun_color: sun,
+            sky: [sky[0] * 0.92, sky[1], sky[2] * 1.08],
+            ground: fade(self.ground, 0.7, 0.5),
+            lamps: (self.lamps * 1.45).max(0.9),
+            tints: [[0.90, 0.98, 1.10].map(|x: f32| x * 0.98), [1.05, 1.0, 0.92]],
+            haze: 1.,
+            ..self
+        }
+    }
+    fn day(level: Level) -> Self {
         if let Some(a) = arena(level) {
             return (a.env)();
         }
@@ -39,6 +66,7 @@ impl Env {
                 exposure: 0.60,
                 wet: 0.85,
                 lamps: 0.8,
+                haze: 0.,
                 tints: [[0.95, 1.0, 1.08], [1.04, 1.0, 0.95]],
             },
             // Blue hour outside the station, lamps lit.
@@ -51,6 +79,7 @@ impl Env {
                 exposure: 0.92,
                 wet: 1.,
                 lamps: 2.3,
+                haze: 0.,
                 tints: [[0.94, 0.99, 1.12], [1.05, 1.0, 0.94]],
             },
             // First pitch, a clear evening.
@@ -63,6 +92,7 @@ impl Env {
                 exposure: 0.55,
                 wet: 0.,
                 lamps: 0.6,
+                haze: 0.,
                 tints: [[0.97, 1.0, 1.06], [1.04, 1.0, 0.95]],
             },
             // Sunset on the sandstone.
@@ -75,6 +105,7 @@ impl Env {
                 exposure: 0.62,
                 wet: 0.,
                 lamps: 1.4,
+                haze: 0.,
                 tints: [[0.97, 0.97, 1.10], [1.06, 1.0, 0.93]],
             },
             // Night, neon and wet asphalt.
@@ -87,6 +118,7 @@ impl Env {
                 exposure: 1.0,
                 wet: 1.,
                 lamps: 1.5,
+                haze: 0.,
                 tints: [[1.0, 0.95, 1.12], [1.02, 0.99, 1.02]],
             },
             // Mid-morning in the park.
@@ -99,6 +131,7 @@ impl Env {
                 exposure: 0.56,
                 wet: 0.,
                 lamps: 0.,
+                haze: 0.,
                 tints: [[0.97, 1.0, 1.05], [1.03, 1.0, 0.94]],
             },
             _ => unreachable!(),

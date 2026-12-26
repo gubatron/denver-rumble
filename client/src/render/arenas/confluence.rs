@@ -50,6 +50,7 @@ fn env() -> Env {
         exposure: 0.54,
         wet: 0.,
         lamps: 0.,
+        haze: 0.,
         tints: [[0.96, 1.0, 1.06], [1.04, 1.0, 0.94]],
     }
 }

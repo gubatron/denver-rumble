@@ -162,6 +162,35 @@ pub(super) fn burning(puffs: &mut Mesh, p: &Player, t: f32) {
         );
     }
 }
+/// Embers rise and ash falls everywhere. Each speck belongs to a place in the world, so
+/// that they stay behind when the camera moves on.
+pub(super) fn motes(puffs: &mut Mesh, cam: V, span: V, t: f32) {
+    const FIELD: f32 = 44.;
+    const COUNT: usize = 90;
+    let wrap = |x: f32, c: f32| c + (x - c + FIELD / 2.).rem_euclid(FIELD) - FIELD / 2.;
+    for i in 0..COUNT {
+        let n = i as f32;
+        let pace = 0.5 + (n * 0.713).fract();
+        let ember = i % 3 != 0;
+        let life = (t * 0.11 * pace + n * 0.618).fract();
+        let sway = V((t * pace + n).sin(), (t * 0.8 * pace + n * 2.).cos()) * 0.5;
+        let drift = V(t * 0.5 * pace, t * -0.3);
+        let q = V((n * 17.31) % FIELD, (n * 29.77) % FIELD) + drift + sway;
+        let q = V(wrap(q.0, cam.0), wrap(q.1, cam.1));
+        let y = if ember { life } else { 1. - life } * 6.;
+        let at = screen(q - cam, y);
+        if at.0.abs() > span.0 * 0.5 || at.1.abs() > span.1 * 0.5 {
+            continue;
+        }
+        let show = (life * 8.).min((1. - life) * 3.).min(1.);
+        if ember {
+            let flicker = 0.6 + 0.4 * (t * 9. * pace + n * 5.).sin();
+            particle(puffs, q, y, 0.055, 0.5 * show * flicker, SPARK);
+        } else {
+            puff(puffs, q, y, 0.05, 0.5 * show);
+        }
+    }
+}
 /// Blood that pumps from a severed limb or neck.
 pub(super) fn gore(puffs: &mut Mesh, p: &Player, cut: usize, sub_tick: f32) {
     let age = (RESPAWN as f32 - p.dead as f32 + sub_tick) / HZ as f32;

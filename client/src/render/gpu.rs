@@ -112,6 +112,7 @@ struct Screen {
     resolve: WebGlFramebuffer,
     depth: WebGlTexture,
     occlusion: Target,
+    fog: Target,
     /// Fighters in flat color, to draw outlines from.
     mask: Target,
     soft: Target,
@@ -158,6 +159,7 @@ impl Screen {
             resolve,
             depth,
             occlusion: Target::new(g, Gl::RGBA8, w / 2, h / 2),
+            fog: Target::new(g, hdr, w / 4, h / 4),
             mask,
             soft: Target::new(g, hdr, w / 2, h / 2),
             bloom: (1..=BLOOM)
@@ -166,9 +168,15 @@ impl Screen {
         }
     }
     fn free(&self, g: &Gl) {
-        for t in [&self.scene, &self.occlusion, &self.mask, &self.soft]
-            .into_iter()
-            .chain(&self.bloom)
+        for t in [
+            &self.scene,
+            &self.occlusion,
+            &self.fog,
+            &self.mask,
+            &self.soft,
+        ]
+        .into_iter()
+        .chain(&self.bloom)
         {
             t.free(g);
         }
@@ -368,6 +376,8 @@ pub(super) struct Gpu {
     puff: Program,
     occlusion: Program,
     shade: Program,
+    fog: Program,
+    veil: Program,
     focus: Program,
     down: Program,
     up: Program,
@@ -456,6 +466,13 @@ impl Gpu {
             ),
             occlusion: screen(shader!("occlusion.frag")),
             shade: screen(shader!("shade.frag")),
+            fog: Program::new(
+                &g,
+                "precision highp sampler2DShadow;\n",
+                &[shader!("screen.vert")],
+                &[common, shader!("fog.frag")],
+            ),
+            veil: screen(shader!("veil.frag")),
             focus: screen(shader!("focus.frag")),
             down: screen(shader!("down.frag")),
             up: screen(shader!("up.frag")),
@@ -672,8 +689,24 @@ impl Gpu {
         let p = &self.outline;
         g.use_program(Some(&p.0));
         self.image(p, 0, "mask", &s.mask.image);
-        g.uniform1f(p.at("width"), (s.size.1 as f32 / 420.).clamp(1.5, 5.));
+        g.uniform1f(p.at("width"), (s.size.1 as f32 / 620.).clamp(1.2, 3.6));
         self.fill();
+        if self.full && !v.studio {
+            s.fog.bind(&g);
+            g.disable(Gl::BLEND);
+            self.lit(&self.fog, v, &sun);
+            g.uniform1f(self.fog.at("haze"), v.env.haze);
+            g.active_texture(Gl::TEXTURE0);
+            g.bind_texture(Gl::TEXTURE_2D, Some(&self.sun_map));
+            self.image(&self.fog, 1, "depth", &s.depth);
+            self.fill();
+            s.scene.bind(&g);
+            g.enable(Gl::BLEND);
+            g.blend_func(Gl::ONE, Gl::SRC_ALPHA);
+            g.use_program(Some(&self.veil.0));
+            self.image(&self.veil, 0, "image", &s.fog.image);
+            self.fill();
+        }
         if self.puffs.2 > 0 {
             g.enable(Gl::BLEND);
             g.blend_func(Gl::ONE, Gl::ONE_MINUS_SRC_ALPHA);
@@ -693,7 +726,7 @@ impl Gpu {
         g.uniform1f(
             p.at("radius"),
             if self.full && !v.studio {
-                s.size.1 as f32 * 0.0125
+                s.size.1 as f32 * 0.0045
             } else {
                 0.
             },
