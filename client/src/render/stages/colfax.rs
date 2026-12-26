@@ -169,6 +169,26 @@ fn cabinet(m: &mut Mesh, b: &Pose, p: &Player, t: f32, angry: bool, white: bool)
     slab(m, b, [-0.12, 0., 1.4], [1.3, 2.5, 2.8], paint(RED));
     slab(m, b, [-0.12, 0., 2.84], [1.42, 2.62, 0.16], paint(0xf1ead8));
     slab(m, b, [-0.12, 0., 0.02], [1.42, 2.62, 0.18], paint(INK));
+    for side in [-1., 1.] {
+        let brace = b.of(Pose::at(0.362, side * 1.174, 1.396).yaw(0.79 * side));
+        cast(
+            m,
+            &brace,
+            Model::BILLET,
+            [0.; 3],
+            [0.141, 0.201, 2.78],
+            paint(0x525960),
+        );
+        for i in 0..9 {
+            oval(
+                m,
+                &brace,
+                [0.073, 0., i as f32 * 0.298 - 1.19],
+                [0.079; 3],
+                paint(0xda9854),
+            );
+        }
+    }
     // The demand of the hour, sprayed on both sides and the back.
     for s in [-1., 1.] {
         let side = b.of(Pose::at(-0.12, 0., 0.).yaw(s * FRAC_PI_2));
@@ -274,6 +294,29 @@ fn neck_up(m: &mut Mesh, puffs: &mut Mesh, b: &Pose, p: &Player, t: f32, angry: 
             let q = V(eye.o[0], eye.o[2]) + p.dir * 0.4;
             particle(puffs, q, eye.o[1], 0.9, 0.15, SPARK);
         }
+    }
+    // The meter counts down in lashes of oxidized brass.
+    for i in 0..16 {
+        let tick = eye.roll(i as f32 * std::f32::consts::TAU / 16.);
+        cast(
+            m,
+            &tick,
+            Model::BILLET,
+            [0.098, 0., 0.584],
+            [0.137, 0.076, 0.17],
+            paint(if i % 4 == 0 { 0xd3994b } else { 0x65513c }),
+        );
+    }
+    for s in [-1., 1.] {
+        let brow = eye.of(Pose::at(0.115, s * 0.308, 0.536).roll(0.39 * s));
+        cast(
+            m,
+            &brow,
+            Model::BILLET,
+            [0.; 3],
+            [0.244, 0.743, 0.164],
+            paint(0x402328),
+        );
     }
     // Time expired, front and back.
     for x in [0.5, -0.5] {

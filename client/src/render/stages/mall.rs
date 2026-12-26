@@ -265,8 +265,46 @@ fn face(m: &mut Mesh, body: &Pose, act: &Act, p: &Player) {
     let jaw = body.of(Pose::at(3.1, 0., 0.95).pitch(gape));
     slab(m, &jaw, [0.55, 0., -0.12], [1.5, 2.85, 0.34], paint(STEEL));
     slab(m, &jaw, [1.32, 0., -0.12], [0.1, 2.5, 0.2], paint(GILT));
+    for s in [-1., 1.] {
+        let cheek = body.of(Pose::at(3.35, s * 1.27, 1.104).yaw(s * 1.57));
+        for (z, w, k) in [
+            (0., 0.83, WINE),
+            (0.131, 0.673, STEEL),
+            (0.193, 0.462, INK),
+            (0.244, 0.215, GILT),
+        ] {
+            oval(m, &cheek, [z, 0., 0.], [0.196, w, w], paint(k));
+        }
+        for i in 0..6 {
+            let fin = body.of(Pose::at(4., s * (0.48 + i as f32 * 0.133), 2.09).roll(0.23 * s));
+            cast(
+                m,
+                &fin,
+                Model::BILLET,
+                [0.; 3],
+                [0.072, 0.068, 0.394],
+                paint(0x4d3430),
+            );
+        }
+    }
     // The tongue is a red carpet.
-    slab(m, &jaw, [0.6, 0., 0.12], [1.2, 1., 0.12], 0xff4a5e);
+    oval(
+        m,
+        &jaw,
+        [0.61, 0., 0.12],
+        [1.4, 1.036, 0.21],
+        paint(0xb52137),
+    );
+    for i in 0..7 {
+        let u = i as f32;
+        oval(
+            m,
+            &jaw,
+            [0.279 + 0.121 * u, 0., 0.211],
+            [0.072, 0.65 - 0.044 * u, 0.034],
+            paint(0x671524),
+        );
+    }
     for i in 0..6 {
         let y = i as f32 * 0.48 - 1.2;
         spike(m, body, [3.95, y, 1.7], 0.21, [4., y, 1.12], TOOTH);
@@ -286,7 +324,7 @@ fn face(m: &mut Mesh, body: &Pose, act: &Act, p: &Player) {
             1.
         };
         let eye = body.of(Pose::at(3.25, s * 0.78, 3.72).grow(bulge));
-        slab(m, &eye, [-0.12, 0., 0.], [0.7, 1.24, 1.2], paint(WINE));
+        oval(m, &eye, [-0.12, 0., 0.], [0.7, 1.24, 1.2], paint(WINE));
         disc(m, &eye, 0.26, 0.62, 0.8, paint(STEEL));
         m.glow(|m| {
             let k = if doing(REV) || p.moving {
@@ -306,6 +344,10 @@ fn face(m: &mut Mesh, body: &Pose, act: &Act, p: &Player) {
         let look = (t * 0.9).sin() * 0.1;
         let pupil = eye.of(Pose::at(0., look - s * 0.1, -0.04));
         disc(m, &pupil, 0.34, 0.2, 1., INK);
+        for i in 0..10 {
+            let rim = eye.roll(i as f32 * std::f32::consts::TAU / 10.);
+            oval(m, &rim, [0.285, 0., 0.571], [0.082; 3], paint(GILT));
+        }
         let brow = eye.of(Pose::at(0.3, 0., 0.46).roll(s * 0.42));
         slab(m, &brow, [0., 0., 0.], [0.34, 1.32, 0.26], paint(INK));
         // Mirrors stick out like ears.
