@@ -53,7 +53,12 @@ pub(super) fn wear(m: &mut Mesh, who: &Player, part: Model, p: &Pose, act: &Act,
             let eye = eye(n);
             for s in [1., -1.] {
                 let at = p.of(Pose::at(eye.0[0], eye.0[1] * s, eye.0[2]));
-                put("EYE", at.yaw(star.eyes.0).pitch(star.eyes.1).grow(eye.1));
+                put(
+                    "EYE",
+                    at.yaw(star.eyes.0 * 0.57)
+                        .pitch(star.eyes.1 * 0.55)
+                        .grow(eye.1),
+                );
                 if star.blink > 0. {
                     let shut = at.pitch(-1.5 * (1. - star.blink)).grow(eye.1 * 1.07);
                     put("LID", shut);
@@ -205,7 +210,7 @@ fn hall(m: &mut Mesh, star: &Star, span: V) {
             .yaw((odd - 0.5) * 0.13)
             .pitch((odd * 7.).fract() * 0.12 - 0.06);
             let k =
-                [0x4a4740, 0x565149, 0x3f3d39, 0x4e4a45][(i * 7 + j * 3).rem_euclid(4) as usize];
+                [0x211f20, 0x272526, 0x19191d, 0x242125][(i * 7 + j * 3).rem_euclid(4) as usize];
             slab(m, &block, [0.; 3], [0.3, wide * 0.975, high * 0.955], k);
         }
     }
@@ -364,7 +369,7 @@ pub(super) fn lamps(star: &Star, view: &View, t: f32) -> [Light; 5] {
             std::array::from_fn(|i| stand[i] + p[i]),
             5.,
             0xff8a35,
-            15. * flicker,
+            8. * flicker,
         )
     };
     [
@@ -372,7 +377,7 @@ pub(super) fn lamps(star: &Star, view: &View, t: f32) -> [Light; 5] {
         torch(1),
         lamp(seen(1.9, 1.1, -1.2), 7., warm, 15.),
         lamp(seen(-2., 0.6, -1.2), 7., cool, 13.),
-        lamp(seen(1.3, 0.1, 2.4), 7., 0xffe6d0, 9.),
+        lamp(seen(1.3, 0.1, 2.4), 7., 0xf0e3da, 4.),
     ]
 }
 /// A chainsaw nobody should be able to lift. `gun` points along the blade.
