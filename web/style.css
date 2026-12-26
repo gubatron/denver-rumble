@@ -367,3 +367,19 @@ html:not(.touch) .radar{width:clamp(180px,21vw,calc(330px*var(--big)))}
 .touch .life{width:110px}
 .touch .score{padding:3px 10px;gap:10px}
 }
+/* Campaign bearings. The container measures safe bounds in viewport coordinates. */
+#bearings{position:fixed;inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);pointer-events:none}
+.bearing{position:fixed;top:0;left:0;width:0;height:0;opacity:0;color:#ffd52b}
+.bearing svg,.bearing div,.bearing span,.bearing b{position:absolute}
+.bearing svg{width:26px;height:26px;left:-13px;top:-13px;z-index:1;filter:drop-shadow(0 1px 2px #0009)}
+.bearing.gold-pin svg{width:19px;height:19px;left:-9.5px;top:-18px}
+.bearing div{inset:-20px;background:#08111ef2;border:1px solid currentColor;border-radius:50%;box-shadow:0 0 0 2px #08111e}
+.bearing span{inset:-14px;filter:drop-shadow(0 0 1px #000) drop-shadow(0 1px 1px #000)}
+.bearing span:before{content:"";position:absolute;left:21px;width:24px;height:12px;background:currentColor;clip-path:polygon(50% 0,100% 100%,50% 70%,0 100%)}
+.bearing b{top:19px;left:0;right:0;display:flex;justify-content:center;height:14px;overflow:hidden;color:white;font:bold 12px/14px Arial,sans-serif}
+.bearing i{white-space:pre;font-style:normal}
+.bearing.hostile{color:#ff5143}
+.hostile svg{opacity:0}.hostile b{top:12px}
+#map.expanded{z-index:5;background:#07121e80}
+#map.expanded .radar{width:min(92vw,106vh);top:50%;left:50%;transform:translate(-50%,-50%);opacity:1}
+@media(prefers-reduced-motion:no-preference){#objectives{animation:glint 1.4s ease-in-out infinite alternate}@keyframes glint{to{opacity:.78}}}

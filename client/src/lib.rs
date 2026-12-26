@@ -1,4 +1,5 @@
 mod ending;
+mod guide;
 mod music;
 mod pick;
 mod record;
@@ -828,6 +829,7 @@ struct Client {
     charted: Option<(Level, bool, usize)>,
     walls: Vec<Cover>,
     touch: touch::Touch,
+    guide: guide::Guide,
     /// Words on the jet button.
     lift: &'static str,
     master: Option<DynamicsCompressorNode>,
@@ -1220,6 +1222,10 @@ impl Client {
             // A tap anywhere closes the standings.
         } else {
             let at = V(e.client_x() as f32, e.client_y() as f32);
+            if self.s.coop.is_some() && guide::on_radar(at) {
+                self.touch.map = Some(e.pointer_id());
+                return;
+            }
             self.touch
                 .press(e.pointer_id(), at, at.0 < self.wh.0 * 0.5, now());
         }
@@ -1687,6 +1693,9 @@ impl Client {
         if w < 1. || h < 1. {
             return;
         }
+        if self.id != 0 && self.s.coop.is_some() {
+            self.guide.layout.measure(&self.s);
+        }
         // Keep DOM text at native resolution. Adapt only the 3D framebuffer.
         let dt = t - self.prev_frame;
         self.prev_frame = t;
@@ -1887,6 +1896,7 @@ impl Client {
             self.last_camp = panel;
         }
         self.show_meter(me);
+        self.bearings(&s, me, view, span, t);
         let Some(p) = me else { return };
         let gone = s.wrecks.iter().filter(|w| w.gone()).count();
         let chart_of = Some((s.level, s.hill, gone));
@@ -1905,7 +1915,7 @@ impl Client {
                 html(
                     "map",
                     &format!(
-                        "<svg class=radar viewBox='-43 -33 86 66'><g transform='matrix(.8 -.453 .6 .604 0 0)'>{}</g><g id=blips></g></svg>",
+                        "<svg class=radar viewBox='-43 -33 86 66'><g transform='matrix(.8 -.453 .6 .604 0 0)'>{}</g><g id=blips></g><g id=objectives></g><g id=heading></g></svg>",
                         chart(&s)
                     ),
                 );
@@ -1963,6 +1973,7 @@ impl Client {
             for z in &s.players {
                 if z.dead > 0
                     || z.id == focus
+                    || z.role.is_target()
                     || z.team != p.team && s.coop.is_none() && (z.p - p.p).len() > 12.
                 {
                     continue;
@@ -1983,6 +1994,9 @@ impl Client {
                     if z.down > 0 { "white" } else { "#0b151c" }
                 );
             }
+            html("blips", &radar);
+            html("objectives", &guide::stars(&s));
+            radar.clear();
             // Your arrow goes last so that nothing covers it.
             let q = screen(p.p * (1. / scale), 0.);
             let f = screen(p.dir, 0.).unit();
@@ -1993,7 +2007,7 @@ impl Client {
                 q.1,
                 f.0.atan2(-f.1).to_degrees()
             );
-            html("blips", &radar);
+            html("heading", &radar);
         }
         let delta = (self.mouse - self.wh * 0.5) * (1. / span);
         el("reticle").set_class_name(
@@ -3077,6 +3091,7 @@ pub fn start() -> Result<(), JsValue> {
     {
         a.borrow_mut().fingers(true);
     }
+    bind(&el("speech"), "animationend", |_| html("speech", ""));
     // Runs before the page reacts to the same press.
     for id in [
         "pad", "hud", "rack", "special", "jet", "menu", "closer", "wider", "home", "manual",

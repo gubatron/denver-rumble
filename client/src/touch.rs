@@ -54,6 +54,7 @@ pub struct Touch {
     pub walk: Stick,
     pub aim: Stick,
     pub jet: bool,
+    pub map: Option<i32>,
     /// Two fingers on one side of the screen, zooming.
     pinch: Option<[(i32, V); 2]>,
     /// Where the right stick pointed when it let something go.
@@ -93,6 +94,9 @@ impl Touch {
         1.
     }
     pub fn lift(&mut self, finger: i32, slot: u8, now: f32) {
+        if self.map == Some(finger) {
+            self.map = None;
+        }
         if self.pinch.is_some_and(|t| t.iter().any(|p| p.0 == finger)) {
             self.pinch = None;
         }
@@ -109,6 +113,7 @@ impl Touch {
         }
     }
     pub fn release(&mut self) {
+        self.map = None;
         self.walk = Stick::default();
         self.aim = Stick::default();
         self.jet = false;
@@ -224,6 +229,21 @@ mod tests {
     fn push(t: &mut Touch, way: V, far: f32) {
         t.press(7, V(600., 200.), false, 0.);
         t.drag(7, V(600., 200.) + screen(way, 0.).unit() * (50. * far), 50.);
+    }
+    #[test]
+    fn lifting_the_map_finger_leaves_the_aiming_thumb_alone() {
+        let mut t = Touch {
+            map: Some(3),
+            ..Default::default()
+        };
+        t.press(7, V(600., 200.), false, 0.);
+        t.lift(3, 2, 0.1);
+        assert_eq!(t.map, None);
+        assert_eq!(t.aim.finger, Some(7));
+        assert!(!t.waiting());
+        t.map = Some(9);
+        t.release();
+        assert_eq!(t.map, None);
     }
     #[test]
     fn thumbs_ignore_what_cannot_be_hurt() {
