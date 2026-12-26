@@ -1,5 +1,5 @@
 use super::*;
-use crate::render::denver::lettering;
+use crate::render::denver::{lettering, painted};
 use crate::render::light::{light, toward};
 /// Late on East Colfax. Scenery is written in a wall's own frame: a point on the
 /// ground, the way the wall reads from left to right, then along, up and out.
@@ -1262,6 +1262,65 @@ pub(super) fn south(m: &mut Mesh) {
         models::tree(m, q + V(5.2, -1.), 1.3 + 0.3 * (i as f32).sin());
     }
 }
+/// Flat ground from corner to corner, with its top at `y`.
+pub(super) fn slab(m: &mut Mesh, a: V, b: V, y: f32, k: u32) {
+    m.quad(
+        [pt(a, y), pt(V(b.0, a.1), y), pt(b, y), pt(V(a.0, b.1), y)],
+        k,
+        1.,
+    );
+}
+/// The avenue from `a` to `b`: two bus lanes in the middle, and one lane each way for
+/// everybody else. `red` tells how far from the middle the lane is marked.
+pub(super) fn busway(m: &mut Mesh, a: f32, b: f32, red: &[f32]) {
+    const WHITE: u32 = 0xd2d0c0;
+    let along = |m: &mut Mesh, z: f32, w: f32, k: u32| m.line(V(a, z), V(b, z), 0.015, w, k);
+    // Pale concrete, with joints.
+    slab(m, V(a, -8.2), V(b, -3.), 0.006, 0x77746e);
+    for i in 1..((b - a) / 2.5) as i32 {
+        let x = a + i as f32 * 2.5;
+        m.line(V(x, -8.2), V(x, -3.), 0.009, 0.05, 0x56534e);
+    }
+    along(m, -5.6, 0.12, WHITE);
+    along(m, -2.9, 0.12, WHITE);
+    along(m, -0.6, 0.12, WHITE);
+    for z in [-8.35, -8.65] {
+        along(m, z, 0.13, 0xd8a030);
+    }
+    // Hatching between the bus lanes and the cars, beside the stations.
+    for i in 0..((b - a) / 1.8) as i32 {
+        let x = a + i as f32 * 1.8;
+        m.line(V(x, -0.7), V(x + 1.5, -2.8), 0.012, 0.13, WHITE);
+    }
+    // Where people used to park.
+    along(m, 3.9, 0.12, WHITE);
+    for i in 0..((b - a) / 3.) as i32 {
+        let x = a + i as f32 * 3.;
+        m.line(V(x, 5.8), V(x + 1.6, 4.), 0.012, 0.13, WHITE);
+    }
+    let flat = |m: &mut Mesh, x: f32, z: f32, text: &str, size: f32| {
+        painted(
+            m,
+            [x, 0.02, z],
+            [1., 0., 0.],
+            [0., 0., 1.],
+            text,
+            size,
+            WHITE,
+        );
+    };
+    for (n, &x) in red.iter().enumerate() {
+        for s in [-1., 1.] {
+            let x = s * x;
+            if !(a..b).contains(&x) {
+                continue;
+            }
+            slab(m, V(x - 2.9, -8.1), V(x + 2.9, -5.7), 0.012, 0x93282c);
+            let first = (n == 0) == (s > 0.);
+            flat(m, x, -6.9, if first { "BUS" } else { "ONLY" }, 0.2);
+        }
+    }
+}
 pub(super) fn ground(m: &mut Mesh) {
     // The road is the ground itself. Everything else is laid on top.
     for (z, d) in [(-26.5, 29.), (8.3, 4.6)] {
@@ -1294,25 +1353,7 @@ pub(super) fn ground(m: &mut Mesh) {
         m.line(V(x, 12.2), V(x, 16.8), 0.014, 0.1, 0xb9b29a);
     }
     m.line(V(-23.8, 12.2), V(23.8, 12.2), 0.02, 0.1, 0xb9b29a);
-    // Avenue: two lanes each way around a turn lane.
-    {
-        let (a, b) = (-27., 27.);
-        for z in [-4.9, -4.65, -1.35, -1.1] {
-            let k = if z < -4.7 || z > -1.2 {
-                0xd8a030
-            } else {
-                0xc89428
-            };
-            m.line(V(a, z), V(b, z), 0.012, 0.11, k);
-        }
-        let n = ((b - a) / 3.) as i32;
-        for i in 0..n {
-            let x = a + i as f32 * 3. + 0.8;
-            for z in [-8.4, 2.4] {
-                m.line(V(x, z), V(x + 1.4, z), 0.012, 0.11, PAINT);
-            }
-        }
-    }
+    busway(m, -25., 25., &[11., 17.4]);
     for s in [-1., 1.] {
         // Zebra crossings at the side streets.
         for i in 0..11 {
@@ -1329,11 +1370,6 @@ pub(super) fn ground(m: &mut Mesh) {
         for i in 0..5 {
             let z = 11. + i as f32 * 3.;
             m.line(V(s * 31., z), V(s * 31., z + 1.6), 0.013, 0.11, 0xd8a030);
-        }
-        // Bus lane letters painted on the road.
-        for i in 0..3 {
-            let q = V(s * 19.5 + i as f32 * 1.2, 4.3);
-            m.line(q, q + V(0.7, 0.), 0.015, 1.2, 0x9c4a3c);
         }
     }
     // Oil, patches, gum and litter.
@@ -1976,8 +2012,280 @@ pub(super) fn hut(m: &mut Mesh, p: V, w: f32, d: f32) {
         );
     }
 }
+/// The long white bus of the center lanes, and the same one right behind it.
+pub(super) fn long_bus(m: &mut Mesh, p: V, w: f32, d: f32) {
+    const WHITE: u32 = 0xdad8ce;
+    const BLUE: u32 = 0x27408f;
+    const DARK: u32 = 0x14202b;
+    let f = V(-1., 0.);
+    // The joint is a little behind the middle.
+    let joint = -1.;
+    part(m, p, f, [0., 0.4, 0.], [w - 0.1, 0.34, d - 0.06], INK);
+    for x in [3.5, 0.2, -3.7] {
+        for s in [-1., 1.] {
+            let c = |z: f32| pt(on(p, f, x, s * z), 0.46);
+            bar(
+                m,
+                c(d / 2. - 0.4),
+                c(d / 2. + 0.02),
+                0.46,
+                0.46,
+                0x16161c,
+                16,
+            );
+            bar(m, c(d / 2.), c(d / 2. + 0.04), 0.24, 0.24, STEEL, 12);
+        }
+    }
+    part(
+        m,
+        p,
+        f,
+        [w / 2. - 0.08, 0.48, 0.],
+        [0.24, 0.4, d + 0.02],
+        INK,
+    );
+    let start = m.0.len();
+    let halves = [(joint + 0.35, w / 2.), (-w / 2., joint - 0.35)];
+    for (a, b) in halves {
+        let (x, l) = ((a + b) / 2., b - a);
+        part(m, p, f, [x, 0.98, 0.], [l, 0.86, d], WHITE);
+        part(m, p, f, [x, 0.86, 0.], [l - 0.1, 0.1, d + 0.03], 0xb02a30);
+        part(m, p, f, [x, 1.38, 0.], [l, 0.12, d + 0.02], BLUE);
+        part(m, p, f, [x, 1.98, 0.], [l - 0.04, 1.1, d - 0.03], DARK);
+        part(m, p, f, [x, 2.72, 0.], [l, 0.44, d], WHITE);
+        part(m, p, f, [x, 2.96, 0.], [l - 0.2, 0.1, d - 0.4], WHITE);
+        // Posts between the windows, and doors on the side of the platform.
+        let n = (l / 1.05) as i32;
+        for i in 0..=n {
+            let x = a + 0.06 + i as f32 * (l - 0.12) / n as f32;
+            part(m, p, f, [x, 1.98, 0.], [0.1, 1.12, d + 0.02], BLUE);
+        }
+        // Empty seats under cold light.
+        for i in 0..n {
+            let x = a + 0.06 + (i as f32 + 0.5) * (l - 0.12) / n as f32;
+            for s in [-1., 1.] {
+                m.glow(|m| part(m, p, f, [x, 2.32, s * d / 2.], [0.7, 0.12, 0.03], 0xb8c8c0));
+            }
+        }
+    }
+    // Bellows.
+    for i in 0..5 {
+        let x = joint - 0.32 + i as f32 * 0.16;
+        let wide = d - if i % 2 == 0 { 0.1 } else { 0.24 };
+        part(
+            m,
+            p,
+            f,
+            [x, 1.66, 0.],
+            [0.15, 2.3, wide],
+            [0x2c2c34, 0x44444c][i % 2],
+        );
+    }
+    // Air conditioning on the roof.
+    for (x, l) in [(3.2, 2.6), (0.6, 1.2), (-3.4, 2.8)] {
+        part(m, p, f, [x, 3.12, 0.], [l, 0.3, 1.6], WHITE);
+        for j in -2..=2 {
+            part(
+                m,
+                p,
+                f,
+                [x + j as f32 * 0.18, 3.28, 0.],
+                [0.07, 0.04, 1.2],
+                0x6a6e74,
+            );
+        }
+    }
+    // The front: a wide windshield, the sign, the operator's name and a bike rack.
+    let nose = p - V(w / 2., 0.);
+    part(m, nose, W, [0., 1.92, 0.02], [d - 0.24, 1.2, 0.06], DARK);
+    part(m, nose, W, [0., 1.92, 0.05], [0.05, 1.2, 0.04], INK);
+    part(m, nose, W, [0., 2.7, 0.04], [d - 0.3, 0.4, 0.08], INK);
+    let name = if p.0 < 0. {
+        "15L UNION STATION"
+    } else {
+        "INSTRUCTION BUS"
+    };
+    let size = if p.0 < 0. { 0.0225 } else { 0.0255 };
+    say(m, nose, W, [0., 2.7, 0.1], name, size, 0xff8a28);
+    part(m, p, E, [-2.6, 2.7, d / 2.], [4., 0.36, 0.06], INK);
+    say(m, p, E, [-2.6, 2.7, d / 2. + 0.05], name, 0.034, 0xff8a28);
+    let down = [0., -1., 0.];
+    let badge = pt(on(nose, W, 0., 0.06), 1.12);
+    painted(m, badge, [0., 0., 1.], down, "RTD", 0.034, 0xc0242c);
+    let side = pt(on(p, E, 2.9, d / 2. + 0.03), 1.1);
+    painted(m, side, [1., 0., 0.], down, "RTD", 0.05, 0xc0242c);
+    for y in [0.62, 0.92] {
+        part(m, nose, W, [0., y, 0.3], [1.5, 0.04, 0.04], STEEL);
+    }
+    for x in [-0.7, 0., 0.7] {
+        part(m, nose, W, [x, 0.76, 0.3], [0.04, 0.36, 0.04], STEEL);
+    }
+    for s in [-1., 1.] {
+        part(
+            m,
+            nose,
+            W,
+            [s * (d / 2. + 0.12), 2.1, 0.1],
+            [0.14, 0.5, 0.2],
+            INK,
+        );
+        m.glow(|m| {
+            part(
+                m,
+                nose,
+                W,
+                [s * 0.98, 0.86, 0.04],
+                [0.4, 0.2, 0.06],
+                0xffe8b0,
+            );
+            part(m, nose, W, [s * 0.98, 0.7, 0.04], [0.34, 0.06, 0.06], AMBER);
+            part(
+                m,
+                p + V(w / 2., 0.),
+                W,
+                [s * 1.05, 1.1, 0.],
+                [0.2, 0.4, 0.06],
+                0xb02418,
+            );
+        });
+    }
+    wolf::cutaway(m, start);
+}
+/// A station of the center bus lanes: a platform under a white arch, open at last.
+pub(super) fn station(m: &mut Mesh, p: V, w: f32, d: f32) {
+    const WHITE: u32 = 0xe2e2e0;
+    const SEAT: u32 = 0xc8481c;
+    part(m, p, E, [0., 0.58, 0.], [w, 1.16, d], 0x8f8b84);
+    part(m, p, E, [0., 1.17, 0.], [w - 0.1, 0.03, d - 0.1], 0xaaa598);
+    // Rust-red studs along the edge where the bus stops.
+    part(
+        m,
+        p,
+        E,
+        [0., 1.19, -d / 2. + 0.26],
+        [w - 0.2, 0.03, 0.4],
+        0x7a3a24,
+    );
+    part(
+        m,
+        p,
+        E,
+        [0., 0.3, d / 2. + 0.01],
+        [w - 0.3, 0.16, 0.03],
+        0x3c3c40,
+    );
+    let start = m.0.len();
+    let back = d / 2. - 0.12;
+    // A screen of glass fins that stops neither wind nor rain.
+    for i in 0..11 {
+        let x = -1.9 + i as f32 * 0.5;
+        part(m, p, E, [x, 2.05, back], [0.05, 1.3, 0.16], WHITE);
+        if i < 10 {
+            part(m, p, E, [x + 0.25, 1.62, back], [0.4, 0.42, 0.03], 0x5a7a84);
+        }
+    }
+    part(m, p, E, [0.6, 2.72, back], [5.1, 0.06, 0.1], WHITE);
+    // Two orange seats for the whole neighborhood.
+    for x in [-0.4, 0.5] {
+        part(m, p, E, [x, 1.4, back - 0.42], [0.7, 0.4, 0.5], SEAT);
+        part(m, p, E, [x, 1.72, back - 0.2], [0.7, 0.3, 0.08], SEAT);
+    }
+    // Canopy, with a colored picture in its glass.
+    let high = 3.55;
+    part(m, p, E, [0.8, high, -0.1], [5.6, 0.14, d + 0.5], WHITE);
+    for i in 0..14 {
+        let k = [0x2c7a8c, 0xc8782c, 0x3f6a9c, 0x8c3a5c, 0x5c8c4c][(i * 3 + i / 4) % 5];
+        let x = -1.7 + i as f32 * 0.385;
+        part(m, p, E, [x, high + 0.1, -0.1], [0.34, 0.06, d + 0.3], k);
+    }
+    for x in [-1.6, 3.2] {
+        part(m, p, E, [x, 2.35, back], [0.12, 2.4, 0.12], WHITE);
+    }
+    // The arch, and the rods that carry the canopy.
+    let arch = |u: f32| {
+        let x = 4.9 * u;
+        pt(
+            p + V(x, back + 0.1 - 0.5 * (1. - u * u)),
+            0.9 + 4.9 * (1. - u * u),
+        )
+    };
+    let n = 18;
+    for i in 0..n {
+        let u = |i: i32| i as f32 / n as f32 * 2. - 1.;
+        bar(m, arch(u(i)), arch(u(i + 1)), 0.21, 0.21, WHITE, 10);
+    }
+    for i in 0..7 {
+        let x = -1.6 + i as f32 * 0.75;
+        let foot = pt(p + V(x, -d / 2.), high + 0.1);
+        bar(m, arch(x * 0.55 / 4.9), foot, 0.025, 0.025, WHITE, 5);
+    }
+    // Name on a gray blade, read from top to bottom.
+    let name = match p.0 {
+        x if x < -30. => "BROADWAY",
+        x if x < 0. => "JOSEPHINE",
+        x if x < 30. => "DOWNING",
+        _ => "COLORADO",
+    };
+    let q = p + V(-4.1, back - 0.1);
+    part(m, q, E, [0., 2.75, 0.], [0.9, 3., 0.1], 0x8f959c);
+    part(m, q, E, [0.55, 2.75, 0.], [0.1, 3.1, 0.12], WHITE);
+    let (right, down) = ([0., -1., 0.], [-1., 0., 0.]);
+    painted(
+        m,
+        pt(q + V(0.22, 0.07), 2.75),
+        right,
+        down,
+        "COLFAX &",
+        0.05,
+        0x20288c,
+    );
+    painted(
+        m,
+        pt(q + V(-0.2, 0.07), 2.75),
+        right,
+        down,
+        name,
+        0.05,
+        0x20288c,
+    );
+    // Emergency post, and the only thing here that is always on time.
+    let q = p + V(-2.7, back - 0.2);
+    part(m, q, E, [0., 1.95, 0.], [0.24, 1.5, 0.24], 0x2c2c32);
+    m.glow(|m| part(m, q, E, [0., 2.78, 0.], [0.26, 0.16, 0.26], 0x3060ff));
+    part(m, p, E, [1.2, 3.2, back + 0.2], [3.2, 0.4, 0.08], INK);
+    let wait = if p.0 < 0. { "15L 47 MIN" } else { "DELAYED" };
+    say(m, p, E, [1.2, 3.2, back + 0.26], wait, 0.046, AMBER);
+    wolf::cutaway(m, start);
+}
+/// A car in the only lane left, engine running.
+fn stuck(m: &mut Mesh, p: V) {
+    let f = if p.1 < -3. { V(-1., 0.) } else { E };
+    let n = (p.0 * 0.7 + p.1).abs() as usize + usize::from(p.0 < 0.) * 3;
+    let k = [0x6a7480, 0x7a3a34, 0x9a948a, 0x23486c, 0x35564a, 0xb9c2c8][n % 6];
+    street::car(m, p, f, k, 0., false);
+    m.glow(|m| {
+        for s in [-1., 1.] {
+            part(
+                m,
+                p,
+                f,
+                [2.22, 0.72, s * 0.62],
+                [0.08, 0.16, 0.34],
+                0xffe8b0,
+            );
+            part(
+                m,
+                p,
+                f,
+                [-2.22, 0.78, s * 0.66],
+                [0.08, 0.16, 0.34],
+                0xff2018,
+            );
+        }
+    });
+}
 pub(super) fn bus(m: &mut Mesh, p: V, w: f32, d: f32) {
-    // Route 15, westbound, "arriving now" for forty minutes.
+    // Behind the venues. The band travels in it, or says so.
     let f = V(-1., 0.);
     part(m, p, f, [0., 0.42, 0.], [w, 0.36, d], INK);
     for x in [-3.4, 3.6] {
@@ -1995,13 +2303,7 @@ pub(super) fn bus(m: &mut Mesh, p: V, w: f32, d: f32) {
             bar(m, c(d / 2.), c(d / 2. + 0.05), 0.26, 0.26, STEEL, 12);
         }
     }
-    let tour = p.1 < -20.;
-    let (white, band) = if tour {
-        (0x4a3a54, 0xb08a4c)
-    } else {
-        (0xc8c8c4, 0xa82c30)
-    };
-    let name = if tour { "ON TOUR" } else { "15 COLFAX" };
+    let (white, band, name) = (0x4a3a54, 0xb08a4c, "ON TOUR");
     part(m, p, f, [0., 1.02, 0.], [w, 0.86, d], white);
     part(m, p, f, [0., 0.86, 0.], [w + 0.03, 0.2, d + 0.03], band);
     part(m, p, f, [0., 1.46, 0.], [w - 0.2, 0.04, d - 0.24], 0x5c5a62);
@@ -2071,11 +2373,7 @@ pub(super) fn bus(m: &mut Mesh, p: V, w: f32, d: f32) {
         p,
         E,
         [2.6, 1.17, d / 2. + 0.05],
-        if tour {
-            "NOT THE BAND"
-        } else {
-            "SORRY NOT IN SERVICE"
-        },
+        "NOT THE BAND",
         0.03,
         0x344a78,
     );
@@ -2172,19 +2470,21 @@ pub(super) fn covers(m: &mut Mesh, layout: &[Cover]) {
         let (w, d) = (r.0 * 2., r.1 * 2.);
         match k {
             22 if p.0 == 0. => queue_barrier(m, p, w, d),
-            22 if w > 10. => {}
+            22 if w > 10. => station(m, p, w, d),
             22 if w > 4. => barriers(m, p, w),
             22 if w < 2.8 => sofa(m, p, w, d),
             22 if d < 1.1 => news_boxes(m, p, w),
             22 if d < 1.25 => bench(m, p, w, d),
             22 => trolleys(m, p, w, d),
-            23 if w > 4. => cruiser(m, p),
+            23 if w > 4.5 => cruiser(m, p),
+            23 if w > 4. => stuck(m, p),
             23 if w > 3. && d > 2.5 => pipes(m, p, w, d),
             23 if w > 2.2 && w < 3. => dumpster(m, p, w, d),
             24 if w > 5. => van(m, p, w, d),
             24 if w > 3. => shelter(m, p, w, d),
             24 if p.1 != 30. => phone(m, p, w),
-            25 if w > 8. && d < 3. => bus(m, p, w, d),
+            25 if w > 8. && d < 3. && p.1 < -20. => bus(m, p, w, d),
+            25 if w > 8. && d < 3. => long_bus(m, p, w, d),
             25 if w > 5.2 && w < 6. => taco_truck(m, p, w, d),
             25 if w < 4. => hut(m, p, w, d),
             _ => {}
@@ -2230,13 +2530,23 @@ pub(super) fn furniture(m: &mut Mesh, huge: bool) {
             )
         });
     }
-    // Parking meters, expired.
-    for x in [-18., -11., 11., 18.] {
-        let q = V(x, -12.6);
+    // The parking meters are gone. These came instead.
+    for (x, z) in [
+        (-18., -12.6),
+        (-11., -12.6),
+        (11., -12.6),
+        (18., -12.6),
+        (-7., 6.5),
+        (7., 6.5),
+    ] {
+        let q = V(x, z);
         prop(m, pt(q, 0.), |m| {
-            bar(m, pt(q, 0.), pt(q, 1.1), 0.035, 0.035, STEEL, 6);
-            ball(m, pt(q, 1.25), 0.17, 0x6a6e74);
-            m.glow(|m| part(m, q, E, [0., 1.28, 0.13], [0.14, 0.09, 0.03], RED));
+            bar(m, pt(q, 0.), pt(q, 2.3), 0.04, 0.04, STEEL, 6);
+            part(m, q, CAM, [0., 2., 0.05], [0.9, 1.1, 0.05], 0xd8d4c8);
+            for (y, text) in [(2.3, "NO"), (2., "PARKING"), (1.7, "EVER")] {
+                let at = pt(q + V(-0.6, 0.8) * 0.09, y);
+                painted(m, at, [0.8, 0., 0.6], [0., -1., 0.], text, 0.019, 0xa81c20);
+            }
         });
     }
     // Corner signs and signals on mast arms.
@@ -2269,18 +2579,14 @@ pub(super) fn furniture(m: &mut Mesh, huge: bool) {
         say(m, q, E, [0., 4.4, 0.16], "E COLFAX", 0.034, 0xf0f0e0);
     }
     for (x, z) in [
-        (13.1, -0.9),
-        (18.9, -0.9),
-        (13.4, -3.8),
-        (18.6, -3.8),
-        (21.6, -5.4),
-        (26.6, -5.4),
-        (-13.1, -0.9),
-        (-18.9, -0.9),
-        (-21.6, -5.4),
-        (-13.4, -3.8),
-        (26.6, -1.2),
-        (-26.6, -1.2),
+        (10.9, -2.4),
+        (10.9, -1.),
+        (23.6, -2.4),
+        (23.6, -1.),
+        (-10.9, -2.4),
+        (-10.9, -1.),
+        (-23.6, -2.4),
+        (-23.6, -1.),
     ] {
         prop(m, [x, 0., z], |m| cone(m, V(x, z)));
     }

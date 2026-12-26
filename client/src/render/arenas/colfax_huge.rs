@@ -12,14 +12,6 @@ pub(super) const SCENE: Scene = Scene {
     live,
 };
 const GRASS: u32 = 0x558b44;
-/// Flat ground from corner to corner, with its top at `y`.
-fn slab(m: &mut Mesh, a: V, b: V, y: f32, k: u32) {
-    m.quad(
-        [pt(a, y), pt(V(b.0, a.1), y), pt(b, y), pt(V(a.0, b.1), y)],
-        k,
-        1.,
-    );
-}
 /// Paving with joints, and a kerb along the side nearest the avenue.
 fn paving(m: &mut Mesh, a: V, b: V) {
     slab(m, a, b, 0.011, WALK);
@@ -79,14 +71,9 @@ fn land(m: &mut Mesh) {
                 m.line(V(s * x, z), V(s * (x + 6.4), z), 0.018, 0.1, 0xb9b29a);
             }
         }
-        for z in [-4.9, -4.65, -1.35, -1.1] {
-            for (a, b) in [(35., 62.), (72., 108.)] {
-                m.line(V(s * a, z), V(s * b, z), 0.012, 0.11, 0xd8a030);
-            }
-        }
-        for z in [-8.4, 2.4] {
-            dashes(m, V(s * 35., z), V(s * 62., z), PAINT);
-            dashes(m, V(s * 72., z), V(s * 108., z), PAINT);
+        for (a, b) in [(37.4, 60.8), (72., 108.)] {
+            let (a, b) = if s < 0. { (-b, -a) } else { (a, b) };
+            busway(m, a, b, &[43., 50., 80., 87.]);
         }
         for (x, w) in [(36.2, 1.1), (62., 1.1)] {
             zebra(m, V(s * x, -11.2), V(s * x, 5.4), w);
@@ -283,38 +270,6 @@ fn warehouse(m: &mut Mesh, p: V, w: f32, d: f32, flag: bool) {
         }
     }
 }
-/// Rapid bus platform, finished except for the buses.
-fn platform(m: &mut Mesh, p: V, w: f32, d: f32) {
-    part(m, p, E, [0., 0.58, 0.], [w, 1.16, d], 0x9a948a);
-    for s in [-1., 1.] {
-        part(
-            m,
-            p,
-            E,
-            [0., 1.18, s * (d / 2. - 0.2)],
-            [w, 0.04, 0.36],
-            0xc8a030,
-        );
-    }
-    for i in 0..5 {
-        let x = i as f32 * 2.6 - 5.2;
-        part(m, p, E, [x, 2.4, 0.], [0.12, 2.5, 0.12], 0x3c4450);
-        part(m, p, E, [x, 3.6, 0.], [0.1, 0.1, d], 0x3c4450);
-    }
-    for z in [-0.9, -0.3, 0.3, 0.9] {
-        part(m, p, E, [0., 3.68, z], [w - 0.6, 0.06, 0.12], 0x3c4450);
-    }
-    part(m, p, E, [0., 0.62, d / 2. + 0.01], [7.4, 0.62, 0.05], INK);
-    say(
-        m,
-        p,
-        E,
-        [0., 0.62, d / 2. + 0.06],
-        "OPENING SOON-ISH",
-        0.05,
-        AMBER,
-    );
-}
 fn flight_cases(m: &mut Mesh, p: V, w: f32, d: f32) {
     for (x, y, b, h) in [
         (-0.9, 0.45, 1.7, 0.8),
@@ -386,7 +341,6 @@ fn blocks(m: &mut Mesh, layout: &[Cover]) {
         let left = p.0 < 0.;
         let n = (p.0.abs() * 0.31 + p.1.abs() * 0.17) as usize + usize::from(left);
         match k {
-            22 if w > 10. => platform(m, p, w, d),
             23 if w < 2.2 => {
                 let k = [0x6a7480, 0x7a3a34, 0x8c7c4c, 0x3f5a50, 0x9a948a, 0x4c4460][n % 6];
                 street::car(m, p, if left { W } else { W * -1. }, k, 0., false);

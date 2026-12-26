@@ -1,6 +1,6 @@
 use super::*;
 pub(super) const STAGE: Stage = Stage {
-    story: "Somebody defunded everything on Colfax and built a robot from what was left. It runs on spare change, and it wants yours.",
+    story: "Colfax traded its parking for bus lanes, and traffic has not moved since. The jobless parking meters built a robot. It wants your change.",
     won: "Defund-O-Tron is out of order, and so are the parking meters. Follow the honking to City Park.",
     names: &[
         "Comrade",
