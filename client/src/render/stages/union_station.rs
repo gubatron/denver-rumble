@@ -134,6 +134,39 @@ fn conductor(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         18,
     );
     m.glow(|m| star(m, r, [2.87, 0., 1.6], 0.74, 0xff2b3d));
+    // A ring of hammered rivets around the fire door.
+    for i in 0..16 {
+        let (y, z) = (i as f32 * TAU / 16.).sin_cos();
+        oval(
+            m,
+            r,
+            [2.79, 0.927 * y, 1.62 + 0.927 * z],
+            [0.085; 3],
+            c(0xf1c583),
+        );
+    }
+    for side in [-1., 1.] {
+        tube(
+            m,
+            r,
+            [-0.68, 0.86 * side, 2.28],
+            [2.26, 0.86 * side, 2.28],
+            0.067,
+            0.067,
+            c(0xb17043),
+            8,
+        );
+        for x in [-0.2, 0.75, 1.7] {
+            cast(
+                m,
+                r,
+                Model::BILLET,
+                [x, side * 0.86, 2.28],
+                [0.13, 0.205, 0.205],
+                c(0x90734e),
+            );
+        }
+    }
     // Headlight.
     slab(m, r, [2.35, 0., 2.85], [0.5, 0.6, 0.56], c(RED));
     m.glow(|m| {
@@ -259,9 +292,9 @@ fn conductor(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
     };
     let body = r.of(Pose::at(-1.15, 0., 2.1).pitch(lean));
     let b = &body;
-    const COAT: u32 = 0x2447a8;
-    slab(m, b, [0., 0., 0.35], [1.25, 1.75, 1.1], c(COAT));
-    slab(m, b, [0., 0., 1.35], [1.35, 2.1, 1.1], c(COAT));
+    const COAT: u32 = 0x20345a;
+    tailor(m, b, [0., 0., 0.35], [1.43, 2.08, 1.36], c(COAT));
+    tailor(m, b, [0., 0., 1.31], [1.58, 2.63, 1.44], c(COAT));
     slab(m, b, [0., 0., 0.38], [1.32, 1.82, 0.2], c(0x15161b));
     for x in [0.69, -0.69] {
         slab(m, b, [x, 0., 1.2], [0.04, 0.5, 1.3], c(RED));
@@ -276,6 +309,33 @@ fn conductor(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
             slab(m, b, [x * 1.03, y, z], [0.07, 0.17, 0.17], c(BRASS));
         }
     }
+    for s in [-1., 1.] {
+        let shoulder = b.of(Pose::at(0., s * 0.99, 1.61).roll(-s * 0.31));
+        oval(m, &shoulder, [0.; 3], [1.29, 0.93, 0.87], c(COAT));
+        oval(
+            m,
+            &shoulder,
+            [0., 0., 0.23],
+            [1.28, 0.94, 0.46],
+            c(0x9a632f),
+        );
+        oval(
+            m,
+            &shoulder,
+            [0., 0., 0.29],
+            [1.12, 0.87, 0.46],
+            c(0x394967),
+        );
+        strap(
+            m,
+            &b.of(Pose::at(0.633, s * 0.606, 1.19)
+                .roll(-s * 0.34)
+                .yaw(0.35 * s)
+                .grow(1.45)),
+            0x4b2819,
+            act.hurt > 0.3,
+        );
+    }
     let nod = if steaming {
         (t * 40.).sin() * 0.05
     } else {
@@ -283,9 +343,53 @@ fn conductor(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
     };
     let head = b.of(Pose::at(0.08, 0., 1.95).pitch(nod));
     let h = &head;
-    let skin = if steaming { 0xf0503c } else { 0xe8a27c };
-    slab(m, h, [0., 0., 0.45], [0.95, 1.05, 0.95], c(skin));
+    let skin = if steaming { 0xc34a38 } else { 0xbf7957 };
+    oval(m, h, [0., 0., 0.45], [1.17, 1.24, 1.2], c(skin));
     ball(m, h, [0.58, 0., 0.42], [0.2, 0.2, 0.18], c(0xe2604c));
+    oval(m, h, [0.32, 0., 0.094], [0.68, 0.83, 0.44], c(0x915641));
+    for s in [-1., 1.] {
+        oval(m, h, [0.427, s * 0.31, 0.363], [0.36, 0.425, 0.34], c(skin));
+        oval(
+            m,
+            h,
+            [0.468, s * 0.259, 0.59],
+            [0.228, 0.399, 0.277],
+            c(0x451e1a),
+        );
+        // A pressure gauge where the right eye used to be.
+        if s > 0. {
+            tube(
+                m,
+                h,
+                [0.5, 0.25, 0.59],
+                [0.635, 0.25, 0.59],
+                0.192,
+                0.17,
+                c(BRASS),
+                12,
+            );
+            tube(
+                m,
+                h,
+                [0.635, 0.25, 0.59],
+                [0.65, 0.25, 0.59],
+                0.139,
+                0.139,
+                c(0xffe9bc),
+                12,
+            );
+            tube(
+                m,
+                h,
+                [0.66, 0.25, 0.59],
+                [0.66, 0.25 + 0.1 * (t * 7.).sin(), 0.66],
+                0.028,
+                0.01,
+                c(RED),
+                5,
+            );
+        }
+    }
     // A moustache like a second cowcatcher.
     for s in [-1., 1.] {
         tube(
@@ -308,19 +412,19 @@ fn conductor(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
             c(0xf6f1e4),
             8,
         );
-        slab(m, h, [0.49, s * 0.26, 0.6], [0.04, 0.3, 0.2], c(0xfffbe8));
+        oval(m, h, [0.565, s * 0.26, 0.6], [0.04, 0.3, 0.2], c(0xfffbe8));
         slab(
             m,
             h,
-            [0.52, s * 0.22, 0.58],
+            [0.593, s * 0.22, 0.58],
             [0.04, 0.12, 0.14],
             c(0x15161b),
         );
         let brow = Pose::at(0.52, s * 0.27, 0.76).roll(s * 0.35);
-        slab(m, &h.of(brow), [0.; 3], [0.1, 0.42, 0.11], c(0xf6f1e4));
-        slab(m, h, [-0.05, s * 0.56, 0.4], [0.5, 0.12, 0.5], c(0xf6f1e4));
+        oval(m, &h.of(brow), [0.; 3], [0.1, 0.42, 0.11], c(0xf6f1e4));
+        oval(m, h, [-0.05, s * 0.56, 0.4], [0.5, 0.12, 0.5], c(0xf6f1e4));
     }
-    slab(m, h, [-0.5, 0., 0.35], [0.12, 1., 0.6], c(0xf6f1e4));
+    oval(m, h, [-0.5, 0., 0.35], [0.12, 1., 0.6], c(0xf6f1e4));
     // Cap, then a chimney where other people keep ideas.
     tube(m, h, [0., 0., 0.88], [0., 0., 1.1], 0.7, 0.7, c(RED), 14);
     tube(m, h, [0., 0., 1.1], [0., 0., 1.32], 0.72, 0.86, c(COAT), 14);
@@ -345,7 +449,16 @@ fn conductor(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         8,
     );
     tube(m, b, [0.45, 1.5, 0.95], wrist, 0.27, 0.22, c(COAT), 8);
-    ball(m, b, wrist, [0.26; 3], c(0xf6f1e4));
+    grasp(
+        m,
+        &b.of(Pose {
+            o: wrist,
+            ..Pose::HOME
+        })
+        .grow(0.59),
+        1.,
+        c(0xd8b78f),
+    );
     let watch = b.of(Pose::at(1.45, 1.45, 2.1 + lift));
     let w = &watch;
     tube(
@@ -387,6 +500,10 @@ fn conductor(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
             );
         }
     }
+    for i in 0..12 {
+        let tick = w.roll(TAU * i as f32 / 12.);
+        slab(m, &tick, [0.16, 0., 0.49], [0.026, 0.035, 0.113], c(IRON));
+    }
     let snap = 0.12 + 0.12 * (t * 7.).sin().abs();
     let grip = [0.55, -1.5, 2.55 + 0.15 * (t * 3.).cos()];
     tube(
@@ -400,7 +517,16 @@ fn conductor(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         8,
     );
     tube(m, b, [0.15, -1.65, 1.7], grip, 0.27, 0.22, c(COAT), 8);
-    ball(m, b, grip, [0.26; 3], c(0xf6f1e4));
+    grasp(
+        m,
+        &b.of(Pose {
+            o: grip,
+            ..Pose::HOME
+        })
+        .grow(0.59),
+        -1.,
+        c(0xd8b78f),
+    );
     let tool = b.of(Pose::at(grip[0], grip[1], grip[2] + 0.3));
     for s in [-1., 1.] {
         let jaw = tool.pitch(-0.5 + s * snap);

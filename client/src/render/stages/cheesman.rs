@@ -14,12 +14,12 @@ pub(super) const SHOW: Show = Show {
 /// Beard and hands, skin, and the darker shine of the tail and the graves.
 /// Painted, so that the sun shows every lock.
 const HAIR: u32 = 0xf0fbf2;
-const LOCK: u32 = 0xa9d8c0;
+const LOCK: u32 = 0x77ae9d;
 const MIST: u32 = 0xa6dcbc;
 const PALE: u32 = 0x5fc48c;
 const DEEP: u32 = 0x1f9a68;
-const COAT: u32 = 0x2b2352;
-const LINING: u32 = 0x43357c;
+const COAT: u32 = 0x211932;
+const LINING: u32 = 0x513568;
 const BONE: u32 = 0xece6cf;
 const IRON: u32 = 0x3b4048;
 const STONE: u32 = 0xa9aca2;
@@ -105,20 +105,22 @@ fn karl(m: &mut Mesh, p: &Player, act: &Act) {
         let sway = (t * 2.4 - u * 3.4).sin() * 0.5 * (1. - u);
         let ring = root.of(Pose::at(-0.5 * (1. - u), sway, 0.15 + 1.75 * u).yaw(u * 2. - t));
         let w = 0.22 + 1.15 * u;
-        shine(
-            m,
-            &ring,
-            [0., 0., 0.],
-            [w, w, 0.24],
-            paint(if i % 2 == 0 { PALE } else { DEEP }),
-        );
+        m.glow(|m| {
+            oval(
+                m,
+                &ring,
+                [0., 0., 0.],
+                [w, w, 0.46],
+                paint(if i % 2 == 0 { PALE } else { DEEP }),
+            )
+        });
     }
     let casting = p.slot == 2;
     let twist = if casting { 0.5 * (t * 5.).sin() } else { 0. };
     let body = root.of(Pose::at(0., 0., 1.9).yaw(twist).pitch(0.06));
     let mut b = |at, size, k| slab(m, &body, at, size, paint(k));
     // The frock coat, open over a waistcoat, with rags for a hem.
-    b([-0.05, 0., 0.95], [1.05, 1.75, 1.5], COAT);
+
     b([-0.05, 0., 0.2], [1.2, 1.95, 0.5], COAT);
     b([-0.05, 0., 1.72], [1.1, 2.5, 0.42], COAT);
     b([0.5, 0., 0.9], [0.1, 0.72, 1.5], 0xb8c4b4);
@@ -128,6 +130,26 @@ fn karl(m: &mut Mesh, p: &Player, act: &Act) {
         b([-0.6, s * 0.14, 1.], [0.06, 0.07, 1.4], LINING);
         b([-0.63, s * 0.36, 0.55], [0.06, 0.16, 0.16], 0xd8b040);
     }
+    tailor(m, &body, [-0.05, 0., 0.95], [1.32, 2.43, 1.83], paint(COAT));
+    for s in [-1., 1.] {
+        let pad = body.of(Pose::at(0., s * 1.17, 1.75).roll(-s * 0.37));
+        for i in 0..3 {
+            let u = i as f32;
+            oval(
+                m,
+                &pad,
+                [0., s * 0.14 * u, 0.22 - 0.146 * u],
+                [1.16 - 0.094 * u, 0.737, 0.51],
+                paint([0x695a73, 0x493651, 0x362741][i]),
+            );
+        }
+        strap(
+            m,
+            &body.of(Pose::at(0.568, s * 0.64, 1.).roll(-s * 0.31).grow(1.36)),
+            0x432728,
+            white,
+        );
+    }
     for i in 0..12 {
         let a = i as f32 * TAU / 12.;
         let long = 0.5 + 0.38 * (i as f32 * 2.7).sin().abs();
@@ -136,7 +158,7 @@ fn karl(m: &mut Mesh, p: &Player, act: &Act) {
             .yaw(a)
             .pitch(-flap));
         let k = if i % 2 == 0 { COAT } else { LINING };
-        slab(m, &rag, [0., 0., -long / 2.], [0.1, 0.42, long], paint(k));
+        tailor(m, &rag, [0., 0., -long / 2.], [0.1, 0.42, long], paint(k));
     }
     // Chains across the chest and the back.
     for x in [0.72, -0.72] {
@@ -149,7 +171,7 @@ fn karl(m: &mut Mesh, p: &Player, act: &Act) {
 fn head(m: &mut Mesh, body: &Pose, t: f32, white: bool) {
     let paint = |k: u32| if white { 0xffffff } else { k };
     let head = body.of(Pose::at(0.16, 0., 2.4).pitch(-0.42 + 0.06 * (t * 1.9).sin()));
-    slab(m, &head, [0.1, 0., 0.5], [0.84, 0.96, 1.], paint(PALE));
+    oval(m, &head, [0.1, 0., 0.5], [0.96, 1.18, 1.31], paint(PALE));
     slab(
         m,
         &head,
@@ -157,9 +179,32 @@ fn head(m: &mut Mesh, body: &Pose, t: f32, white: bool) {
         [0.18, 0.22, 0.2],
         paint(0x86dcab),
     );
+    for s in [-1., 1.] {
+        oval(
+            m,
+            &head,
+            [0.43, s * 0.34, 0.365],
+            [0.33, 0.42, 0.29],
+            paint(0x6fae8c),
+        );
+        oval(
+            m,
+            &head,
+            [0.52, s * 0.115, 0.43],
+            [0.31, 0.145, 0.23],
+            paint(0x549476),
+        );
+        oval(
+            m,
+            &head,
+            [0.65, s * 0.1, 0.395],
+            [0.095, 0.066, 0.09],
+            paint(DUSK),
+        );
+    }
     // Hollow eyes with a spark in each, under brows like hedges.
     for s in [-1., 1.] {
-        slab(m, &head, [0.52, s * 0.27, 0.6], [0.06, 0.36, 0.36], DUSK);
+        oval(m, &head, [0.52, s * 0.27, 0.6], [0.06, 0.36, 0.36], DUSK);
         shine(
             m,
             &head,
@@ -168,10 +213,10 @@ fn head(m: &mut Mesh, body: &Pose, t: f32, white: bool) {
             0xff4a1a,
         );
         let brow = head.of(Pose::at(0.6, s * 0.29, 0.86).roll(s * 0.3));
-        slab(m, &brow, [0., 0., 0.], [0.26, 0.5, 0.17], paint(HAIR));
+        oval(m, &brow, [0., 0., 0.], [0.26, 0.5, 0.17], paint(HAIR));
     }
     // A mane that stands up as if he had read the electricity bill.
-    slab(m, &head, [-0.3, 0., 0.6], [0.8, 1.5, 1.3], paint(LOCK));
+    oval(m, &head, [-0.3, 0., 0.6], [0.8, 1.5, 1.3], paint(LOCK));
     for (row, x) in [0.12, -0.45].into_iter().enumerate() {
         let n = 11 - 2 * row;
         for i in 0..n {
@@ -180,21 +225,21 @@ fn head(m: &mut Mesh, body: &Pose, t: f32, white: bool) {
             let long = 0.6 + 0.26 * (i as f32 * 2.3 + row as f32).sin().abs();
             let lock = head.of(Pose::at(x, 0., 0.55).roll(a + wave).yaw(row as f32 * -0.35));
             let k = if (i + row) % 2 == 0 { HAIR } else { LOCK };
-            slab(
+            oval(
                 m,
                 &lock,
                 [0., 0.55 + long / 2., 0.],
-                [0.52, long, 0.4],
+                [0.63, long * 1.27, 0.45],
                 paint(k),
             );
             // The tips burn with grave light.
-            shine(m, &lock, [0., 0.57 + long, 0.], [0.4, 0.14, 0.28], PALE);
+            m.glow(|m| oval(m, &lock, [0., 0.57 + long, 0.], [0.24, 0.24, 0.156], PALE));
         }
     }
     // Mustache, then a beard down to the waist, wide as a barn door.
     for s in [-1., 1.] {
         let tash = head.of(Pose::at(0.7, s * 0.29, 0.22).roll(s * -0.35));
-        slab(m, &tash, [0., 0., 0.], [0.28, 0.6, 0.22], paint(0xffffff));
+        oval(m, &tash, [0., 0., 0.], [0.28, 0.6, 0.22], paint(0xffffff));
         slab(
             m,
             &head,
@@ -219,7 +264,20 @@ fn head(m: &mut Mesh, body: &Pose, t: f32, white: bool) {
             let odd = (i % 2) as f32;
             let at = [0.62 + wave + 0.12 * odd, y, z - 0.1 * odd];
             let k = if (i + row) % 2 == 0 { HAIR } else { LOCK };
-            slab(m, &head, at, [0.46, wide / n as f32 * 0.94, 0.54], paint(k));
+            let tuft = head.of(Pose {
+                o: at,
+                ..Pose::HOME
+            }
+            .roll(0.4 * y + wave * 2.)
+            .pitch(-0.21));
+            tailor(
+                m,
+                &tuft,
+                [0.; 3],
+                [0.59, wide / n as f32 * 1.48, 0.91],
+                paint(k),
+            );
+            oval(m, &tuft, [0.22, 0., 0.03], [0.14, 0.14, 0.6], paint(HAIR));
         }
     }
     shine(m, &head, [0.62, 0., -2.2], [0.2, 0.2, 0.2], PALE);
@@ -238,9 +296,9 @@ fn arms(m: &mut Mesh, body: &Pose, pose: u8, t: f32, white: bool) {
     };
     for (s, [turn, tip, curl]) in [(1., left), (-1., right)] {
         let arm = body.of(Pose::at(0.1, s * 1.25, 1.65).yaw(turn).pitch(tip));
-        slab(m, &arm, [0.55, 0., 0.], [1.2, 0.5, 0.5], paint(COAT));
+        oval(m, &arm, [0.55, 0., 0.], [1.5, 0.69, 0.69], paint(COAT));
         // Wide sleeves, torn at the cuff.
-        slab(m, &arm, [1.25, 0., -0.08], [0.5, 0.68, 0.72], paint(LINING));
+        oval(m, &arm, [1.25, 0., -0.08], [0.5, 0.68, 0.72], paint(LINING));
         slab(m, &arm, [1.3, 0., -0.5], [0.3, 0.4, 0.4], paint(COAT));
         hand(m, &arm.of(Pose::at(1.5, 0., 0.)), 1.45, curl, paint(PALE));
         if s > 0. {
