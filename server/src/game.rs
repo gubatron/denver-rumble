@@ -72,7 +72,7 @@ fn spawn(level: Level, team: usize, id: u32) -> V {
     ) * SCALE
 }
 /// Ticks to put in a new magazine. A rocket is in before the pause after a shot is over.
-const RELOAD: [u32; 9] = [0, 0, 57, 50, 28, 65, 0, 60, 0];
+const RELOAD: [u32; 9] = [0, 0, 28, 50, 28, 65, 0, 60, 0];
 /// What the saw does each time it bites something too big to cut in half.
 const SAW_BITE: i32 = 22;
 const KICK_TICKS: u32 = HZ / 3;

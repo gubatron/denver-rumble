@@ -248,10 +248,74 @@ fn chime(cue: Cue, rate: f32) -> Vec<f32> {
     data.iter_mut().for_each(|x| *x *= peak / top);
     data
 }
+/// One round from a belt-fed rifle: the crack of the bullet, the blast behind it, the
+/// bolt running back and forth, then the street answering.
+fn rifle(rate: f32) -> Vec<f32> {
+    use std::f32::consts::TAU;
+    let mut seed = 90_210_u32;
+    let mut noise = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / 8_388_608. - 1.
+    };
+    let n = (0.52 * rate) as usize;
+    // How far a one-pole filter moves in one sample to cut at `hz`.
+    let pole = |hz: f32| 1. - (-TAU * hz / rate).exp();
+    let (deep, chest, edge, air) = (pole(140.), pole(850.), pole(3400.), pole(7800.));
+    let (mut a, mut b, mut c, mut d) = (0., 0., 0., 0.);
+    let mut thump = 0_f32;
+    let mut dry = vec![0_f32; n];
+    for (i, out) in dry.iter_mut().enumerate() {
+        let t = i as f32 / rate;
+        let x = noise();
+        a += (x - a) * deep;
+        b += (x - b) * chest;
+        c += (x - c) * edge;
+        d += (x - d) * air;
+        // Pressure jumps at once and undershoots, as every blast wave does.
+        let wave = (1. - t / 0.0016) * (-t / 0.0011).exp();
+        let crack = (d - b) * (-t * 330.).exp() * 2.6;
+        let blast = (c * 1.1 + b * 1.7) * (-t * 58.).exp() + b * 0.8 * (-t * 21.).exp();
+        thump += TAU * (58. + 105. * (-t * 48.).exp()) / rate;
+        let punch = thump.sin() * (-t * 27.).exp() * 0.95 + a * 3.4 * (-t * 19.).exp();
+        let steel = |at: f32, hz: f32, loud: f32| {
+            let u = t - at;
+            if u < 0. {
+                return 0.;
+            }
+            let ring = (u * hz * TAU).sin() + 0.6 * (u * hz * 1.593 * TAU).sin();
+            loud * (ring * 0.5 * (-u * 210.).exp() + (d - b) * (-u * 480.).exp())
+        };
+        let bolt = steel(0.031, 2150., 0.2) + steel(0.058, 1480., 0.26);
+        *out = ((wave * 1.5 + crack + blast + punch) * 1.7).tanh() + bolt;
+    }
+    // Walls send it back later and duller each time.
+    let mut wet = dry.clone();
+    for (at, loud, hz) in [
+        (0.027, 0.24, 3200.),
+        (0.049, 0.20, 2300.),
+        (0.083, 0.17, 1500.),
+        (0.131, 0.13, 1000.),
+        (0.194, 0.09, 700.),
+    ] {
+        let (delay, k) = ((at * rate) as usize, pole(hz));
+        let mut low = 0.;
+        for i in delay..n {
+            low += (dry[i - delay] - low) * k;
+            wet[i] += low * loud;
+        }
+    }
+    let top = wet.iter().fold(0_f32, |m, x| m.max(x.abs()));
+    for (i, x) in wet.iter_mut().enumerate() {
+        *x *= 0.8 / top * ((n - i) as f32 / (0.12 * rate)).min(1.);
+    }
+    wet
+}
 fn waveform(k: usize, rate: f32) -> Vec<f32> {
+    if k == 2 {
+        return rifle(rate);
+    }
     let mut seed = 51973u32;
     let (duration, bass, decay, crack): (f32, f32, f32, f32) = match k {
-        2 => (0.21, 114., 34., 1.05),
         3 => (0.94, 81., 11., 1.12),
         4 => (0.9, 64., 6., 0.62),
         5 => (0.29, 360., 25., 0.15),
