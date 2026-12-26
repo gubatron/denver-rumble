@@ -145,8 +145,12 @@ void main(){
   }else if(vKind==PAINT){
     float wear=noise(o.xz*9.+o.y*7.);
     if(!figure){
-      albedo*=.88+.17*mix(.5,wear,SEEN(9));
-      rough=.37;
+      // Big moving things have been through a lot: grime in patches, scuffs, dull and greasy spots.
+      vec2 hide=uv*1.3+vec2(dot(vTint,vec3(3.,7.,5.)));
+      float grime=fbm(hide),scuff=SOFT(noise(uv*vec2(5.,23.)),23);
+      albedo*=(.72+.34*grime)*(.88+.2*scuff);
+      albedo=mix(albedo,vec3(.06,.05,.045),.14*smoothstep(.5,.25,grime));
+      rough=.3+.3*grime+.12*scuff;tall=.02*grime+.004*wear*SEEN(9);
     }else if(vFx.z<=0.){
       coat=1.;
     }else{
@@ -308,7 +312,17 @@ void main(){
     albedo*=.6+.45*worn-.1*scuff;tall=.006*worn;
     rough=.34+.3*scuff+.15*worn;
   }else if(vKind==WET){
-    rough=.16;
+    // Raw tissue: blotched, threaded with vessels, slick only where slime runs.
+    vec3 w=o*3.1;
+    float blotch=noise(w.xz*1.7+w.y*1.3)*.6+noise(w.zy*3.9+w.x*2.1)*.4;
+    float thread=abs(noise(w.xz*2.3+w.y*1.9+1.4*blotch)-.5);
+    float vessel=1.-smoothstep(.012,.05,thread);
+    float slime=smoothstep(.4,.7,noise(w.zx*2.7-w.y*2.2));
+    float gray=dot(albedo,vec3(.3,.6,.1));
+    albedo=mix(vec3(gray),albedo,.78)*(.42+.75*blotch);
+    albedo=mix(albedo,albedo*vec3(.6,.16,.2),vessel*.65);
+    tall=.012*blotch+.006*vessel;
+    rough=mix(.42,.1,slime);
   }else if(vKind==CAPE){
     // Heavy cloth with a woven glint.
     vec2 w=vec2(o.x+o.z,o.y)*150.;
