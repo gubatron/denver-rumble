@@ -128,6 +128,12 @@ fn handler(cb: impl FnMut(Event) + 'static) -> js_sys::Function {
         .into_js_value()
         .unchecked_into()
 }
+/// What somebody is saying, for whoever plays without sound.
+fn caption(who: &str, words: &str) {
+    let e = el("speech");
+    html("speech", &format!("<p><b>{who}</b>{words}</p>"));
+    e.set_class_name(if e.class_name() == "a" { "b" } else { "a" });
+}
 /// The death banner, with the joke the announcer is telling.
 fn obituary(joke: &str, facts: &str) {
     el("shout").set_class_name("");
@@ -890,6 +896,9 @@ struct Client {
     /// When you last used your own.
     cast_at: Option<u32>,
     announcer: Option<voice::Announcer>,
+    cast: Option<voice::Cast>,
+    villain: voice::Villain,
+    boasts: voice::Boasts,
     last_hud: String,
     last_camp: String,
     /// The stage on the open map, and the one the squad was at a moment ago.
@@ -1017,6 +1026,50 @@ impl Client {
         self.debrief = Some(record::debrief(&self.runs));
     }
     /// Another champion comes on, and is remembered for the next visit.
+    /// Let the bosses and the champions talk. True when your own champion does.
+    fn converse(&mut self, next: &State) -> bool {
+        if let (Some(cast), Some(ctx)) = (&mut self.cast, &self.audio) {
+            cast.prepare(ctx, next.coop.as_ref().map(|_| next.level), &next.players);
+        }
+        let mut say = |name: &str, seat, volume| {
+            if let (false, Some(cast), Some(ctx)) = (self.muted, &mut self.cast, &self.audio) {
+                cast.say(ctx, name, seat, volume);
+            }
+        };
+        if let Some(c) = &next.coop {
+            let here = stage(next.level);
+            let aide = |p: &Player| matches!(p.role, Role::Elite(_)) && p.dead == 0;
+            let aide = next.players.iter().any(aide);
+            if let Some(line) = self.villain.speak(next.level, c.phase, next.tick, aide) {
+                let who = if line.starts_with("Secretary") {
+                    here.elite.name
+                } else {
+                    here.boss.name
+                };
+                caption(who, voice::words(&line).unwrap_or_default());
+                say(&line, 0, 1.);
+            }
+        } else {
+            self.villain = voice::Villain::default();
+        }
+        let ear = next.players.iter().find(|p| p.id == self.id);
+        let ear = ear.map_or(V::default(), |p| p.p);
+        // Campaign crowds die in heaps.
+        let gap = if next.coop.is_some() { 9 } else { 6 } * HZ;
+        let heard = self.boasts.hear(
+            &next.players,
+            self.id,
+            ear,
+            next.tick,
+            gap,
+            js_sys::Math::random,
+        );
+        let Some((who, line, volume)) = heard else {
+            return false;
+        };
+        say(&line, 1, volume);
+        who == self.id
+    }
     fn choose_hero(&mut self, n: u8) {
         if n != self.hero {
             self.pick.enter(now());
@@ -1392,6 +1445,7 @@ impl Client {
                 }
             }
         }
+        let boasted = self.converse(&next);
         if let Some(p) = next.players.iter().find(|p| p.id == self.id) {
             let end = next
                 .coop
@@ -1446,6 +1500,9 @@ impl Client {
                 Some((voice::INVINCIBLE, "Invincible!".to_owned()))
             } else if burned && !(scored && p.streak % 5 == 0) {
                 Some((voice::BURNED, "BUUUUURN!".to_owned()))
+            } else if boasted && p.streak % 5 != 0 {
+                // Your champion is talking.
+                None
             } else if quick && p.streak % 5 != 0 && self.quipped.over(next.tick, 10 * HZ * calm) {
                 let (line, joke) = self.quips.next(js_sys::Math::random);
                 Some((line, joke.to_owned()))
@@ -2564,6 +2621,7 @@ fn enter(a: &Rc<RefCell<Client>>, ws: &WebSocket, prefix: &str) {
             c.bank = sound::Bank::new(&ctx);
             c.music = music::Deck::new(&ctx, &master).ok();
             c.announcer = Some(voice::Announcer::new(&ctx, &master));
+            c.cast = Some(voice::Cast::new(&master));
             c.master = Some(master);
             c.audio = Some(ctx);
         }

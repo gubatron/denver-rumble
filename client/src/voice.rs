@@ -1,7 +1,12 @@
 // The announcer. Recorded lines live in web/voice, see client/assets/announcer.py.
-use std::{cell::RefCell, rc::Rc};
+use rumble_sim::{HEROES, HZ, Level, Phase, Player, V};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
-use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioNode, Response};
+use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioNode, GainNode, Response};
 /// Lines for 2 to 10 kills in a row, then the extras, the quick kills and the deaths.
 const LINES: usize = CASTS + rumble_sim::MOVES.len();
 /// The names of the signature moves, in the order of `MOVES`.
@@ -117,11 +122,13 @@ impl Jokes {
         (self.first + n, text.unwrap_or_default())
     }
 }
-fn load(ctx: &AudioContext, clips: &Clips, n: usize) {
-    let (ctx, clips) = (ctx.clone(), clips.clone());
+fn load(ctx: &AudioContext, file: &str, keep: impl FnOnce(AudioBuffer) + 'static) {
+    let ctx = ctx.clone();
     let decode = Closure::once_into_js(move |bytes: JsValue| {
         let keep = Closure::once_into_js(move |clip: JsValue| {
-            clips.borrow_mut()[n] = clip.dyn_into().ok();
+            if let Ok(clip) = clip.dyn_into() {
+                keep(clip);
+            }
         });
         if let Ok(p) = ctx.decode_audio_data(bytes.unchecked_ref()) {
             then(&p, &keep);
@@ -133,7 +140,7 @@ fn load(ctx: &AudioContext, clips: &Clips, n: usize) {
         }
     });
     if let Some(w) = web_sys::window() {
-        then(&w.fetch_with_str(&file(n)), &read);
+        then(&w.fetch_with_str(file), &read);
     }
 }
 /// A line that fails to load is skipped, so failures are ignored.
@@ -147,9 +154,12 @@ pub fn then(p: &js_sys::Promise, f: &JsValue) {
 impl Announcer {
     /// `to` is the shared limiter, so gunfire dips while the announcer shouts.
     pub fn new(ctx: &AudioContext, to: &AudioNode) -> Self {
-        let clips = Rc::new(RefCell::new(vec![None; LINES]));
+        let clips: Clips = Rc::new(RefCell::new(vec![None; LINES]));
         for n in 0..LINES {
-            load(ctx, &clips, n);
+            let clips = clips.clone();
+            load(ctx, &file(n), move |clip| {
+                clips.borrow_mut()[n] = Some(clip)
+            });
         }
         Self {
             clips,
@@ -171,6 +181,270 @@ impl Announcer {
         let _ = source.start();
         self.speaking = Some(source);
     }
+}
+/// Kills of one player this close together count as one stroke.
+const STROKE: u32 = 3 * HZ / 2;
+/// What each champion can say, and each boss: a greeting, two taunts and last words.
+const REMARKS: usize = 4;
+/// Ticks between the taunts of a boss.
+const TAUNT: u32 = 15 * HZ;
+/// Too far away to hear another champion.
+const EARSHOT: f32 = 24.;
+/// The recorded words of `name`. See client/assets/characters.py.
+pub fn words(name: &str) -> Option<&'static str> {
+    include_str!("../assets/characters.txt")
+        .lines()
+        .filter_map(|l| l.split_once('|'))
+        .find(|(n, _)| *n == name)
+        .and_then(|(_, rest)| rest.split_once('|'))
+        .map(|(_, text)| text)
+}
+fn boss(level: Level, n: usize) -> String {
+    format!("{level:?}{n}")
+}
+fn champion(hero: u8, n: usize) -> String {
+    format!("Hero{hero}-{n}")
+}
+/// The bosses and the champions. Their lines are fetched when somebody who might say
+/// them is around, because all of them together would fill the memory of a phone.
+pub struct Cast {
+    clips: Rc<RefCell<HashMap<String, AudioBuffer>>>,
+    wanted: HashSet<String>,
+    to: AudioNode,
+    /// A boss and a champion can talk at the same time.
+    talking: [Option<AudioBufferSourceNode>; 2],
+}
+impl Cast {
+    pub fn new(to: &AudioNode) -> Self {
+        Self {
+            clips: Rc::default(),
+            wanted: HashSet::new(),
+            to: to.clone(),
+            talking: [None, None],
+        }
+    }
+    /// Get ready for this place and these champions, and forget the others.
+    pub fn prepare(&mut self, ctx: &AudioContext, stage: Option<Level>, players: &[Player]) {
+        let mut heroes = [false; HEROES.len() + 1];
+        for p in players {
+            if let Some(h) = heroes.get_mut(usize::from(p.hero)) {
+                *h = true;
+            }
+        }
+        let mut wanted: HashSet<String> = (1..heroes.len())
+            .filter(|&h| heroes[h])
+            .flat_map(|h| (1..=REMARKS).map(move |n| champion(h as u8, n)))
+            .collect();
+        if let Some(level) = stage {
+            wanted.extend((1..=REMARKS).map(|n| boss(level, n)));
+            if level == Level::Capitol {
+                wanted.extend(["Secretary1".into(), "Secretary2".into()]);
+            }
+        }
+        if wanted == self.wanted {
+            return;
+        }
+        self.clips.borrow_mut().retain(|n, _| wanted.contains(n));
+        for name in wanted.difference(&self.wanted).cloned() {
+            let clips = self.clips.clone();
+            load(ctx, &format!("voice/cast/{name}.mp3"), move |clip| {
+                clips.borrow_mut().insert(name, clip);
+            });
+        }
+        self.wanted = wanted;
+    }
+    /// `seat` is 0 for bosses and 1 for champions.
+    pub fn say(&mut self, ctx: &AudioContext, name: &str, seat: usize, volume: f32) {
+        if let Some(old) = self.talking[seat].take() {
+            let _ = old.disconnect();
+        }
+        let clips = self.clips.borrow();
+        let (Some(clip), Ok(source), Ok(gain)) = (
+            clips.get(name),
+            ctx.create_buffer_source(),
+            ctx.create_gain(),
+        ) else {
+            return;
+        };
+        let gain: GainNode = gain;
+        gain.gain().set_value(volume);
+        source.set_buffer(Some(clip));
+        let _ = source.connect_with_audio_node(&gain);
+        let _ = gain.connect_with_audio_node(&self.to);
+        let _ = source.start();
+        self.talking[seat] = Some(source);
+    }
+}
+/// Decides when the boss of a stage says something.
+#[derive(Default)]
+pub struct Villain {
+    phase: Option<Phase>,
+    next: u32,
+    taunts: usize,
+    aide: bool,
+}
+impl Villain {
+    /// The line to say now. `aide` is whether the mini-boss is standing.
+    pub fn speak(&mut self, level: Level, phase: Phase, tick: u32, aide: bool) -> Option<String> {
+        let was = self.phase.replace(phase);
+        let had = std::mem::replace(&mut self.aide, aide);
+        // Whoever joins midway hears the next line.
+        let was = was?;
+        if was != phase {
+            self.next = tick + TAUNT;
+            match (was, phase) {
+                (_, Phase::Boss) => return Some(boss(level, 1)),
+                (Phase::Boss, Phase::Won | Phase::Moving) => return Some(boss(level, REMARKS)),
+                _ => {}
+            }
+        }
+        if level == Level::Capitol && aide != had && matches!(phase, Phase::Wave | Phase::Objective)
+        {
+            return Some(if aide { "Secretary1" } else { "Secretary2" }.into());
+        }
+        if phase == Phase::Boss && tick >= self.next {
+            self.next = tick + TAUNT;
+            self.taunts += 1;
+            return Some(boss(level, 2 + self.taunts % 2));
+        }
+        None
+    }
+}
+/// Notices champions who take out two or more at a stroke.
+#[derive(Default)]
+pub struct Boasts {
+    /// Kills of each player, and when the last one was.
+    tally: HashMap<u32, (u32, Option<u32>)>,
+    /// The last remark of each champion.
+    said: [usize; HEROES.len() + 1],
+    mine: Rest,
+    others: Rest,
+}
+impl Boasts {
+    /// Who boasts now, with which line, and how loudly. `me` goes before everyone else.
+    pub fn hear(
+        &mut self,
+        players: &[Player],
+        me: u32,
+        ear: V,
+        tick: u32,
+        gap: u32,
+        random: impl Fn() -> f64,
+    ) -> Option<(u32, String, f32)> {
+        self.tally
+            .retain(|id, _| players.iter().any(|p| p.id == *id));
+        let mut best: Option<(&Player, f32)> = None;
+        for p in players.iter().filter(|p| p.hero != 0) {
+            let Some((kills, last)) = self.tally.insert(p.id, (p.kills, None)) else {
+                continue;
+            };
+            let new = p.kills.saturating_sub(kills);
+            let last = last.filter(|t| *t <= tick && p.kills >= kills);
+            let stroke = new > 1 || new == 1 && last.is_some_and(|t| tick - t <= STROKE);
+            let when = if new > 0 { Some(tick) } else { last };
+            self.tally.insert(p.id, (p.kills, when));
+            let far = if p.id == me { 0. } else { (p.p - ear).len() };
+            if stroke && p.dead == 0 && far < EARSHOT && best.is_none_or(|b| far < b.1) {
+                best = Some((p, far));
+            }
+        }
+        let (p, far) = best?;
+        let mine = p.id == me;
+        let rest = if mine {
+            &mut self.mine
+        } else {
+            &mut self.others
+        };
+        if usize::from(p.hero) >= self.said.len()
+            || !rest.over(tick, if mine { gap } else { gap * 2 })
+        {
+            return None;
+        }
+        // Any remark but the last one.
+        let said = &mut self.said[usize::from(p.hero)];
+        let step = 1 + (random() * (REMARKS - 1) as f64) as usize % (REMARKS - 1);
+        *said = (*said + step) % REMARKS;
+        let volume = if mine {
+            1.
+        } else {
+            0.75 * (1. - far / EARSHOT * 0.7)
+        };
+        Some((p.id, champion(p.hero, *said + 1), volume))
+    }
+}
+#[test]
+fn everyone_has_recorded_words() {
+    let stages = rumble_sim::CAMPAIGN
+        .iter()
+        .flat_map(|&l| [Some(l), rumble_sim::stage(l).then]);
+    let mut names: Vec<_> = stages
+        .flatten()
+        .flat_map(|l| (1..=REMARKS).map(move |n| boss(l, n)))
+        .chain((1..=HEROES.len()).flat_map(|h| (1..=REMARKS).map(move |n| champion(h as u8, n))))
+        .chain(["Secretary1".to_owned(), "Secretary2".to_owned()])
+        .collect();
+    for name in &names {
+        assert!(words(name).is_some_and(|w| !w.is_empty()), "{name}");
+        let path = format!(
+            "{}/../web/voice/cast/{name}.mp3",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        assert!(std::path::Path::new(&path).exists(), "{path}");
+    }
+    names.sort();
+    names.dedup();
+    let script = include_str!("../assets/characters.txt");
+    assert_eq!(script.lines().count(), names.len());
+}
+#[test]
+fn a_boss_greets_taunts_and_says_goodbye() {
+    let mut v = Villain::default();
+    let mut at = |phase, tick| v.speak(Level::Zoo, phase, tick, false);
+    assert_eq!(at(Phase::Objective, 0), None);
+    assert_eq!(at(Phase::Boss, 10).as_deref(), Some("Zoo1"));
+    assert_eq!(at(Phase::Boss, 11), None);
+    let a = at(Phase::Boss, 10 + TAUNT);
+    let b = at(Phase::Boss, 10 + 2 * TAUNT);
+    assert!(
+        a != b
+            && [&a, &b]
+                .iter()
+                .all(|l| matches!(l.as_deref(), Some("Zoo2" | "Zoo3")))
+    );
+    assert_eq!(at(Phase::Won, 2000).as_deref(), Some("Zoo4"));
+    assert_eq!(at(Phase::Gather, 2100), None);
+    let mut v = Villain::default();
+    let mut at = |aide| v.speak(Level::Capitol, Phase::Wave, 5, aide);
+    assert_eq!((at(false), at(true).as_deref()), (None, Some("Secretary1")));
+    assert_eq!(at(false).as_deref(), Some("Secretary2"));
+}
+#[test]
+fn champions_boast_about_two_kills_at_a_stroke() {
+    let who = |id, kills, x| Player {
+        id,
+        kills,
+        hero: 3,
+        p: V(x, 0.),
+        ..Default::default()
+    };
+    let mut b = Boasts::default();
+    let mut hear = |players: &[Player], tick| {
+        b.hear(players, 1, V(0., 0.), tick, 5 * HZ, || 0.5)
+            .map(|x| x.0)
+    };
+    // Joining a match where somebody already has kills is no news.
+    assert_eq!(hear(&[who(1, 7, 0.), who(2, 0, 9.)], 10), None);
+    assert_eq!(hear(&[who(1, 8, 0.), who(2, 0, 9.)], 20), None);
+    assert_eq!(hear(&[who(1, 9, 0.), who(2, 2, 9.)], 20 + STROKE), Some(1));
+    // Both have to rest, too slow does not count, and far away nobody hears it.
+    assert_eq!(hear(&[who(1, 11, 0.), who(2, 2, 9.)], 90), None);
+    assert_eq!(hear(&[who(1, 11, 0.), who(2, 4, 9.)], 100), Some(2));
+    assert_eq!(hear(&[who(1, 12, 0.), who(2, 4, 9.)], 900), None);
+    assert_eq!(hear(&[who(1, 13, 0.), who(2, 4, 9.)], 901 + STROKE), None);
+    assert_eq!(hear(&[who(1, 13, 0.), who(2, 9, 40.)], 2000), None);
+    // A new round starts from zero.
+    assert_eq!(hear(&[who(1, 1, 0.)], 5), None);
+    assert_eq!(hear(&[who(1, 3, 0.)], 6), Some(1));
 }
 #[test]
 fn every_streak_has_a_recorded_line() {

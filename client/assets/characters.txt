@@ -1,0 +1,98 @@
+RedRocks1|4|Workers of the world! Make some NOISE!
+RedRocks2|3|Seize the means of the BASS!
+RedRocks3|1|From each according to his BEAT!
+RedRocks4|1|Nein! My royalties! I mean, OUR royalties!
+CasaBonita1|2|Welcome, amigos! Dessert is now MANDATORY!
+CasaBonita2|3|More honey! For the people!
+CasaBonita3|3|Nobody leaves until they are full!
+CasaBonita4|1|Ay! I am only... puff pastry!
+Tennyson1|3|This fight was not approved. Take a number.
+Tennyson2|2|Denied! Denied! DENIED!
+Tennyson3|2|Where is your form forty B?
+Tennyson4|3|Motion carried. We are adjourned.
+MeowWolf1|2|I am your truth! Look into my eye!
+MeowWolf2|2|Your memories are problematic!
+MeowWolf3|1|You are erasing me!
+MeowWolf4|1|I can't even... see... anymore.
+Confluence1|6|This river belongs to me! Show me your permit!
+Confluence2|6|No floating! No splashing! No fun!
+Confluence3|5|You will drown in paperwork!
+Confluence4|7|My river! It still runs downhill!
+Denver1|1|All aboard! Next departure, NEVER!
+Denver2|1|Tickets! Show me your tickets, comrades!
+Denver3|2|This train is delayed forever!
+Denver4|1|End... of the line.
+Coors1|7|Every game ends in a TIE!
+Coors2|6|Nobody wins! Everybody gets a trophy!
+Coors3|7|You are too good! That's unfair!
+Coors4|7|Somebody... finally... won.
+Larimer1|3|The rent is frozen! And so are YOU!
+Larimer2|2|Nobody moves in! Nobody moves out!
+Larimer3|3|Stay cool, tenants! Forever!
+Larimer4|1|I'm melting! What a market!
+Mall1|3|Welcome aboard the free ride. Someone else is paying.
+Mall2|4|Please stand in front of the moving bus.
+Mall3|2|Stop requested. Request denied.
+Mall4|3|End of the line. Thank you for crashing with us.
+Capitol1|2|Hi, friends! I solved homelessness! It's right behind you!
+Capitol2|4|Here's your hotel key! Catch!
+Capitol3|3|We're just one more tax away!
+Capitol4|1|This is not a recall! It's a listening tour!
+Secretary1|2|Your vote has been VOIDED!
+Secretary2|4|Nobody look at my sticky notes!
+ArtMuseum1|2|Everyone is guilty! Especially YOU!
+ArtMuseum2|2|Apologize! Louder! Not good enough!
+ArtMuseum3|1|Silence is violence! Talking is violence too!
+ArtMuseum4|4|I'm just... a sculpture!
+WashPark1|2|Your grass is half an inch too tall!
+WashPark2|2|That's a fine! And that's a fine!
+WashPark3|4|Fun requires a permit!
+WashPark4|3|This meeting is adjourned!
+Cheesman1|1|Boo! The rent is THEFT!
+Cheesman2|1|First I haunted Europe! Now, Denver!
+Cheesman3|1|You have nothing to lose but your heads!
+Cheesman4|3|But who will pay my bills?
+Colfax1|3|Insert coin to be defunded.
+Colfax2|4|Spare change! Spare change! Spare change!
+Colfax3|1|Police not found. Error. Error.
+Colfax4|1|Out. Of. Order.
+CityPark1|3|Honk! This park is under surveillance!
+CityPark2|4|All in favor of biting, say honk!
+CityPark3|4|Birds aren't real! We are the government!
+CityPark4|4|Motion to surrender! Honk! Seconded!
+Zoo1|6|I am free! Now pay your union dues!
+Zoo2|6|Every cage is open! Hug the bear!
+Zoo3|8|Share the honey, or lose the hand!
+Zoo4|6|Bear... needs... a nap.
+Airport1|4|Your flight has been cancelled. FOREVER!
+Airport2|3|Welcome to Denver! Now BURN!
+Airport3|1|My eyes are red because I never sleep!
+Airport4|1|Back... to the pedestal.
+Underground1|3|I have planned everything. Including your defeat.
+Underground2|3|This was in my five-year plan!
+Underground3|4|Two plus two is whatever I say!
+Underground4|3|I did not... plan... for this.
+Hero1-1|5|Uh, yeah. That was, um, a nominal double kill.
+Hero1-2|7|Ha ha! They were, uh, already obsolete.
+Hero1-3|8|Two at once. That's just, um, first principles.
+Hero1-4|7|You're going to Mars! One way! Ha ha!
+Hero2-1|8|Two bad ideas, permanently cured!
+Hero2-2|6|My friends, that was spectacular!
+Hero2-3|7|I diagnose you both with being dead!
+Hero2-4|6|Quick, hide under the desk! Oh, too late!
+Hero3-1|6|Whoa! Dude! That is INSANE!
+Hero3-2|8|Two at once? That's wild, man!
+Hero3-3|8|Bro! Have you ever seen a chimp do that?
+Hero3-4|8|Pull that up! Play it again!
+Hero4-1|7|Okay, so, that's two of you down, and zero arguments.
+Hero4-2|8|Let's say, hypothetically, you both just lost.
+Hero4-3|5|Destroyed with facts, logic, and ammunition!
+Hero4-4|7|That's not an opinion, that's a double kill!
+Hero5-1|8|Well, that's what you get, bucko!
+Hero5-2|8|Clean up your room! Both of you!
+Hero5-3|6|And that's no joke, man! It's no joke!
+Hero5-4|5|Stand up straight! Oh, wait. You can't.
+Hero6-1|3|¡Afuera! ¡Los dos, AFUERA!
+Hero6-2|3|¡Se les acabó la fiesta!
+Hero6-3|3|¡Motosierra para todos!
+Hero6-4|3|¡Viva la libertad!
