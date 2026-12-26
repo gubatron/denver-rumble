@@ -885,7 +885,7 @@ struct Client {
     prev_deaths: u32,
     jokes: voice::Jokes,
     /// The last death got the long shout.
-    faaah: bool,
+    faaah: u32,
     quips: voice::Jokes,
     /// When the last kill was, and when these jokes were last told.
     last_kill: Option<u32>,

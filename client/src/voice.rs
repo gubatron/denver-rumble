@@ -69,12 +69,12 @@ impl Rest {
         ready
     }
 }
-/// Whether this death gets the shout: one in four on average, never two in a row.
-/// `roll` is a random number from 0 to 1.
-pub fn faaah(last: &mut bool, roll: f64) -> bool {
-    // A third of the deaths that may have it come to a quarter of all.
-    *last = !*last && roll < 1. / 3.;
-    *last
+/// Whether this death gets the shout: two in three, and never three without it.
+/// `roll` is a random number from 0 to 1, `quiet` how many deaths went without.
+pub fn faaah(quiet: &mut u32, roll: f64) -> bool {
+    let now = *quiet > 1 || roll < 0.63;
+    *quiet = if now { 0 } else { *quiet + 1 };
+    now
 }
 /// Whether a kill at `tick` came right after the one at `last`.
 pub fn quick(last: Option<u32>, tick: u32) -> bool {
@@ -491,16 +491,14 @@ fn jokes_do_not_repeat_until_all_were_told() {
     assert_eq!(first.len(), PAPERS - DEATHS);
 }
 #[test]
-fn a_quarter_of_the_deaths_get_the_shout() {
-    let (mut last, mut before, mut count, mut seed) = (false, false, 0, 7u32);
+fn two_thirds_of_the_deaths_get_the_shout() {
+    let (mut quiet, mut count, mut seed) = (0, 0, 7u32);
     for _ in 0..4000 {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let now = faaah(&mut last, f64::from(seed) / 4_294_967_296.);
-        assert!(!(now && before));
-        count += u32::from(now);
-        before = now;
+        count += u32::from(faaah(&mut quiet, f64::from(seed) / 4_294_967_296.));
+        assert!(quiet < 3);
     }
-    assert!((900..=1100).contains(&count), "{count}");
+    assert!((2550..=2800).contains(&count), "{count}");
 }
 #[test]
 fn quick_kills_and_rests_are_timed() {
