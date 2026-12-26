@@ -450,14 +450,43 @@ fn deputy(m: &mut Mesh, p: &Player, act: &Act) {
     crawdad(m, &root, &pinch);
     let hat = root.of(Pose::at(0.1 + 0.7 * fall, 0., 4.35 - 1.5 * fall));
     let paint = |k: u32| if pinch.white { 0xffffff } else { k };
-    ball(m, &hat, [0., 0., 0.], [0.72, 0.68, 0.6], paint(0xffd21f));
-    slab(
+    let helmet = [0xb15a22, 0xcd902c, 0x953022][p.id as usize % 3];
+    for side in [-1., 1.] {
+        let clip = hat.of(Pose::at(0., side * 0.641, 0.082).roll(-side * 1.57));
+        cast(
+            m,
+            &clip,
+            Model::BILLET,
+            [0.; 3],
+            [0.438, 0.446, 0.136],
+            paint(0x31242b),
+        );
+        for i in 0..4 {
+            let f = i as f32;
+            let rim = hat.of(Pose::at(-0.413 + 0.263 * f, side * 0.355, 0.406).roll(-side * 0.53));
+            tailor(m, &rim, [0.; 3], [0.133, 0.262, 0.16], paint(0x773d27));
+        }
+    }
+    let lamp = hat.of(Pose::at(0.648, 0., 0.226).pitch(1.57));
+    cast(
         m,
-        &hat,
-        [0.15, 0., -0.05],
-        [1.8, 1.5, 0.12],
-        paint(0xffd21f),
+        &lamp,
+        Model::BILLET,
+        [0.; 3],
+        [0.552, 0.551, 0.31],
+        paint(0x45302d),
     );
+    m.glow(|m| {
+        oval(
+            m,
+            &lamp,
+            [0., 0., 0.16],
+            [0.35, 0.35, 0.098],
+            paint(0xffb540),
+        )
+    });
+    ball(m, &hat, [0., 0., 0.], [0.72, 0.68, 0.6], paint(helmet));
+    slab(m, &hat, [0.15, 0., -0.05], [1.8, 1.5, 0.12], paint(helmet));
     slab(m, &hat, [0., 0., 0.42], [1.2, 0.2, 0.4], paint(WHITE));
 }
 /// Still looking for the safe. The river took it, and later it took him.
@@ -544,6 +573,34 @@ fn prospector(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         (0.31, 0.3),
         paint(INK),
     );
+    for side in [-1., 1.] {
+        let suspender = root.of(Pose::at(0.348, side * 0.21, 1.081).roll(side * 0.145));
+        slab(
+            m,
+            &suspender,
+            [0.; 3],
+            [0.052, 0.093, 0.53],
+            paint(0x452322),
+        );
+        slab(
+            m,
+            &suspender,
+            [0.036, 0., -0.067],
+            [0.026, 0.11, 0.095],
+            paint(0xf0ac49),
+        );
+        for i in 0..3 {
+            let tuft =
+                root.of(Pose::at(0.27, side * (0.061 + i as f32 * 0.064), 1.352).pitch(-0.253));
+            tailor(
+                m,
+                &tuft,
+                [0.; 3],
+                [0.168, 0.118, 0.475 - i as f32 * 0.042],
+                paint(if i % 2 == 0 { 0x76513b } else { 0x432b26 }),
+            );
+        }
+    }
     // The pickaxe goes up and down, the lantern swings.
     let chop = 0.5 + 0.5 * (t * 5.).sin();
     let hand = [0.42 + 0.15 * chop, -0.5, 1.5 - 0.3 * chop];

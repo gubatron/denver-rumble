@@ -452,6 +452,44 @@ fn figure(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) -> bool {
                 ..Default::default()
             };
             goose(m, &q, &mood, t, hurt);
+            let hull = q.roll(if mood.walking {
+                (t * 9.).sin() * 0.13
+            } else {
+                0.
+            });
+            let c = |k| if hurt { 0xffffff } else { k };
+            let shell = [0x744831, 0x4f3534, 0x443c30][p.id as usize % 3];
+            for side in [-1., 1.] {
+                let pod = hull.of(Pose::at(-0.25, side * 0.864, 1.675).roll(-side * 1.57));
+                for (z, d, k) in [
+                    (0., 0.696, shell),
+                    (0.108, 0.515, 0x251e24),
+                    (0.186, 0.315, 0xc67928),
+                ] {
+                    cast(m, &pod, Model::BILLET, [0., 0., z], [d, d, 0.174], c(k));
+                }
+                for i in 0..4 {
+                    let blade = hull
+                        .of(Pose::at(-0.912 + i as f32 * 0.249, side * 0.639, 2.049).pitch(0.48));
+                    tailor(
+                        m,
+                        &blade,
+                        [0.; 3],
+                        [0.437, 0.319, 0.151],
+                        c(if i % 2 == 0 { shell } else { 0x2e2827 }),
+                    );
+                }
+                let aerial = hull.of(Pose::at(-0.727, side * 0.316, 2.25).pitch(-0.47));
+                let len = 0.538 + 0.105 * (p.id % 3) as f32;
+                slab(
+                    m,
+                    &aerial,
+                    [0., 0., len * 0.5],
+                    [0.071, 0.071, len],
+                    c(0x29252c),
+                );
+                m.glow(|m| oval(m, &aerial, [0., 0., len], [0.157; 3], c(0xff451b)));
+            }
             if p.dead > 0 {
                 dizzy(m, p.p, 1.3, 0.5, t);
             }
@@ -539,8 +577,8 @@ fn member(m: &mut Mesh, puffs: &mut Mesh, p: &Player, hurt: bool, t: f32) {
 /// A duck in a trench coat. Nobody suspects a thing.
 fn mallard(m: &mut Mesh, p: &Player, hurt: bool, t: f32) {
     let c = |k: u32| if hurt { 0xffffff } else { k };
-    const COAT: u32 = 0xc9a468;
-    const GREEN: u32 = 0x0f8a4c;
+    const COAT: u32 = 0x996739;
+    const GREEN: u32 = 0x125038;
     const ORANGE: u32 = 0xff8a1e;
     let age = fallen(p);
     let step = if p.moving && p.dead == 0 {
@@ -595,6 +633,11 @@ fn mallard(m: &mut Mesh, p: &Player, hurt: bool, t: f32) {
     for s in [-1., 1.] {
         slab(m, q, [0.38, s * 0.22, 1.55], [0.22, 0.26, 0.3], c(0xb08a50));
         slab(m, q, [0.05, s * 0.6, 1.25], [0.32, 0.24, 0.55], c(COAT));
+        let flap = q.of(Pose::at(0.424, s * 0.263, 1.386).roll(s * 0.35));
+        tailor(m, &flap, [0.; 3], [0.16, 0.181, 0.548], c(0x674126));
+        for z in [1.146, 1.269, 1.392] {
+            oval(m, q, [0.538, s * 0.131, z], [0.077; 3], c(0xcb8735));
+        }
         let sleeve = q.of(Pose::at(0.05, s * 0.58, 1.12).yaw(-s * 0.35));
         slab(m, &sleeve, [0.32, 0., 0.], [0.7, 0.22, 0.24], c(COAT));
         slab(m, &sleeve, [0.7, 0., 0.], [0.14, 0.18, 0.2], c(GREEN));

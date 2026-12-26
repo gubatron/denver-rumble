@@ -733,7 +733,7 @@ fn horse(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
 fn gargoyle(m: &mut Mesh, p: &Player, act: &Act) {
     let t = act.t;
     let paint = |k: u32| if act.hurt > 0.3 { 0xffffff } else { k };
-    let (stone, dark, pale) = (paint(0x6f7d92), paint(0x434c5e), paint(0x93a1b4));
+    let (stone, dark, pale) = (paint(0x605460), paint(0x302630), paint(0x927963));
     let bone = paint(0xe8e0c8);
     let mut root = Pose::stand(p.p, p.height + 0.1 * (t * 3.).sin(), p.dir).grow(1.25);
     if p.dead > 0 {
@@ -748,6 +748,41 @@ fn gargoyle(m: &mut Mesh, p: &Player, act: &Act) {
     let limb = |m: &mut Mesh, a: Pt, b: Pt, ra: f32, rb: f32, k: u32| {
         rod(m, at(a), at(b), ra * 1.25, rb * 1.25, k, 7);
     };
+    for side in [-1., 1.] {
+        let jaw = root.of(Pose::at(0.573, side * 0.207, 1.497).roll(side * 0.4));
+        oval(m, &jaw, [0.; 3], [0.284, 0.153, 0.201], dark);
+        for i in 0..3 {
+            let tooth =
+                root.of(Pose::at(0.854, side * (0.049 + 0.059 * i as f32), 1.347).pitch(-0.19));
+            tailor(
+                m,
+                &tooth,
+                [0.; 3],
+                [0.063, 0.048, 0.079 + 0.028 * i as f32],
+                bone,
+            );
+            let plate =
+                root.of(Pose::at(0.387, side * 0.199, 0.8 + 0.143 * i as f32).roll(side * 0.47));
+            oval(
+                m,
+                &plate,
+                [0.; 3],
+                [0.208, 0.466, 0.175],
+                if i % 2 == 0 { stone } else { pale },
+            );
+        }
+        for i in 0..4 {
+            let f = i as f32;
+            limb(
+                m,
+                [-0.372, side * 0.16, 0.81 + f * 0.196],
+                [-0.61 - f * 0.046, side * 0.215, 1.02 + f * 0.213],
+                0.087,
+                0.006,
+                pale,
+            );
+        }
+    }
     // Hunched chest, belly and heavy brow.
     ball(m, at([0., 0., 1.15]), [0.62, 0.6, 0.62], stone);
     ball(m, at([0.02, 0., 0.68]), [0.42, 0.45, 0.42], stone);
@@ -938,6 +973,33 @@ fn stray(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         pose = pose.roll(shake).yaw(shake);
     }
     cart(m, &pose, p.id as usize, t, act.hurt > 0.3);
+    let c = |k| if act.hurt > 0.3 { 0xffffff } else { k };
+    let trim = [0x672438, 0x805126, 0x49353f][p.id as usize % 3];
+    for side in [-1., 1.] {
+        let hub = pose.of(Pose::at(0.49, side * 0.536, 0.268).roll(-side * 1.57));
+        cast(
+            m,
+            &hub,
+            Model::BILLET,
+            [0.; 3],
+            [0.238, 0.238, 0.121],
+            c(0xb47a36),
+        );
+        for i in 0..4 {
+            let vent =
+                pose.of(Pose::at(0.915, side * (0.06 + i as f32 * 0.095), 0.548).roll(side * 0.22));
+            slab(m, &vent, [0.; 3], [0.08, 0.055, 0.139], c(trim));
+        }
+        let guard = pose.of(Pose::at(0.896, side * 0.284, 0.786).pitch(1.57));
+        cast(
+            m,
+            &guard,
+            Model::BILLET,
+            [0.; 3],
+            [0.461, 0.427, 0.161],
+            c(0x32252b),
+        );
+    }
     if p.dead > 0 {
         return;
     }

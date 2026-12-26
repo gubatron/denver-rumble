@@ -644,24 +644,24 @@ fn canoe(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         .grow(1.3);
     for i in 0..5 {
         let z = 0.15 + i as f32 * 0.19;
-        let k = [0x2f6f96, 0xeafcff][i % 2];
-        slab(m, &man, [0., 0., z], [0.46, 0.74, 0.19], paint(k));
+        let k = [0x542033, 0xe3c99d][i % 2];
+        tailor(m, &man, [0., 0., z], [0.46, 0.74, 0.19], paint(k));
     }
-    let skin = paint(0xc4f4ec);
-    slab(m, &man, [0.04, 0., 1.36], [0.44, 0.46, 0.5], skin);
+    let skin = paint(0xa6b696);
+    oval(m, &man, [0.04, 0., 1.36], [0.44, 0.46, 0.5], skin);
     slab(
         m,
         &man,
         [-0.06, 0., 1.64],
         [0.52, 0.54, 0.16],
-        paint(0x4a8f9a),
+        paint(0x493037),
     );
     slab(
         m,
         &man,
         [-0.2, 0., 1.46],
         [0.2, 0.54, 0.34],
-        paint(0x4a8f9a),
+        paint(0x493037),
     );
     m.glow(|m| {
         for y in [-0.12, 0.12] {
@@ -669,6 +669,22 @@ fn canoe(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         }
     });
     slab(m, &man, [0.27, 0., 1.2], [0.03, 0.12, 0.05], 0x2a5f6a);
+    for side in [-1., 1.] {
+        oval(
+            m,
+            &man,
+            [0.221, side * 0.109, 1.4],
+            [0.119, 0.186, 0.181],
+            paint(0x361927),
+        );
+        let whisker = man.of(Pose::at(0.272, side * 0.109, 1.261).roll(-side * 0.37));
+        oval(m, &whisker, [0.; 3], [0.082, 0.296, 0.091], paint(0x362224));
+        for i in 0..3 {
+            let lock = man.of(Pose::at(0.131 - 0.076 * i as f32, side * 0.223, 1.369).pitch(0.31));
+            tailor(m, &lock, [0.; 3], [0.109, 0.106, 0.409], paint(0x483733));
+        }
+    }
+    oval(m, &man, [0.259, 0., 1.343], [0.123, 0.09, 0.141], skin);
     // Paddle on one side, then the other.
     let beat = (t * 3.2).sin();
     let grip = [0.45, beat * 0.2, 1.05];
@@ -726,7 +742,7 @@ fn canoe(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
 fn flamingo(m: &mut Mesh, p: &Player, act: &Act) {
     let t = act.t + p.id as f32 * 0.6;
     let paint = |k: u32| if act.hurt > 0.3 { 0xffffff } else { k };
-    const PINK: u32 = 0xff5fa8;
+    const PINK: u32 = 0xd34b60;
     let gone = fallen(p);
     let stride = if p.dead == 0 && p.moving {
         (t * 14.).sin()
@@ -783,7 +799,13 @@ fn flamingo(m: &mut Mesh, p: &Player, act: &Act) {
         let wing = body
             .of(Pose::at(-0.12, s * 0.34, 0.1))
             .roll(s * (0.2 + 0.25 * (t * 14.).sin()));
-        slab(
+        plumage(
+            m,
+            &wing.of(Pose::at(-0.047, s * 0.098, 0.).pitch(0.68)),
+            [0x75203c, 0xed8562],
+            act.hurt > 0.3,
+        );
+        oval(
             m,
             &wing,
             [0., s * 0.05, 0.],

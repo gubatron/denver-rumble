@@ -403,6 +403,7 @@ fn penguin(m: &mut Mesh, p: &Player, hurt: bool, t: f32) {
     let c = |k: u32| if hurt { 0xffffff } else { k };
     let (q, step) = bird(p, t, 0.2);
     let q = &q.grow(1.05);
+    let scarf = [0x812132, 0xbe451e, 0xa66c19][p.id as usize / 3 % 3];
     for s in [-1., 1.] {
         let x = 0.1 + s * step * 0.12;
         slab(m, q, [x, s * 0.17, 0.05], [0.36, 0.22, 0.1], c(0xff9a28));
@@ -436,9 +437,9 @@ fn penguin(m: &mut Mesh, p: &Player, hurt: bool, t: f32) {
         m,
         q,
         &[[0.02, 0., 0.97, 0.33, 0.33], [0.02, 0., 1.1, 0.31, 0.31]],
-        c(RED),
+        c(scarf),
     );
-    slab(m, q, [-0.33, 0.1, 0.8], [0.07, 0.17, 0.42], c(RED));
+    slab(m, q, [-0.33, 0.1, 0.8], [0.07, 0.17, 0.42], c(scarf));
     for s in [-1., 1.] {
         let flap = 0.35 + 0.35 * (t * 11.).sin().abs();
         let wing = q.of(Pose::at(0., s * 0.34, 0.92)).roll(s * flap);
@@ -449,18 +450,31 @@ fn penguin(m: &mut Mesh, p: &Player, hurt: bool, t: f32) {
             [0.26, 0.08, 0.56],
             c(0x20242e),
         );
-        slab(m, q, [0.24, s * 0.11, 1.28], [0.06, 0.11, 0.11], c(WHITE));
-        slab(m, q, [0.28, s * 0.1, 1.27], [0.03, 0.05, 0.07], c(BLACK));
+        plumage(
+            m,
+            &wing.of(Pose::at(0., s * 0.071, -0.301).grow(0.65)),
+            [0x181622, 0x413546],
+            hurt,
+        );
+        oval(
+            m,
+            q,
+            [0.152, s * 0.174, 1.192],
+            [0.17, 0.118, 0.19],
+            c(0xe6c197),
+        );
+        oval(m, q, [0.24, s * 0.11, 1.28], [0.06, 0.11, 0.11], c(WHITE));
+        oval(m, q, [0.28, s * 0.1, 1.27], [0.03, 0.05, 0.07], c(BLACK));
     }
     slab(m, q, [0.36, 0., 1.18], [0.26, 0.14, 0.09], c(0xff9a28));
-    beret(m, q, [0., 0.02, 1.4], 0.3, c(RED));
+    beret(m, q, [0., 0.02, 1.4], 0.3, c(scarf));
     if p.dead > 0 {
         dizzy(m, p.p - p.dir * 1.2, 1., 0.45, t);
     }
 }
 fn flamingo(m: &mut Mesh, p: &Player, hurt: bool, t: f32) {
-    const PINK: u32 = 0xff6fa0;
-    const DEEP: u32 = 0xe8407c;
+    const PINK: u32 = 0xc54757;
+    const DEEP: u32 = 0x882236;
     let c = |k: u32| if hurt { 0xffffff } else { k };
     let (q, step) = bird(p, t, 0.08);
     for s in [-1., 1.] {
@@ -480,7 +494,13 @@ fn flamingo(m: &mut Mesh, p: &Player, hurt: bool, t: f32) {
         c(PINK),
     );
     for s in [-1., 1.] {
-        slab(m, &q, [-0.15, s * 0.32, 1.16], [0.7, 0.09, 0.32], c(DEEP));
+        plumage(
+            m,
+            &q.of(Pose::at(-0.21, s * 0.361, 1.135).pitch(0.91).grow(0.93)),
+            [0x64192b, 0xdb6655],
+            hurt,
+        );
+        oval(m, &q, [-0.15, s * 0.32, 1.16], [0.7, 0.09, 0.32], c(DEEP));
     }
     let nip = (t * 6.).sin().max(0.) * 0.25;
     let head = [0.66 + nip, 1.98 - nip * 0.6];
@@ -556,12 +576,18 @@ fn ostrich(m: &mut Mesh, p: &Player, hurt: bool, t: f32) {
             .of(Pose::at(-0.9, a * 0.35, 2.05))
             .yaw(-a)
             .pitch(0.45 + 0.08 * (t * 8. + i as f32).sin());
-        slab(m, &tail, [-0.3, 0., 0.05], [0.75, 0.27, 0.16], c(WHITE));
+        oval(m, &tail, [-0.3, 0., 0.05], [0.75, 0.27, 0.16], c(WHITE));
     }
     for s in [-1., 1.] {
         let flap = 0.3 + 0.3 * (t * 9.).sin();
         let wing = q.of(Pose::at(0.05, s * 0.6, 2.05)).roll(s * (flap - 0.5));
-        slab(m, &wing, [0., s * 0.3, 0.], [0.95, 0.66, 0.16], c(0x24222a));
+        plumage(
+            m,
+            &wing.of(Pose::at(-0.04, s * 0.624, 0.).roll(s * 1.16).grow(1.74)),
+            [0xcdad8a, 0x453334],
+            hurt,
+        );
+        oval(m, &wing, [0., s * 0.3, 0.], [0.95, 0.66, 0.16], c(0x24222a));
         slab(m, &wing, [-0.1, s * 0.72, 0.], [0.95, 0.34, 0.12], c(WHITE));
         slab(m, &wing, [0.05, s * 0.4, 0.02], [1., 0.16, 0.2], c(RED));
     }
@@ -592,8 +618,8 @@ fn ostrich(m: &mut Mesh, p: &Player, hurt: bool, t: f32) {
     slab(m, h, [0.36, 0., -0.02], [0.34, 0.22, 0.07], c(0xffb038));
     slab(m, h, [0.33, 0., -0.09], [0.26, 0.18, 0.05], c(0xe08820));
     for s in [-1., 1.] {
-        slab(m, h, [0.08, s * 0.19, 0.08], [0.17, 0.1, 0.17], c(WHITE));
-        slab(m, h, [0.12, s * 0.24, 0.08], [0.08, 0.03, 0.09], c(BLACK));
+        oval(m, h, [0.08, s * 0.19, 0.08], [0.17, 0.1, 0.17], c(WHITE));
+        oval(m, h, [0.12, s * 0.24, 0.08], [0.08, 0.03, 0.09], c(BLACK));
     }
     pipe(
         m,

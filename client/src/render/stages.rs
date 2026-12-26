@@ -346,6 +346,29 @@ fn uniform(k: &mut Kit, p: &Player) {
         );
     }
 }
+/// Swept flight feathers. Alternate the vanes so the edge reads in silhouette.
+fn plumage(m: &mut Mesh, q: &Pose, colors: [u32; 2], white: bool) {
+    for i in 0..5 {
+        let u = i as f32 - 2.;
+        let feather = q.of(Pose::at(0.115 * u, 0., 0.031 * u * u).pitch(0.14 * u));
+        tailor(
+            m,
+            &feather,
+            [0.; 3],
+            [0.183, 0.121, 0.58 - 0.042 * u.abs()],
+            if white { 0xffffff } else { colors[i % 2] },
+        );
+        if !white {
+            oval(
+                m,
+                &feather,
+                [0., 0., -0.116],
+                [0.112, 0.129, 0.207],
+                colors[(i + 1) % 2],
+            );
+        }
+    }
+}
 /// Fold a strip of saddle leather over a brass keeper. Local Z runs up the strap.
 fn strap(m: &mut Mesh, p: &Pose, k: u32, white: bool) {
     let c = |v| if white { 0xffffff } else { v };
