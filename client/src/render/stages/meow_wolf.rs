@@ -534,6 +534,15 @@ fn copy(m: &mut Mesh, p: &Player, act: &Act) {
         .pitch(-0.14 - 1.2 * fall)
         .roll(0.16 * (t * 5.).sin());
     mask(m, &head, &mood);
+    let c = |k| if mood.white { 0xffffff } else { k };
+    let brass = [0xbc6635, 0x864152, 0xdb9242][p.id as usize / 3 % 3];
+    for i in 0..mood.n {
+        let a = i as f32 * TAU / mood.n as f32;
+        let (y, z) = edge(mood.form, a);
+        let rim = head.of(Pose::at(0., y * 0.956, z * 0.956).roll(-a));
+        tailor(m, &rim, [0.; 3], [0.748, 0.224, 0.32], c(brass));
+        oval(m, &rim, [0., 0., 0.124], [0.253, 0.156, 0.18], c(0x411c2b));
+    }
     for i in 0..4 {
         let d = V(1., 0.).rot(i as f32 * TAU / 4. + 0.8);
         let path = |u: f32| {
@@ -572,15 +581,17 @@ fn camera(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
             (0.16, 0.13),
             k(INK),
         );
-        tube(m, &root, knee, foot, (0.13, 0.05), k(0xff2f8a));
+        oval(m, &root, knee, [0.389; 3], k(0x964823));
+        tailor(m, &root, foot, [0.198, 0.194, 0.176], k(0x4c3032));
+        tube(m, &root, knee, foot, (0.13, 0.05), k(0xac2552));
     }
     let q = root
         .of(Pose::at(0., 0., up + 0.55))
         .pitch(-0.3 + 0.1 * (t * 5.5).sin() + fall * 0.9)
         .roll(0.1 * (t * 3.3).sin());
     // Cream plastic with the rainbow stripe everybody remembers.
-    slab(m, &q, [-0.1, 0., 0.], [1.3, 2.3, 1.5], k(0xf6ecd4));
-    slab(m, &q, [0.35, 0., -0.75], [1.8, 2.3, 0.6], k(0xf6ecd4));
+    slab(m, &q, [-0.1, 0., 0.], [1.3, 2.3, 1.5], k(0xc29b75));
+    slab(m, &q, [0.35, 0., -0.75], [1.8, 2.3, 0.6], k(0xc29b75));
     slab(m, &q, [0.35, 0., -0.38], [1.84, 2.34, 0.12], k(INK));
     for i in 0..5 {
         let y = -0.36 + i as f32 * 0.18;
@@ -591,6 +602,34 @@ fn camera(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         ] {
             slab(m, &q, [x, y, z], [deep, 0.18, high], k(NEON[i]));
         }
+    }
+    for side in [-1., 1.] {
+        for i in 0..4 {
+            slab(
+                m,
+                &q,
+                [-0.756, side * 0.79, 0.39 - i as f32 * 0.173],
+                [0.059, 0.493, 0.084],
+                k(0x3c2230),
+            );
+        }
+        let dial = q.of(Pose::at(-0.14, side * 1.14, 0.07).roll(-side * 1.57));
+        cast(
+            m,
+            &dial,
+            Model::BILLET,
+            [0.; 3],
+            [0.729, 0.729, 0.186],
+            k(0x4c2933),
+        );
+        cast(
+            m,
+            &dial,
+            Model::BILLET,
+            [0., 0., 0.117],
+            [0.512, 0.512, 0.145],
+            k(0xc47b33),
+        );
     }
     // The lens is an eye, of course.
     tube(

@@ -164,7 +164,7 @@ fn lizard(m: &mut Mesh, p: &Player, act: &Act) {
     let (r, step) = stance(p, act);
     let c = hit(act);
     let suit = c([0x34406c, 0x5c3058, 0x4c4c58, 0x70603c][p.id as usize / 3 % 4]);
-    let (skin, belly) = (c(0x6cc83c), c(0xd8e88c));
+    let (skin, belly) = (c(0x618635), c(0xbbab66));
     let tie = c([0xe83038, 0xf0a020, 0xe050b0][p.id as usize / 3 % 3]);
     for s in [-1., 1.] {
         let f = step * s * 0.32;
@@ -205,6 +205,36 @@ fn lizard(m: &mut Mesh, p: &Player, act: &Act) {
     rod(m, &r, [0., 0., 0.85], [0., 0., 1.58], 0.22, 0.31, suit, 8);
     slab(m, &r, [0.24, 0., 1.36], [0.12, 0.2, 0.42], c(0xf4f0e4));
     slab(m, &r, [0.31, 0., 1.32], [0.05, 0.1, 0.44], tie);
+    for side in [-1., 1.] {
+        let lapel = r.of(Pose::at(0.223, side * 0.137, 1.363).roll(-side * 0.29));
+        tailor(m, &lapel, [0.; 3], [0.087, 0.144, 0.479], suit);
+        for i in 0..5 {
+            let f = i as f32;
+            let ridge = r.of(Pose::at(
+                0.195 + f * 0.089,
+                side * (0.152 - 0.009 * f),
+                1.913 - 0.019 * f,
+            )
+            .roll(side * 0.67));
+            oval(
+                m,
+                &ridge,
+                [0.; 3],
+                [0.095, 0.069, 0.089],
+                c(if i % 2 == 0 { 0x3e5923 } else { 0x898436 }),
+            );
+            rod(
+                m,
+                &r,
+                [0.221 + f * 0.077, side * 0.102, 1.784],
+                [0.237 + f * 0.077, side * 0.112, 1.711],
+                0.026,
+                0.002,
+                c(0xe0bf8e),
+                5,
+            );
+        }
+    }
     // Head: long jaw, yellow eyes on top, a crest down the back.
     rod(m, &r, [0., 0., 1.55], [0.02, 0., 1.78], 0.13, 0.13, skin, 6);
     ball(m, &r, [0.02, 0., 1.9], [0.25, 0.22, 0.2], skin, 8);
@@ -303,6 +333,22 @@ fn alien(m: &mut Mesh, p: &Player, act: &Act) {
         );
     }
     rod(m, &r, [0., 0., 0.7], [0., 0., 1.25], 0.17, 0.2, skin, 8);
+    let rig = c([0x552a39, 0x49352f, 0x4c3855][p.id as usize / 3 % 3]);
+    tailor(m, &r, [-0.151, 0., 1.052], [0.32, 0.434, 0.638], rig);
+    for side in [-1., 1.] {
+        let tank = r.of(Pose::at(-0.241, side * 0.141, 1.074).roll(side * 0.185));
+        cast(
+            m,
+            &tank,
+            Model::BILLET,
+            [0.; 3],
+            [0.171, 0.161, 0.523],
+            c(0x84623d),
+        );
+        oval(m, &tank, [0., 0., 0.234], [0.144; 3], c(0xc0511b));
+        let harness = r.of(Pose::at(0.101, side * 0.148, 1.091).roll(side * 0.22));
+        tailor(m, &harness, [0.; 3], [0.112, 0.105, 0.501], rig);
+    }
     // Lanyard. Even here, no badge means no entry.
     slab(m, &r, [0.2, 0., 1.12], [0.03, 0.05, 0.26], c(0xe03838));
     slab(m, &r, [0.22, 0., 0.94], [0.03, 0.18, 0.14], c(0xf8f4e8));
@@ -313,6 +359,14 @@ fn alien(m: &mut Mesh, p: &Player, act: &Act) {
         let eye = r.of(Pose::at(0.29, 0.17 * s, 1.68 + nod)
             .roll(-0.5 * s)
             .yaw(0.4 * s));
+        oval(
+            m,
+            &eye,
+            [-0.024, 0., 0.022],
+            [0.231, 0.337, 0.486],
+            c(0x684744),
+        );
+        oval(m, &eye, [-0.004, 0., 0.], [0.225, 0.301, 0.422], rig);
         ball(m, &eye, [0.; 3], [0.1, 0.13, 0.2], INK, 8);
         m.glow(|m| slab(m, &eye, [0.08, 0.04, 0.08], [0.04, 0.05, 0.06], 0xd0fff0));
     }
@@ -324,10 +378,35 @@ fn gargoyle(m: &mut Mesh, p: &Player, act: &Act) {
     let hop = if p.moving { step.abs() * 0.3 } else { 0. };
     let r = r.of(Pose::at(0., 0., hop));
     let c = hit(act);
-    let (stone, dark) = (c(0x98a0b0), c(0x687088));
+    let (stone, dark) = (c(0x79645e), c(0x46343c));
     ball(m, &r, [0., 0., 0.62], [0.36, 0.38, 0.44], stone, 8);
     ball(m, &r, [0.2, 0., 1.22], [0.31, 0.32, 0.28], stone, 8);
     ball(m, &r, [0.44, 0., 1.12], [0.17, 0.2, 0.13], stone, 6);
+    for side in [-1., 1.] {
+        for i in 0..4 {
+            let f = i as f32;
+            let scale = r.of(Pose::at(0.283, side * 0.135, 0.472 + f * 0.118).roll(side * 0.32));
+            oval(
+                m,
+                &scale,
+                [0.; 3],
+                [0.148, 0.342, 0.143],
+                c(if i % 2 == 0 { 0x9a7151 } else { 0x604438 }),
+            );
+            rod(
+                m,
+                &r,
+                [-0.19, side * 0.179, 0.58 + f * 0.14],
+                [-0.391, side * 0.305, 0.73 + f * 0.14],
+                0.072,
+                0.004,
+                dark,
+                5,
+            );
+        }
+        let brow = r.of(Pose::at(0.426, side * 0.141, 1.329).roll(side * 0.38));
+        oval(m, &brow, [0.; 3], [0.115, 0.235, 0.081], dark);
+    }
     let flap = 0.4 * (act.t * 14. + p.id as f32).sin() * f32::from(u8::from(p.moving));
     for s in [-1., 1.] {
         rod(
@@ -406,7 +485,7 @@ fn bolter(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
     } else {
         r = r.pitch(0.04 * wave(0.)).roll(0.05 * wave(2.));
     }
-    let (back, belly) = (c(0x3c78a0), c(0xe4dcc0));
+    let (back, belly) = (c(0x3f4155), c(0xe4dcc0));
     // Slices from the lips to the tail: place, half width, height, bend.
     let slices = [
         (1.9, 1.3, 1.24),
@@ -427,6 +506,28 @@ fn bolter(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
             let low = (4..10).contains(&i);
             let q = [at(w[0], i), at(w[0], i + 1), at(w[1], i + 1), at(w[1], i)];
             m.quad(q.map(|v| r.point(v)), if low { belly } else { back }, 1.);
+        }
+    }
+    // Follow the swimming body so the gill slits never leave the skin.
+    for side in [-1., 1.] {
+        for i in 0..5 {
+            let x = 0.305 + i as f32 * 0.181;
+            let bend = 0.06 * (1.9 - x) * wave(x) * f32::from(u8::from(p.dead == 0));
+            let gill = r.of(Pose::at(x, side * (1.416 + 0.047 * x) + bend, 1.718)
+                .roll(side * 0.104)
+                .pitch(-0.251));
+            oval(m, &gill, [0.; 3], [0.163, 0.207, 0.976], c(0x272333));
+            oval(
+                m,
+                &gill,
+                [0.027, side * 0.065, 0.],
+                [0.084, 0.121, 0.729],
+                c(0x7b3436),
+            );
+        }
+        for section in &slices[1..4] {
+            let [x, y, z] = at(*section, if side > 0. { 1 } else { N - 1 });
+            oval(m, &r, [x, y, z], [0.191, 0.169, 0.102], c(0x846357));
         }
     }
     // The open mouth: dark throat, red gums, far too many teeth.

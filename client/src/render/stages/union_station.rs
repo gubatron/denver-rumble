@@ -578,8 +578,8 @@ fn lady(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
     let float = p.height - 0.45 + 0.14 * (t * 2.2).sin() + down * 3.;
     let root = Pose::stand(p.p, float, p.dir.rot(down * 9.)).grow(1. - down * 0.8);
     let r = &root;
-    const GOWN: u32 = 0x9fded6;
-    const SHADE: u32 = 0x5fb0ae;
+    const GOWN: u32 = 0x905475;
+    const SHADE: u32 = 0x49253c;
     // The gown is in ribbons at the hem, and there are no feet under it.
     for i in 0..12 {
         let a = i as f32 * TAU / 12.;
@@ -617,7 +617,7 @@ fn lady(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         [0., 0., 1.62],
         0.33,
         0.33,
-        c(0x7a3fb0),
+        c(0x5f2443),
         10,
     );
     // Arms stretched out for whoever is next.
@@ -671,7 +671,7 @@ fn lady(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         6,
     );
     ball(m, r, [0.06, 0., 2.48], [0.27, 0.26, 0.32], c(0xe6fff8));
-    ball(m, r, [-0.06, 0., 2.6], [0.34, 0.38, 0.3], c(0x3c5f78));
+    ball(m, r, [-0.06, 0., 2.6], [0.34, 0.38, 0.3], c(0x38243b));
     for s in [-1., 1.] {
         ball(m, r, [0.29, s * 0.11, 2.52], [0.06, 0.075, 0.09], 0x0c1420);
     }
@@ -683,7 +683,7 @@ fn lady(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         [-0.05, 0., 2.82],
         0.72,
         0.68,
-        c(0x7a3fb0),
+        c(0x5f2443),
         14,
     );
     tube(
@@ -706,6 +706,29 @@ fn lady(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         c(0xe6fff8),
         5,
     );
+    for side in [-1., 1.] {
+        let collar = r.of(Pose::at(0.136, side * 0.265, 2.007).roll(side * 0.517));
+        oval(m, &collar, [0.; 3], [0.476, 0.325, 0.191], c(0x462035));
+        for i in 0..4 {
+            let f = i as f32;
+            let braid =
+                r.of(Pose::at(0.095 - 0.101 * f, side * (0.258 + 0.019 * f), 2.359).pitch(0.205));
+            tailor(
+                m,
+                &braid,
+                [0.; 3],
+                [0.145, 0.156, 0.682 - 0.053 * f],
+                c(if i % 2 == 0 { 0x412533 } else { 0x683746 }),
+            );
+            oval(
+                m,
+                r,
+                [0.372, side * (0.08 + 0.06 * f), 1.867 + 0.039 * f],
+                [0.069; 3],
+                c(0xe1b569),
+            );
+        }
+    }
     // The key to her room.
     let swing = 0.2 * (t * 3.).sin();
     for x in [0.62, -0.62] {
@@ -734,7 +757,7 @@ fn luggage(m: &mut Mesh, p: &Player, act: &Act) {
     };
     let root = Pose::stand(p.p, p.height + hop, p.dir).pitch(-down * 1.5);
     let r = &root;
-    let shell = c([0xe07b1f, 0x1f8f8a, 0xa03a86, 0xd8b52a][p.id as usize % 4]);
+    let shell = c([0x9f4320, 0x443248, 0x75203b, 0x89562b][p.id as usize % 4]);
     let leather = c(0x4a2a1a);
     for s in [-1., 1.] {
         let step = if p.moving {
@@ -799,6 +822,29 @@ fn luggage(m: &mut Mesh, p: &Player, act: &Act) {
         leather,
         5,
     );
+    for side in [-1., 1.] {
+        for x in [-0.326, 0.326] {
+            slab(
+                m,
+                r,
+                [x, side * 0.4, 0.694],
+                [0.055, 0.185, 0.152],
+                c(0xd69e53),
+            );
+            slab(
+                m,
+                r,
+                [1.079 * x, side * 0.4, 0.694],
+                [0.024, 0.1, 0.076],
+                leather,
+            );
+            for z in [0.478, 0.841] {
+                oval(m, r, [x, side * 0.554, z], [0.093; 3], c(0xcf9452));
+            }
+        }
+        let edge = lid.of(Pose::at(0.552, side * 0.562, 0.32).roll(side * 0.413));
+        oval(m, &edge, [0.; 3], [0.227, 0.217, 0.15], c(0xb77c38));
+    }
     // Stickers from better days.
     slab(m, r, [0.32, 0.05, 0.6], [0.02, 0.26, 0.2], c(0xf4ead2));
     star(m, r, [-0.33, 0., 0.64], 0.2, c(0xd01028));

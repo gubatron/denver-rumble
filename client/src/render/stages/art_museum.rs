@@ -433,13 +433,21 @@ fn heads(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
             .pitch(-0.5)
             .roll(s * 0.12 + gone * 5.)
             .grow(1.2 * (1. - gone * 0.6));
-        let skin = paint([0xaef5d8, 0x9fe3ff][n]);
-        let shade = paint([0x4fb08e, 0x4a93b8][n]);
+        let skin = paint([0xc5a26f, 0xb68089][n]);
+        let shade = paint([0x784735, 0x6b2b46][n]);
         let jaw = 0.13 * (t * 13. + s).sin().abs();
-        slab(m, &head, [0., 0., 0.82], [0.74, 0.76, 0.62], skin);
+        oval(m, &head, [0., 0., 0.82], [0.854, 0.842, 0.74], skin);
         slab(m, &head, [0.06, 0., 0.42 - jaw], [0.62, 0.62, 0.2], skin);
         slab(m, &head, [0.1, 0., 0.5], [0.5, 0.52, 0.12], INK);
         slab(m, &head, [0.42, 0., 0.74], [0.16, 0.18, 0.2], shade);
+        for side in [-1., 1.] {
+            let cheek = head.of(Pose::at(0.305, side * 0.214, 0.664).roll(side * 0.32));
+            oval(m, &cheek, [0.; 3], [0.193, 0.289, 0.144], shade);
+            for i in 0..3 {
+                let tooth = head.of(Pose::at(0.337, side * (0.042 + 0.079 * i as f32), 0.524));
+                tailor(m, &tooth, [0.; 3], [0.092, 0.072, 0.117], paint(0xedd9b2));
+            }
+        }
         // A wisp instead of a neck.
         let sway = 0.25 * (t * 4. + s).sin();
         rod(
@@ -539,7 +547,13 @@ fn canvas(m: &mut Mesh, p: &Player, act: &Act) {
         .of(Pose::at(0., 0., 1.28 + 0.07 * run.abs()))
         .roll(run * 0.1)
         .pitch(-0.16);
-    slab(m, &frame, [0., 0., 0.], [0.08, 1.05, 1.25], paint(0xc22a2a));
+    slab(
+        m,
+        &frame,
+        [0., 0., 0.],
+        [0.08, 1.05, 1.25],
+        paint([0x961b21, 0x4a1e3c, 0x612e19][p.id as usize % 3]),
+    );
     for s in [-1., 1.] {
         slab(
             m,
@@ -569,6 +583,24 @@ fn canvas(m: &mut Mesh, p: &Player, act: &Act) {
             [0.2, 1.04, 0.05],
             paint(GILT_DARK),
         );
+    }
+    for side in [-1., 1.] {
+        for z in [-0.607, 0.607] {
+            let corner = frame.of(Pose::at(0.124, side * 0.544, z).pitch(1.57));
+            cast(
+                m,
+                &corner,
+                Model::BILLET,
+                [0.; 3],
+                [0.194, 0.194, 0.055],
+                paint(GILT_DARK),
+            );
+            oval(m, &corner, [0., 0., 0.023], [0.118; 3], paint(GILT));
+        }
+        for i in -3..=3 {
+            let bead = frame.of(Pose::at(0.115, side * 0.582, 0.134 * i as f32).roll(0.44));
+            tailor(m, &bead, [0.; 3], [0.063, 0.067, 0.106], paint(0xb86a31));
+        }
     }
     // Rays, a cap, a scowl and a set of real teeth.
     for i in -2..=2 {

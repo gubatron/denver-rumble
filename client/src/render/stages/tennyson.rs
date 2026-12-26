@@ -417,7 +417,13 @@ fn form(m: &mut Mesh, p: &Player, act: &Act) {
             }
         }
         if n == 4 {
-            slab(m, &page, [curl, 0., z], [0.1, 1.24, 0.2], paint(0x3a5cff));
+            slab(
+                m,
+                &page,
+                [curl, 0., z],
+                [0.1, 1.24, 0.2],
+                paint([0x892535, 0x5f314f, 0x775620][p.id as usize % 3]),
+            );
         }
     }
     let bend = |z: f32| {
@@ -477,6 +483,19 @@ fn form(m: &mut Mesh, p: &Player, act: &Act) {
             0xffffff,
         );
     }
+    for i in 0..3 {
+        let z = 0.249 + i as f32 * 0.426;
+        let fastener = page.of(Pose::at(bend(z), 0.557, z).pitch(1.57));
+        cast(
+            m,
+            &fastener,
+            Model::BILLET,
+            [0.; 3],
+            [0.121, 0.121, 0.171],
+            paint(0xb87b39),
+        );
+        slab(m, &fastener, [0.; 3], [0.046, 0.046, 0.19], paint(0x302227));
+    }
     let jab = 0.25 * (t * 8.).sin();
     let pen = page.of(Pose::at(0.35 + jab, -0.8, 0.7).pitch(0.15));
     slab(
@@ -486,7 +505,17 @@ fn form(m: &mut Mesh, p: &Player, act: &Act) {
         [0.5, 0.12, 0.12],
         paint(BLACK),
     );
-    slab(m, &pen, [0., 0., 0.], [1., 0.13, 0.13], paint(0x2f7dff));
+    slab(m, &pen, [0., 0., 0.], [1., 0.13, 0.13], paint(0x562339));
+    for x in [0.255, 0.346, 0.437] {
+        cast(
+            m,
+            &pen.of(Pose::at(x, 0., 0.).pitch(1.57)),
+            Model::BILLET,
+            [0.; 3],
+            [0.164, 0.164, 0.047],
+            paint(0xb88440),
+        );
+    }
     slab(m, &pen, [0.6, 0., 0.], [0.22, 0.06, 0.06], paint(0xffce36));
 }
 /// A theatre ghost in evening dress. She carries the ghost light, the lone bulb
@@ -507,7 +536,7 @@ fn ghost(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
     let up = p.height + 0.12 * (t * 2.2).sin() + gone * 3.;
     let thin = 1. - gone;
     let side = V(-p.dir.1, p.dir.0);
-    let mist = [0x5fa8d0, 0x86c4e0, 0xb0dcec, 0xdcf2f8];
+    let mist = [0x452341, 0x6e3656, 0x925377, 0xc08493];
     let ring = |u: f32, r: f32| {
         // The train of the dress drags behind.
         let back = p.dir * (-0.75 * (1. - u) * (1. - u));
@@ -557,7 +586,7 @@ fn ghost(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
     let head = root.of(Pose::at(0.03, 0., 1.76)
         .pitch(-0.3 + 0.08 * (t * 1.3).sin())
         .grow(thin));
-    slab(m, &head, [0., 0., 0.2], [0.32, 0.32, 0.4], k(0xb9d6e2));
+    oval(m, &head, [0., 0., 0.2], [0.32, 0.32, 0.4], k(0xc5af94));
     for s in [-1., 1.] {
         slab(
             m,
@@ -567,14 +596,42 @@ fn ghost(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
             0x16242f,
         );
     }
+    for side in [-1., 1.] {
+        for i in 0..4 {
+            let lock = head.of(Pose::at(0.043 - i as f32 * 0.06, side * 0.153, 0.105).pitch(0.174));
+            tailor(
+                m,
+                &lock,
+                [0.; 3],
+                [0.096, 0.112, 0.428 + i as f32 * 0.034],
+                k(if i % 2 == 0 { 0x502535 } else { 0x302132 }),
+            );
+        }
+        let eye = head.of(Pose::at(0.176, side * 0.078, 0.238).roll(side * 0.24));
+        oval(m, &eye, [0.; 3], [0.034, 0.152, 0.039], k(0x542333));
+        oval(
+            m,
+            &eye,
+            [0.012, 0., -0.035],
+            [0.023, 0.041, 0.026],
+            k(0xff9c31),
+        );
+    }
+    oval(
+        m,
+        &head,
+        [0.141, 0., 0.109],
+        [0.067, 0.094, 0.038],
+        k(0x67172a),
+    );
     // A wide hat with a plume.
-    slab(m, &head, [-0.14, 0., 0.42], [0.74, 0.98, 0.06], k(0x33556e));
-    slab(m, &head, [-0.14, 0., 0.54], [0.4, 0.46, 0.2], k(0x33556e));
-    slab(m, &head, [-0.14, 0., 0.48], [0.43, 0.49, 0.06], k(0xc6e4ee));
+    oval(m, &head, [-0.14, 0., 0.42], [0.74, 0.98, 0.06], k(0x482434));
+    oval(m, &head, [-0.14, 0., 0.54], [0.4, 0.46, 0.2], k(0x482434));
+    oval(m, &head, [-0.14, 0., 0.48], [0.43, 0.49, 0.06], k(0xc2a193));
     for n in 0..5 {
         let u = n as f32 / 4.;
         let at = [-0.1 - 0.5 * u, 0.2, 0.62 + 0.42 * (u * 2.6).sin()];
-        slab(m, &head, at, [0.24, 0.16, 0.2], k(0xd8eef4));
+        oval(m, &head, at, [0.24, 0.16, 0.2], k(0xd8eef4));
     }
     // Long gloves: one holds the light high, the other points at the next in line.
     for (s, hand) in [(1., [0.45, 0.85, 2.0]), (-1., [0.85, -0.4, 1.45])] {
@@ -587,7 +644,7 @@ fn ghost(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
                 &root.grow(1.),
                 at,
                 [0.15 * thin, 0.15 * thin, 0.2 * thin],
-                k(0xc6e4ee),
+                k(0xc2a193),
             );
         }
     }

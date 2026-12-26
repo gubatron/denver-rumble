@@ -203,6 +203,9 @@ fn boss_triangles() {
         let mut m = Mesh::default();
         let act = Act {
             t,
+            // Measure the fighter with an empty hand after a throw. Built-in
+            // weapons on custom figures still count toward their geometry.
+            toss: if p.role.is_boss() { 0. } else { 1. },
             ..Default::default()
         };
         if !(show(level).figure)(&mut m, &mut Mesh::default(), p, &act) {
@@ -211,10 +214,6 @@ fn boss_triangles() {
         let mut n = m.0.len() / 18;
         for i in m.1 {
             assert!(i.data.iter().all(|v| v.is_finite()));
-            // Equipment is shared with players and budgeted separately.
-            if !p.role.is_boss() && level != Level::CityPark && i.model == Model::MG {
-                continue;
-            }
             n += if i.clay == 0 {
                 models::range(i.model).1 as usize / 3
             } else {
@@ -241,7 +240,7 @@ fn boss_triangles() {
                     hp: 100,
                     max: 100,
                     moving: true,
-                    slot: 2,
+                    slot: 5,
                     ..Default::default()
                 };
                 peak = peak.max(triangles(level, &p, 0.83));
