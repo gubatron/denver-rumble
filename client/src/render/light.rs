@@ -183,9 +183,9 @@ pub(super) fn fight(s: &State, sub_tick: f32, time: f32) -> Vec<Light> {
                 out.push(light(
                     b.end,
                     b.end_h + 2. + left.max(0.) * 4.,
-                    14. + flash * 8.,
+                    14. + flash * 14.,
                     0xff7723,
-                    55. + flash * 240.,
+                    55. + flash * 420.,
                 ));
             }
             KETTLEBELL | AFUERA | FACT => {

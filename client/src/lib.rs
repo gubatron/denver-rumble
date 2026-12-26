@@ -753,7 +753,7 @@ fn landing(b: &Shot, elapsed: u32, at: V) -> Option<f32> {
     if b.kind != ROCKET || b.time > b.after || b.after - b.time >= elapsed {
         return None;
     }
-    let strength = 40. * (1. - (b.end - at).len() / 34.);
+    let strength = 64. * (1. - (b.end - at).len() / 34.);
     (strength > 0.).then_some(strength)
 }
 
@@ -797,8 +797,8 @@ fn a_volley_has_one_call_and_one_landing_even_across_skipped_ticks() {
     };
     assert_eq!(landing(&b, 3, V::default()), None);
     b.time -= 2;
-    assert_eq!(landing(&b, 3, V::default()), Some(40.));
-    assert_eq!(landing(&b, 3, V(17., 0.)), Some(20.));
+    assert_eq!(landing(&b, 3, V::default()), Some(64.));
+    assert_eq!(landing(&b, 3, V(17., 0.)), Some(32.));
     assert_eq!(landing(&b, 3, V(40., 0.)), None);
     assert_eq!(landing(&b, 1, V::default()), None);
 }
@@ -1528,7 +1528,8 @@ impl Client {
                 if next.tick != self.s.tick && !self.no_shake {
                     let elapsed = next.tick.saturating_sub(self.s.tick);
                     for b in &next.shots {
-                        let (amp, raid) = if let Some(amp) = landing(b, elapsed, a.p) {
+                        let crash = landing(b, elapsed, a.p);
+                        let (amp, raid) = if let Some(amp) = crash {
                             (amp, true)
                         } else if b.kind == 7 && 14 - b.time < elapsed.min(14) {
                             let raid = b.p.0 >= RAID_RADIUS;
@@ -1549,7 +1550,11 @@ impl Client {
                         {
                             self.kick = amp;
                             self.kick_start = t;
-                            self.kick_duration = if raid { 0.72 } else { 0.38 };
+                            self.kick_duration = match raid {
+                                _ if crash.is_some() => 1.15,
+                                true => 0.72,
+                                false => 0.38,
+                            };
                         }
                     }
                 }

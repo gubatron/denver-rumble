@@ -363,7 +363,7 @@ impl Bank {
         Some(Self {
             samples: (2..=10)
                 .map(|k| waveform(k, rate))
-                .chain((0..MOVES.len()).map(|n| moves::theme(n, rate)))
+                .chain((0..=MOVES.len()).map(|n| moves::theme(n, rate)))
                 .map(store)
                 .collect::<Option<_>>()?,
             cues: Cue::ALL
@@ -444,6 +444,7 @@ impl Bank {
                 };
                 src.set_buffer(Some(
                     &self.samples[match shot.kind {
+                        _ if landed => 9 + MOVES.len(),
                         _ if raid => 6,
                         LOB | STRIKE | BEAM => 3,
                         FLAME => 7,
@@ -470,7 +471,7 @@ impl Bank {
                     _ => 0.32,
                 };
                 gain.gain().set_value(if raid {
-                    0.78 / (1. + d * 0.036)
+                    (if landed { 1. } else { 0.78 }) / (1. + d * 0.036)
                 } else {
                     volume / (1. + d * 0.14)
                 });

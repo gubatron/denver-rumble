@@ -2,9 +2,9 @@
 use rumble_sim::*;
 use std::f32::consts::{PI, TAU};
 
-/// Seconds each one lasts. Facts sound once for every word.
-const LENGTH: [f32; MOVES.len()] = [DESCENT as f32 / HZ as f32, 1.7, 2.8, 0.13, 2.4, 2.6];
-/// The sound of the move of champion `n`, counted from zero.
+/// Seconds each one lasts. Facts sound once for every word. The last is the rocket's crash.
+const LENGTH: [f32; MOVES.len() + 1] = [DESCENT as f32 / HZ as f32, 1.7, 2.8, 0.13, 2.4, 2.6, 2.];
+/// The sound of the move of champion `n`, counted from zero. After the last: the crash.
 pub fn theme(n: usize, rate: f32) -> Vec<f32> {
     let long = LENGTH[n];
     let mut seed = 77291u32 + n as u32;
@@ -72,6 +72,25 @@ pub fn theme(n: usize, rate: f32) -> Vec<f32> {
                     let horn = saw(tone(call)) * 0.3 * burst(t, 0., 2.6);
                     legs * 0.5 + claws * 0.45 + low * 2.6 + horn
                 }
+                // Tons of steel hit the street, break up, and go off twice more.
+                6 => {
+                    let boom = (tone(34. + 95. * (-t * 9.).exp()) * TAU).sin();
+                    let clang: f32 = [(0., 211.), (0.31, 287.), (0.58, 173.), (0.94, 341.)]
+                        .into_iter()
+                        .map(|(at, hz)| {
+                            let ring = [1., 1.51, 2.76, 4.07]
+                                .into_iter()
+                                .map(|k| (t * TAU * hz * k).sin())
+                                .sum::<f32>();
+                            burst(t, at, 8.) * ring
+                        })
+                        .sum();
+                    let blasts = burst(t, 0., 3.4) + 0.6 * (burst(t, 0.42, 7.) + burst(t, 0.7, 7.));
+                    boom * 1.5 * burst(t, 0., 2.2)
+                        + (low * 6. + mid * 1.3) * blasts
+                        + noise * 1.4 * burst(t, 0., 22.)
+                        + clang * 0.22
+                }
                 // A two-stroke engine the size of a car. It leaves and comes back.
                 _ => {
                     let near = 0.35 + 0.65 * (u * PI).cos().powi(2);
@@ -90,7 +109,7 @@ pub fn theme(n: usize, rate: f32) -> Vec<f32> {
 }
 #[test]
 fn every_move_has_a_clean_sound() {
-    for n in 0..MOVES.len() {
+    for n in 0..=MOVES.len() {
         let pcm = theme(n, 48000.);
         let peak = pcm.iter().fold(0f32, |m, x| m.max(x.abs()));
         assert!((0.2..0.9).contains(&peak), "{n}: {peak}");

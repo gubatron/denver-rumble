@@ -428,17 +428,30 @@ fn hull(m: &mut Mesh, p: &Pose, profile: &[(f32, f32)], k: u32) {
 pub(super) fn descent(b: &Shot, sub: f32) -> f32 {
     (b.time as f32 - WRECKAGE as f32 - sub) / DESCENT as f32
 }
+/// Where a thrown piece is `age` seconds after it left the ground at speed `up`: how
+/// high it is, and how much of its way and of its spin is behind it. It bounces once.
+fn toss(age: f32, up: f32) -> (f32, f32) {
+    const G: f32 = 27.;
+    let first = 2. * up / G;
+    let again = up * 0.36;
+    let (t, v) = if age < first {
+        (age, up)
+    } else {
+        ((age - first).min(2. * again / G), again)
+    };
+    let u = (age / (first * 1.5)).min(1.);
+    ((v * t - G / 2. * t * t).max(0.), 1. - (1. - u) * (1. - u))
+}
+/// The same number for the same `n`, with no pattern from one to the next.
+fn chance(n: f32) -> f32 {
+    ((n * 12.9898 + 4.1).sin() * 43758.547).rem_euclid(1.)
+}
 fn rocket(m: &mut Mesh, f: &mut Mesh, b: &Shot, sub: f32, t: f32) {
     let (q, h, k) = (b.end, b.end_h, tone(b.team));
     let left = descent(b, sub);
     let fall = left.max(0.);
     let age = -left * DESCENT as f32 / HZ as f32;
-    let tip = (age.max(0.) * 1.65).min(1.).powi(2);
-    let flip = (fall * 2.8).min(1.);
-    let angle = FRAC_PI_2 * (1. - flip * flip * (3. - 2. * flip)) * (1. - tip);
-    let y = h + fall * 12. + 1.35 + 2.65 * angle.sin();
-    let p = Pose::stand(q + RIGHT * (1.4 * tip), y, RIGHT).pitch(-angle);
-    if age < 0.22 {
+    if age < 0.1 {
         m.ring(q, h + 0.08, b.size, 0.19, k, 64);
         m.ring(q, h + 0.09, b.size * (1. - fall).max(0.01), 0.09, k, 48);
         m.drum(q, h + 0.02, 0.018, 1. + 2.4 * (1. - fall), 0x272836, 24);
@@ -447,27 +460,77 @@ fn rocket(m: &mut Mesh, f: &mut Mesh, b: &Shot, sub: f32, t: f32) {
             m.glow(|m| m.line(q + d * b.size, q + d * (b.size - 1.1), h + 0.1, 0.32, k));
         }
     }
-    hull(m, &p, &[(-3.4, 0.), (-3.4, 1.22), (2.55, 1.22)], STEEL);
-    for x in [-3.26, -2.85, -1.55, -0.25, 1.05, 2.41] {
-        hull(m, &p, &[(x, 1.24), (x + 0.062, 1.24)], DARK);
-    }
-    hull(m, &p, &[(-2.5, 1.24), (-2.15, 1.24)], k);
-    let plate = p.roll(0.86).of(Pose::at(0., 1.22, 0.));
-    slab(m, &plate, [0., 0., 0.], [3.36, 0.2, 1.18], INK);
-    print(m, plate, "OOPS!", 0.102, 0.095);
-    let nose = p
-        .of(Pose::at(2.45, 0., 0.))
-        .yaw(0.66 * tip)
-        .pitch(-0.28 * tip);
+    // Out of control: it tumbles in from far up the screen, faster all the way, and
+    // only the ground straightens it out, nose first.
+    let way = 1. - (1. - fall).powf(1.8);
+    let dive = 1.2 + 8. * fall + 0.16 * (t * 31.).sin() * fall;
+    let whole = Pose::stand(q - RIGHT * (15. * way), h + 3.5 + 23. * way, RIGHT)
+        .pitch(dive)
+        .roll(7. * fall);
+    // The engines, the tank and the nose: the middle of each, how high and how far
+    // the ground throws it, which way, and how often it turns over.
+    let parts = [
+        (-2.3, 15.5, 5.6, 2.5, 3.),
+        (0.05, 9., 3.4, -0.75, 1.),
+        (2.95, 13., 7.2, 0.35, 4.),
+    ];
+    let poses = parts.map(|(x, up, far, turn, flips)| {
+        if age < 0. {
+            return whole.of(Pose::at(x, 0., 0.));
+        }
+        let (high, done) = toss(age, up);
+        // What is left burns down before it disappears.
+        let size = ((1.5 - age) * 5.).clamp(0.02, 1.);
+        let from = 3.5 - x * 0.93;
+        let y = h + high + from.max(0.) * (1. - done) + 1.1 * done * size;
+        let d = RIGHT.rot(turn);
+        Pose::stand(q + d * (far * done), y, RIGHT.rot(turn * done))
+            .pitch(1.2 * (1. - done) + flips * std::f32::consts::PI * done)
+            .roll(2. * done * (1. - done) * flips)
+            .grow(size)
+    });
+    let [tail, tank, nose] = &poses;
     hull(
         m,
-        &nose,
-        &[(0., 1.23), (0.9, 1.05), (1.78, 0.56), (2.25, 0.)],
+        tail,
+        &[(-1.1, 0.), (-1.1, 1.22), (1.1, 1.22), (1.1, 0.)],
         STEEL,
     );
-    hull(m, &nose, &[(0.45, 1.17), (0.83, 1.12)], INK);
+    hull(
+        m,
+        tank,
+        &[(-1.25, 0.), (-1.25, 1.22), (1.25, 1.22), (1.25, 0.)],
+        STEEL,
+    );
+    hull(
+        m,
+        nose,
+        &[
+            (-1.65, 0.),
+            (-1.65, 1.22),
+            (-0.5, 1.22),
+            (0.4, 1.05),
+            (1.28, 0.56),
+            (1.75, 0.),
+        ],
+        STEEL,
+    );
+    for (p, x) in [
+        (tail, -0.96),
+        (tail, 0.75),
+        (tank, -1.2),
+        (tank, 1.1),
+        (nose, -0.54),
+    ] {
+        hull(m, p, &[(x, 1.24), (x + 0.062, 1.24)], DARK);
+    }
+    hull(m, tail, &[(-0.2, 1.24), (0.15, 1.24)], k);
+    hull(m, nose, &[(-0.05, 1.17), (0.33, 1.12)], INK);
+    let plate = tank.roll(0.86).of(Pose::at(0., 1.22, 0.));
+    slab(m, &plate, [0.; 3], [2.46, 0.2, 1.1], INK);
+    print(m, plate, "OOPS!", 0.078, 0.095);
     for s in [-1., 1.] {
-        for (x, len, w) in [(-2.3, 2.4, 1.2), (2., 1.32, 0.86)] {
+        for (p, x, len, w) in [(tail, 0., 2.2, 1.2), (nose, -0.95, 1.32, 0.86)] {
             let flap = p.of(Pose::at(x, 1.54 * s, 0.)).yaw(0.38 * s);
             slab(m, &flap, [0.; 3], [len, w, 0.21], DARK);
             slab(m, &flap, [0.; 3], [len * 0.88, w * 0.81, 0.24], STEEL);
@@ -476,57 +539,154 @@ fn rocket(m: &mut Mesh, f: &mut Mesh, b: &Shot, sub: f32, t: f32) {
     for i in 0..7 {
         let a = i as f32 * TAU / 6.;
         let r = if i == 6 { 0. } else { 0.76 };
-        let engine = p.of(Pose::at(-3.3, r * a.cos(), r * a.sin()));
+        let engine = tail.of(Pose::at(-1., r * a.cos(), r * a.sin()));
         hull(m, &engine, &[(0., 0.21), (-0.65, 0.36), (-0.65, 0.28)], INK);
-        if age < 0. {
+        // They cough all the way down.
+        if age < 0. && (t * 17. + i as f32 * 2.4).sin() > -0.3 {
             hull(m, &engine, &[(-0.64, 0.29), (-0.68, 0.)], 0xffdd84);
         }
     }
-    for i in 0..46 {
-        let n = i as f32;
-        let u = (t * 2.3 + n * 0.618).fract();
-        let d = RIGHT.rot(n * 2.4);
-        if age < 0. {
-            let x = p.point([-3.9, 0., 0.]);
-            let a = V(x[0], x[2]);
-            particle(
-                f,
-                a + d * (0.85 + u),
-                x[1] - u * (x[1] - h),
-                1.25 + u,
-                1. - 0.45 * u,
-                FIERY,
-            );
-        } else {
-            let wave = (age * 4.).min(1.);
-            let a = q + d * (wave * b.size * (0.55 + 0.42 * (n * 4.).sin()) * (1. - age).max(0.32));
-            if i % 3 == 0 {
-                puff(
-                    f,
-                    a - RIGHT * 1.4,
-                    h + 1. + u * 6.,
-                    1. + 1.65 * u,
-                    0.44 * (1. - u),
-                );
+    if age < 0. {
+        // Fire and black smoke stay behind along the way it came.
+        for i in 0..44 {
+            let n = i as f32;
+            let back = n / 44. * 0.42;
+            let old = fall + back;
+            if old > 1. {
+                break;
             }
-            particle(
+            let way = 1. - (1. - old).powf(1.8);
+            let drift = RIGHT.rot(n * 2.4) * (0.3 + back * 3.4);
+            let a = q - RIGHT * (15. * way) + drift;
+            let y = h + 4. + 23. * way + (n * 4.).sin() * 0.7;
+            if i % 3 == 2 {
+                puff(f, a, y, 1.1 + back * 4., 0.55 * (1. - back * 2.2));
+            } else {
+                particle(f, a, y, 1.5 - back * 2., 1. - back * 2., FIERY);
+            }
+        }
+        return;
+    }
+    // The blast is there at once and slows down as it grows.
+    let wave = 1. - (1. - (age * 3.4).min(1.)).powi(3);
+    let heat = (1. - age * 1.15).max(0.);
+    m.drum(q, h + 0.025, 0.018, 1.5 + 3.4 * wave, 0x1d1a1f, 24);
+    if age < 0.34 {
+        m.glow(|m| {
+            m.ring(
+                q,
+                h + 0.3,
+                b.size * wave,
+                0.9 * (1. - age / 0.34),
+                0xffe2a0,
+                48,
+            )
+        });
+    }
+    for i in 0..40 {
+        let n = i as f32;
+        let d = RIGHT.rot(n * 2.4);
+        let far = 0.12 + 0.88 * chance(n).sqrt();
+        let u = (t * 1.9 + n * 0.618).fract();
+        // A ball of fire, then flames all over the crater.
+        particle(
+            f,
+            q + d * (b.size * 0.72 * wave * far),
+            h + 0.6 + (1. - far) * 7. * wave + u * heat,
+            (0.6 + 2.9 * heat * heat) * (0.6 + 0.6 * chance(n + 50.)),
+            0.98 - 0.5 * age,
+            FIERY,
+        );
+        // Sparks fly far beyond it.
+        let up = 7. + 9. * (n * 0.414).fract();
+        particle(
+            f,
+            q + d * (b.size * 1.25 * wave * far),
+            h + (up * age - 13. * age * age).max(0.1),
+            0.36,
+            (1. - age).max(0.),
+            SPARK,
+        );
+        if i % 2 == 0 {
+            puff(
                 f,
-                a,
-                h + 0.5 + u * 2.,
-                0.76 + (1. - wave) * 3.,
-                0.98 - 0.67 * u,
-                FIERY,
-            );
-            particle(
-                f,
-                q + d * (b.size * wave),
-                h + u * 3.,
-                0.34,
-                (1. - age * 1.8).max(0.),
-                SPARK,
+                q + d * (1. + 2.6 * wave * far),
+                h + 1. + 8. * age * far + 2. * wave,
+                1.3 + 2.3 * age,
+                0.62 * (1. - age / 1.5).max(0.) * (age * 8.).min(1.),
             );
         }
     }
+    // Torn plates rain down all around.
+    for i in 0..16 {
+        let n = i as f32;
+        let (high, done) = toss(age, 9. + 9. * (n * 0.618).fract());
+        let d = RIGHT.rot(n * 2.4 + 0.5);
+        let size = (0.32 + 0.4 * (n * 0.414).fract()) * ((1.5 - age) * 5.).clamp(0.02, 1.);
+        let p = Pose::stand(
+            q + d * ((3.5 + 5.5 * (n * 0.77).fract()) * done),
+            h + 0.1 + high,
+            d,
+        )
+        .pitch(done * 13. + n)
+        .roll(done * 9.);
+        let c = [STEEL, DARK, INK][i % 3];
+        slab(m, &p, [0.; 3], [size * 1.7, size, 0.1], c);
+    }
+    // Each piece trails fire, and two of them go off again.
+    for (i, p) in poses.iter().enumerate() {
+        let a = V(p.o[0], p.o[2]);
+        for j in 0..5 {
+            let u = (t * 2.7 + j as f32 * 0.21 + i as f32 * 0.4).fract();
+            particle(
+                f,
+                a,
+                p.o[1] + u * 1.9,
+                1.25 * (1. - 0.6 * u),
+                0.9 - 0.7 * u,
+                FIERY,
+            );
+        }
+        let since = age - [0.42, 9., 0.7][i];
+        if (0. ..0.4).contains(&since) {
+            for j in 0..9 {
+                let d = RIGHT.rot(j as f32 * 2.4) * (0.35 + 0.65 * chance(j as f32));
+                let r = 1. - (1. - since / 0.4).powi(2);
+                let y = p.o[1] + 0.4 + (j % 3) as f32 * r;
+                particle(
+                    f,
+                    a + d * (2.7 * r),
+                    y,
+                    1.9 * (1. - since / 0.45),
+                    1. - since,
+                    FIERY,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_rocket_speeds_up_and_breaks_apart() {
+    let (high, done) = toss(0., 12.);
+    assert_eq!((high, done), (0., 0.));
+    assert!(toss(0.45, 12.).0 > 2.);
+    let (high, done) = toss(1.5, 12.);
+    assert!(high < 0.01 && done == 1.);
+    let top = |time: u32| {
+        let (mut m, mut f) = (Mesh::default(), Mesh::default());
+        let b = Shot {
+            kind: ROCKET,
+            size: 9.4,
+            time,
+            ..Default::default()
+        };
+        rocket(&mut m, &mut f, &b, 0., 0.);
+        m.0.chunks_exact(6).map(|v| v[1]).fold(0., f32::max)
+    };
+    let at = |past: u32| top(WRECKAGE + DESCENT - past);
+    assert!(at(0) > 20.);
+    assert!(at(24) - at(30) > (at(0) - at(6)) * 1.5, "faster at the end");
 }
 
 #[test]
