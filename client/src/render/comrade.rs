@@ -106,6 +106,30 @@ pub(super) fn wear(m: &mut Mesh, id: u32, part: Model, p: &Pose, look: Look, clo
     let sign = n % 5 == 2;
     let rally = n / TYPES % 3 == 1;
     if part == Model::HEAD && !close {
+        // The voxel grid joins the tips of the mohawk at arena scale.
+        if kind == 2 {
+            for i in -2..=2 {
+                let f = i as f32;
+                let tuft = joint.of(Pose::at(-0.056, 0., 0.422).pitch(f * 0.47 - 0.16));
+                let z = 0.68 - 0.032 * f.abs();
+                let base = [
+                    [-0.087, 0., 0.397],
+                    [0., -0.064, 0.397],
+                    [0.087, 0., 0.397],
+                    [0., 0.064, 0.397],
+                ];
+                for j in 0..4 {
+                    let tip = [0., 0., z];
+                    m.tri(
+                        tuft.point(base[j]),
+                        tuft.point(base[(j + 1) % 4]),
+                        tuft.point(tip),
+                        if look.hurt > 0.3 { 0xffffff } else { color },
+                        [0.63, 0.9, 1., 0.79][j],
+                    );
+                }
+            }
+        }
         // Eyelids are smaller than one voxel at arena resolution.
         let c = |k| if look.hurt > 0.3 { 0xffffff } else { k };
         for side in [-1., 1.] {
@@ -261,9 +285,10 @@ pub(super) fn wear(m: &mut Mesh, id: u32, part: Model, p: &Pose, look: Look, clo
         m.clay(heroes::clay(HEROES.len() + kind, name, close), joint, look);
     }
     if part == Model::BODY && sign {
-        let q = p.of(Pose::at(-0.46, 0.27, 1.4).roll(-0.17));
+        // Keep the lettering below the health bar, clear of the hair.
+        let q = p.of(Pose::at(-0.35, 0.43, 0.88).roll(-0.29));
         let c = |k| if look.hurt > 0.3 { 0xffffff } else { k };
-        slab(m, &q, [0., 0., -0.42], [0.049, 0.05, 1.36], c(0x69432d));
+        slab(m, &q, [0., 0., -0.29], [0.049, 0.05, 0.94], c(0x69432d));
         slab(m, &q, [0., 0., 0.33], [0.048, 0.96, 0.58], c(0xd5ae73));
         let words = [
             ["FREE", "TACOS"],
