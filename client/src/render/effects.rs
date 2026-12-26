@@ -22,19 +22,37 @@ pub(super) fn shot(
                 Pose::stand(q, h, f).grow(0.72),
                 Look::of(0xe23a28),
             );
-            for i in 0..6 {
-                let u = i as f32 / 6.;
-                let wave = (t * 60. + i as f32 * 2.).sin() * 0.05;
-                particle(
+            let back = |far: f32, up: f32| pt(q - f * far, h + up);
+            for i in 0..3 {
+                let n = i as f32;
+                let long = 1.9 + 0.35 * (t * 47. + n * 2.).sin();
+                let wave = 0.07 * (t * 60. + n * 2.1).sin();
+                streak(
                     puffs,
-                    q - f * (0.5 + u * 1.15) + V(-f.1, f.0) * wave,
-                    h,
-                    0.24 - 0.1 * u,
-                    1. - u,
+                    back(0.3, 0.),
+                    back(long, wave),
+                    0.3 - 0.06 * n,
+                    1.,
                     FIERY,
                 );
             }
-            particle(puffs, q - f * 0.5, h, 0.7, 0.7, SPARK);
+            streak(puffs, back(0.2, 0.), back(2.8, 0.), 0.16, 0.8, SPARK);
+            for i in 0..8 {
+                let u = (t * 4.1 + i as f32 * 0.618).fract();
+                let (far, up) = (
+                    0.8 + 2.6 * u,
+                    0.3 * (i as f32 * 2.4).sin() * u - 0.5 * u * u,
+                );
+                streak(
+                    puffs,
+                    back(far, up),
+                    back(far + 0.3, up),
+                    0.035,
+                    1. - u,
+                    SPARK,
+                );
+            }
+            particle(puffs, q - f * 0.5, h, 0.55, 0.3, SPARK);
         }
         5 => {
             let r = radius(b.kind);
@@ -58,6 +76,33 @@ pub(super) fn shot(
         SAW => exhaust(puffs, b, t),
         SHOCKWAVE => boom(m, puffs, walls, b, sub_tick),
         _ => explosion(m, puffs, b, sub_tick),
+    }
+}
+/// A particle drawn out from `a` to `b`: a flying spark, or a tongue of fire.
+fn streak(puffs: &mut Mesh, a: Pt, b: Pt, wide: f32, strength: f32, kind: f32) {
+    // Towards the camera, as in the shaders.
+    const EYE: Pt = [-0.3936, 0.755, 0.5248];
+    let d: Pt = std::array::from_fn(|i| b[i] - a[i]);
+    let n = [
+        d[1] * EYE[2] - d[2] * EYE[1],
+        d[2] * EYE[0] - d[0] * EYE[2],
+        d[0] * EYE[1] - d[1] * EYE[0],
+    ];
+    let len = n.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if len < 1e-4 || strength <= 0. {
+        return;
+    }
+    for (x, z) in [
+        (-1., -1.),
+        (1., -1.),
+        (1., 1.),
+        (-1., -1.),
+        (1., 1.),
+        (-1., 1.),
+    ] {
+        let p: Pt =
+            std::array::from_fn(|i| (a[i] + b[i]) * 0.5 + d[i] * 0.5 * x + n[i] / len * wide * z);
+        puffs.0.extend([p[0], p[1], p[2], x + kind, z, -strength]);
     }
 }
 /// Sound you can see. It breaks against cover, so whoever hides behind some is safe.
@@ -103,21 +148,36 @@ fn flames(puffs: &mut Mesh, b: &Shot, t: f32) {
         let n = n + 61. * (life.floor() % 23.);
         let far = 1.1 + (full.len() - 1.1).max(0.) * u;
         let wide = 2. * rand(n) - 1.;
-        particle(
+        // Tongues stretch along the stream, and roll up where it slows down.
+        let at = |far: f32| {
+            let u = ((far - 1.1) / (full.len() - 1.1).max(0.1)).clamp(0., 1.);
+            let q = b.p + f * far + side * (wide * (0.03 + 1.3 * u));
+            let h = b.start_h + 1.15 + 0.4 * u * u + 0.6 * u * (rand(n + 0.5) - 0.5);
+            pt(q, h)
+        };
+        let r = 0.1 + 0.55 * u * (0.7 + 0.6 * rand(n + 0.3));
+        let long = r * (1.2 - 0.3 * u) + 0.45 * (1. - u);
+        streak(
             puffs,
-            b.p + f * far + side * (wide * (0.04 + 1.3 * u)),
-            b.start_h + 1.15 + 0.4 * u * u + 0.6 * u * (rand(n + 0.5) - 0.5),
-            0.12 + 0.55 * u * (0.7 + 0.6 * rand(n + 0.3)),
-            fade * (1.1 - 0.8 * u),
+            at((far - long).max(1.05)),
+            at(far + long),
+            r,
+            fade * (1.02 - 0.72 * u),
             FIERY,
         );
+        // Drops of burning fuel fly ahead.
+        if i % 5 == 0 {
+            let q = at(far + 0.9 * u);
+            let p = at(far + 0.9 * u + 0.25);
+            streak(puffs, q, p, 0.03, 0.8 * fade * (1. - u), SPARK);
+        }
     }
     particle(
         puffs,
-        b.p + f * 1.3,
+        b.p + f * 1.2,
         b.start_h + 1.15,
-        0.6,
-        0.6 * fade,
+        0.4,
+        0.08 * fade,
         SPARK,
     );
 }
@@ -260,35 +320,47 @@ fn gunfire(m: &mut Mesh, puffs: &mut Mesh, b: &Shot) {
         )
     });
     if b.time >= 2 {
-        let size = if b.kind == 3 { 0.5 } else { 0.32 };
-        for i in 0..3 {
-            let d = i as f32 * size * 0.55;
-            particle(
-                puffs,
-                muzzle + f * d,
-                h0,
-                size * (0.8 - 0.2 * i as f32),
-                fade,
-                FIERY,
-            );
+        // A star of burning gas: one long tongue ahead, short ones aside, never twice alike.
+        let size = if b.kind == 3 { 1.5 } else { 0.95 };
+        let odd = (b.end.0 * 7.3 + b.end.1 * 3.1 + b.time as f32).sin();
+        let from = pt(muzzle - f * 0.12, h0);
+        for (a, long, wide) in [
+            (0.1 * odd, 1., 0.2),
+            (0.55 + 0.2 * odd, 0.52, 0.13),
+            (-0.55 + 0.2 * odd, 0.52, 0.13),
+            (1.35, 0.3, 0.09),
+            (-1.35, 0.3, 0.09),
+        ] {
+            let to = muzzle + f.rot(a) * (size * long);
+            let to = pt(to, h0 + 0.12 * size * (a * 3. + odd).sin());
+            streak(puffs, from, to, size * wide, 1.15 * fade, FIERY);
         }
-        particle(puffs, muzzle + f * 0.2, h0, size * 2.4, 0.55 * fade, SPARK);
+        streak(
+            puffs,
+            from,
+            pt(muzzle + f * size * 0.8, h0),
+            size * 0.1,
+            fade,
+            SPARK,
+        );
+        particle(
+            puffs,
+            muzzle + f * 0.15,
+            h0,
+            size * 0.7,
+            0.045 * fade,
+            SPARK,
+        );
     }
     // Chips fly back from whatever was hit.
     for i in 0..5 {
         let v = V(-1., 0.).rot(i as f32 * 0.7 - 1.4 + b.end.0);
         let d = f * v.0 + V(-f.1, f.0) * v.1;
         let far = (1.3 - fade) * (0.3 + 0.12 * i as f32);
-        particle(
-            puffs,
-            b.end + d * far,
-            h1 + far * (0.8 - 0.3 * i as f32 * 0.5),
-            0.07,
-            1.1 * fade,
-            SPARK,
-        );
+        let rise = |far: f32| pt(b.end + d * far, h1 + far * (0.8 - 0.15 * i as f32));
+        streak(puffs, rise(far * 0.55), rise(far), 0.035, 1.3 * fade, SPARK);
     }
-    particle(puffs, b.end, h1, 0.34, 0.8 * fade, SPARK);
+    particle(puffs, b.end, h1, 0.24, 0.16 * fade, SPARK);
 }
 fn raid(m: &mut Mesh, puffs: &mut Mesh, b: &Shot, sub_tick: f32, k: u32) {
     let r = radius(b.kind);
@@ -353,9 +425,40 @@ fn explosion(m: &mut Mesh, puffs: &mut Mesh, b: &Shot, sub_tick: f32) {
             puffs,
             b.end,
             b.end_h + 1.2,
-            reach * 0.85,
-            1.1 * (1. - u / 0.4),
+            reach * 0.75,
+            0.7 * (1. - u / 0.4),
             SPARK,
+        );
+    }
+    // Burning fragments tear out of the fireball at first.
+    if u < 0.55 {
+        for i in 0..14 {
+            let a = i as f32 * 2.399 + b.end.1;
+            let k = ((i * 7919) % 97) as f32 / 97.;
+            let d = V(1., 0.).rot(a);
+            let far = reach * (0.35 + 0.75 * k) * ease;
+            let up = (0.5 + 1.5 * k) * ease * size * 0.8;
+            streak(
+                puffs,
+                pt(b.end + d * (far * 0.4), b.end_h + 0.5 + up * 0.4),
+                pt(b.end + d * far, b.end_h + 0.5 + up),
+                0.12 * size,
+                1.2 * (1. - u / 0.55),
+                FIERY,
+            );
+        }
+    }
+    // Dust rolls out along the ground.
+    for i in 0..20 {
+        let a = i as f32 * std::f32::consts::TAU / 20. + b.end.0;
+        let far = reach * (0.3 + 0.75 * ease) * (0.92 + 0.1 * (a * 5.).sin());
+        let r = size * (0.22 + 0.3 * ease);
+        puff(
+            puffs,
+            b.end + V(far, 0.).rot(a),
+            b.end_h + 0.25 + 0.3 * u,
+            r,
+            0.5 * (1. - u) * (u * 8.).min(1.),
         );
     }
     // Embers fly on simple arcs. Debris tumbles with them.
@@ -364,10 +467,23 @@ fn explosion(m: &mut Mesh, puffs: &mut Mesh, b: &Shot, sub_tick: f32) {
         let a = i as f32 * 2.399 + b.end.1;
         let k = ((i * 7919) % 97) as f32 / 97.;
         let speed = reach * (1.1 + 1.6 * k);
-        let q = b.end + V(speed * seconds, 0.).rot(a);
-        let y = b.end_h + 0.5 + (6. + 9. * (1. - k)) * seconds - 16. * seconds * seconds;
+        let fly = |s: f32| {
+            let s = s.max(0.);
+            let y = b.end_h + 0.5 + (6. + 9. * (1. - k)) * s - 16. * s * s;
+            pt(b.end + V(speed * s, 0.).rot(a), y)
+        };
+        let head = fly(seconds);
+        let (q, y) = (V(head[0], head[2]), head[1]);
         if y > b.end_h {
-            particle(puffs, q, y, 0.10 + 0.06 * k, 1.3 * (1. - u * 0.8), SPARK);
+            let trail = fly(seconds - 0.05);
+            streak(
+                puffs,
+                trail,
+                head,
+                0.05 + 0.03 * k,
+                1.5 * (1. - u * 0.8),
+                SPARK,
+            );
             if i % 4 == 0 {
                 let s = 0.1 + 0.12 * k;
                 m.oriented(

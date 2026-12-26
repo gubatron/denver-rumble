@@ -16,23 +16,28 @@ void main(){
   if(soft<=0.)discard;
   float shape=1.-smoothstep(.0,1.,r);
   if(vKind==3){
-    // Spark: additive.
-    outColor=vec4(vec3(2.6,1.25,.42)*shape*shape*vStrength*4.*soft,0.);
+    // Spark: additive, with a white-hot heart.
+    float heart=shape*shape;
+    outColor=vec4((vec3(2.6,1.05,.28)*heart+vec3(3.,2.3,1.3)*heart*heart*heart)*vStrength*3.4*soft,0.);
     return;
   }
   vec2 q=vPos.xz*.9+vPos.y*vec2(.4,-.7);
   float churn=fbm(d*1.5+q+time*vec2(.12,-.2));
   float body=clamp(shape*1.35-(1.-churn)*(vKind==1?.75:.95)*(.35+.65*r)-.05,0.,1.);
   if(vKind==2){
-    // Fire cools from yellow-white through orange to soot. Each tongue hides
-    // what is behind it, so the fireball keeps its shape.
-    float edge=smoothstep(.06,.42,body);
-    float heat=clamp(vStrength*(.35+.95*body)*(.55+.75*churn),0.,1.2);
-    vec3 c=mix(vec3(.018,.015,.014),vec3(.95,.10,.012),smoothstep(.12,.42,heat));
-    c=mix(c,vec3(3.4,.95,.12),smoothstep(.36,.68,heat));
-    c=mix(c,vec3(7.,4.6,1.9),smoothstep(.70,1.05,heat));
-    float a=edge*soft*clamp(vStrength*2.6,0.,.94);
-    outColor=vec4(c*a,a);
+    // Tongues tear along noise that rises through the world, so neighbors burn as one
+    // fire. It cools from yellow-white through orange to soot, and glows more than it hides.
+    vec2 w=vec2(dot(vPos,RIGHT),dot(vPos,UP));
+    float slow=fbm(w*1.3-vec2(0.,time*1.5));
+    float fast=noise(w*5.+slow*3.-vec2(0.,time*5.));
+    float lick=slow*.65+fast*.35;
+    float flesh=clamp(shape*1.55-(1.-lick)*1.2,0.,1.);
+    float heat=clamp(vStrength*(.3+1.15*flesh)*(.5+.95*lick),0.,1.25);
+    vec3 c=mix(vec3(.016,.013,.012),vec3(.75,.07,.008),smoothstep(.10,.32,heat));
+    c=mix(c,vec3(3.2,.72,.06),smoothstep(.28,.58,heat));
+    c=mix(c,vec3(7.,4.1,1.3),smoothstep(.62,1.05,heat));
+    float a=smoothstep(0.,.42,flesh)*soft*clamp(vStrength*2.4,0.,.92);
+    outColor=vec4(c*a,a*mix(.95,.5,smoothstep(.25,.75,heat)));
     return;
   }
   vec3 n=normalize(RIGHT*d.x+UP*d.y+EYE*(sqrt(max(0.,1.-r))+.25)+(churn-.5)*.9);
