@@ -1592,6 +1592,7 @@ pub(super) fn news_boxes(m: &mut Mesh, p: V, w: f32) {
     }
 }
 pub(super) fn van(m: &mut Mesh, p: V, w: f32, d: f32) {
+    let m = &mut m.coat();
     let left = p.0 <= 0.;
     let medics = p.0 == 0.;
     let f = if left { V(-1., 0.) } else { E };
@@ -1842,6 +1843,7 @@ pub(super) fn bench(m: &mut Mesh, p: V, w: f32, d: f32) {
     }
 }
 pub(super) fn trolley(m: &mut Mesh, q: V, f: V) {
+    let m = &mut m.coat();
     prop(m, pt(q, 0.), |m| cart(m, q, f));
 }
 pub(super) fn cart(m: &mut Mesh, q: V, f: V) {
@@ -2014,6 +2016,7 @@ pub(super) fn hut(m: &mut Mesh, p: V, w: f32, d: f32) {
 }
 /// The long white bus of the center lanes, and the same one right behind it.
 pub(super) fn long_bus(m: &mut Mesh, p: V, w: f32, d: f32) {
+    let m = &mut m.coat();
     const WHITE: u32 = 0xdad8ce;
     const BLUE: u32 = 0x27408f;
     const DARK: u32 = 0x14202b;
@@ -2285,6 +2288,7 @@ fn stuck(m: &mut Mesh, p: V) {
     });
 }
 pub(super) fn bus(m: &mut Mesh, p: V, w: f32, d: f32) {
+    let m = &mut m.coat();
     // Behind the venues. The band travels in it, or says so.
     let f = V(-1., 0.);
     part(m, p, f, [0., 0.42, 0.], [w, 0.36, d], INK);

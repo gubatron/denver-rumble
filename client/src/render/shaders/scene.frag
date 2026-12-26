@@ -6,11 +6,11 @@ uniform vec2 zone;
 uniform float cutaway,wet,night;
 uniform mat4 sunView;
 uniform highp sampler2DShadow shadowMap;
-uniform float shadowTexel,bias;
+uniform float shadowTexel,bias,gloss;
 out vec4 outColor;
 // Surface kinds. Mesh::tri and build.rs use the same numbers.
 const int PAINT=1,GLOW=2,POLYMER=3,CLOTH=4,METAL=5,VISOR=6,WOOD=7,LEAF=8,STONE=9,BRICK=10,
-          GRASS=11,ROCK=12,ASPHALT=13,WINDOW=14,BLOOD=15,WATER=16,SKIN=17,HAIR=18,EYEBALL=19,WET=20,CAPE=21,GLOSS=22;
+          GRASS=11,ROCK=12,ASPHALT=13,WINDOW=14,BLOOD=15,WATER=16,SKIN=17,HAIR=18,EYEBALL=19,WET=20,CAPE=21,GLOSS=22,LACQUER=23;
 vec3 sky(vec3 d,float rough){
   float h=d.y;
   vec3 c=mix(groundColor,skyColor*1.25,smoothstep(-.25,.35,h));
@@ -58,18 +58,23 @@ vec3 carve(vec3 n,float h){
   float sure=smoothstep(.1,.4,dot(n,EYE));
   return steep<1e4?normalize(n-slope*min(1.,1.1/(steep+1e-4))*sure):n;
 }
-// Distance to the joints of uneven slabs, and a number for each slab.
-vec2 slabs(vec2 p){
+// Overlapping leaves: how light the top one is, how high it lies, and which way it leans.
+vec4 leaves(vec2 p){
   vec2 i=floor(p),f=fract(p);
-  float a=9.,b=9.,id=0.;
+  vec4 top=vec4(0.);
+  float best=-1.;
   for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){
     vec2 g=vec2(x,y);
-    float k=hash(i+g);
-    vec2 q=g+.5+.38*vec2(k-.5,hash(i+g+41.)-.5)*2.-f;
-    float d=max(abs(q.x),abs(q.y))*.65+length(q)*.35;
-    if(d<a){b=a;a=d;id=k;}else if(d<b)b=d;
+    float a=hash(i+g),b=hash(i+g+37.),c=hash(i+g+91.);
+    vec2 q=f-g-vec2(a,b),d=vec2(cos(c*6.3),sin(c*6.3));
+    q=vec2(dot(q,d),dot(q,vec2(-d.y,d.x)));
+    float in_leaf=1.-length(q*vec2(1.25,2.5));
+    if(in_leaf>0.&&c>best){
+      best=c;
+      top=vec4(.35+.65*a,.35+.65*c,d*(b-.5)+vec2(-d.y,d.x)*sign(q.y)*.35);
+    }
   }
-  return vec2(b-a,id);
+  return top;
 }
 void main(){
   if(vCut.z>0. && cutaway>0.){
@@ -89,32 +94,46 @@ void main(){
   // Up close, scenery needs finer grain.
   float fine=!figure&&bias<.5?2.6:1.;
   uv*=fine;
-  float turn=0.;
+  // Detail finer than a pixel only glitters, so it fades to its average.
+  vec2 fw=max(abs(dFdx(uv)),abs(dFdy(uv)));
+  float px=max(fw.x,fw.y);
+#define SEEN(f) (1.-smoothstep(.22,.6,float(f)*px))
+#define SOFT(v,f) mix(.5,v,SEEN(f))
+  float turn=0.,coat=0.;
   vec3 albedo=vTint,glow=vec3(0.);
   float rough=.7,metal=0.,sheen=0.,bump=0.,alpha=1.;
   float ground=vPos.y<.12&&axis.y>.8?1.:0.;
   float grain=0.,broad=0.;
   float tall=0.; // height of the carving, in units of the world
   bool scenery=vKind==0||vKind>=STONE&&vKind<=WATER;
-  if(scenery||vKind==WOOD){grain=noise(uv*17.);broad=fbm(uv*.55);}
+  if(scenery||vKind==WOOD){grain=SOFT(noise(uv*17.),17);broad=fbm(uv*.55);}
   if(vKind==0||vKind==STONE){
-    albedo*=(.72+.42*broad)*(.88+.2*grain);
-    albedo*=.93+.12*hash(floor(uv*24.));
+    albedo*=(.66+.54*broad)*(.88+.2*grain);
+    albedo*=.93+.12*SOFT(hash(floor(uv*24.)),24);
     // Dirt gathers low on walls and in broad stains on the ground.
     if(axis.y<.5)albedo*=mix(.62,1.,smoothstep(0.,1.1,vPos.y+broad*.6-.2));
-    float pits=noise(uv*6.5),chips=noise(uv*23.);
+    float pits=SOFT(noise(uv*6.5),6.5),chips=SOFT(noise(uv*23.),23);
     tall=.030*pits+.010*chips+.05*broad;
-    float vein=abs(noise(uv*.9+.4*noise(uv*4.))-.5);
-    float split=smoothstep(.0,.028,vein+.03*noise(uv*11.));
-    float old=smoothstep(.42,.62,fbm(uv*.21+17.));
-    tall-=.05*(1.-split)*old;
-    albedo*=mix(1.,mix(.35,1.,split),old);
+    // Hairline cracks wander over the oldest parts only.
+    float vein=abs(noise(uv*.55+.5*noise(uv*2.3))-.5);
+    float thin=max(.011,px*.55);
+    float split=smoothstep(.0,thin,vein+.012*pits);
+    float old=smoothstep(.55,.68,fbm(uv*.17+17.));
+    tall-=.03*(1.-split)*old;
+    albedo*=mix(1.,mix(.5,1.,split),old);
     if(ground>0.){
-      // Worn paving under the paint.
-      vec2 slab=slabs(uv*.62);
-      float joint=smoothstep(.0,.055,slab.x-.02*pits);
-      tall+=.055*joint+.02*slab.y;
-      albedo*=mix(.42,1.,joint)*(.84+.3*slab.y);
+      // Trodden concrete: water stains, old gum, and grit that never got swept.
+      float stain=.6*noise(uv*.4+31.)+.4*noise(uv*1.1+7.);
+      albedo*=mix(.6,1.1,smoothstep(.3,.66,stain));
+      vec2 spot=uv*1.7,cell=floor(spot);
+      float gum=length(fract(spot)-.25-.5*vec2(hash(cell),hash(cell+7.)))-.05*hash(cell+3.);
+      albedo*=mix(.6,1.,max(smoothstep(.0,.03,gum),step(hash(cell+13.),.72)));
+      // Bright paint wears through where people and tires go.
+      float light=smoothstep(.36,.5,dot(vTint,vec3(.3,.6,.1)))*step(max(vTint.r,vTint.g)-vTint.b,.22);
+      if(light>0.){
+        float rub=fbm(uv*1.9+5.)*.7+.3*SOFT(noise(uv*13.),13);
+        albedo=mix(albedo,vec3(.05,.052,.058),light*smoothstep(.52,.64,rub)*.72);
+      }
     }else if(axis.y<.5){
       // Rain draws soot down the walls.
       float streak=noise(vec2(uv.x*5.,uv.y*.45))*.6+noise(vec2(uv.x*17.,uv.y*.8))*.4;
@@ -123,9 +142,14 @@ void main(){
     rough=.58+.3*grain;
   }else if(vKind==PAINT){
     float wear=noise(o.xz*9.+o.y*7.);
-    albedo*=.88+.17*wear;
-    rough=.27+.2*wear;
-    if(figure){
+    if(!figure){
+      albedo*=.88+.17*mix(.5,wear,SEEN(9));
+      rough=.37;
+    }else if(vFx.z<=0.){
+      coat=1.;
+    }else{
+      albedo*=.88+.17*wear;
+      rough=.27+.2*wear;
       // Enamel over die-cast metal. Paint chips off where the casting turns.
       turn=length(fwidth(n))/(length(fwidth(vPos))+1e-4);
       float chip=smoothstep(5.,13.,turn*(.35+1.1*noise(o.xz*26.+o.y*19.)));
@@ -137,6 +161,8 @@ void main(){
       albedo*=.55+.6*dent;
       metal=max(metal,.55);rough=mix(rough,.36+.25*dent,.6);
     }
+  }else if(vKind==LACQUER){
+    coat=1.;
   }else if(vKind==GLOW){
     glow=albedo*GLOW_LEVEL;rough=.35;
   }else if(vKind==POLYMER){
@@ -162,10 +188,17 @@ void main(){
     float ring=noise(uv*vec2(3.,34.)+broad*3.);
     albedo*=.38+.7*ring;rough=.5+.25*ring;tall=.02*ring+.015*grain;
   }else if(vKind==LEAF){
-    // Model-railway foliage: clumps of dyed foam.
-    float leaf=noise(o.xz*11.+o.y*8.)*.45+noise(o.zy*27.+o.x*19.)*.55;
-    albedo*=.25+1.35*leaf*leaf+.2*leaf;
-    n=normalize(n+(vec3(noise(o.zy*15.+o.x*9.),noise(o.xz*15.+o.y*9.),noise(o.xy*15.+o.z*9.))-.5)*1.25);
+    // Leaves over dark gaps, in clumps. Far away they melt into one tone.
+    vec4 l=leaves(uv*10.5);
+    float clump=noise(uv*1.6+3.),near=SEEN(8.);
+    float edge=dot(n,EYE);
+    // The outline is made of leaves too, not of a ball.
+    if(edge<.42&&l.y<(.42-edge)*2.1*near)discard;
+    float tone=mix(.5,l.x*smoothstep(.0,.5,l.y),near);
+    albedo*=(.34+1.*tone)*(.55+.85*clump);
+    albedo=mix(albedo,albedo*vec3(1.35,1.1,.55),smoothstep(.5,.9,l.x*clump*1.6)*.5);
+    vec3 side=normalize(cross(n,vec3(.31,.2,.93))),over=cross(n,side);
+    n=normalize(n+(side*l.z+over*l.w)*1.1*near+(clump-.5)*side*.5);
     rough=.62;sheen=.5;
   }else if(vKind==BRICK){
     if(axis.y<.6){
@@ -195,13 +228,18 @@ void main(){
     tall=.16*pit+.05*strata*step(axis.y,.7)+.03*noise(uv*9.);
     rough=.8;
   }else if(vKind==ASPHALT){
-    float chip=hash(floor(uv*34.));
-    albedo*=(.74+.3*broad)*(.78+.42*chip*grain);
-    float crack=abs(noise(uv*.7+.35*noise(uv*6.))-.5)+.05*noise(uv*9.);
-    float worn=smoothstep(.5,.72,fbm(uv*.13+21.));
-    albedo*=mix(1.,mix(.55,1.,smoothstep(.022,.045,crack)),worn);
-    tall=.02*chip*grain+.03*broad-.05*worn*(1.-smoothstep(.0,.05,crack));
-    rough=.74;
+    // Stones in tar, tire tracks polished dark, sealed cracks and squares of newer tar.
+    float chip=SOFT(hash(floor(uv*34.)),34);
+    albedo*=(.6+.55*broad)*(.72+.5*chip*(.5+grain));
+    float crack=abs(noise(uv*.42+.35*noise(uv*2.6))-.5);
+    float worn=smoothstep(.5,.66,fbm(uv*.13+21.));
+    float seam=1.-smoothstep(.012,max(.03,px*.8),crack);
+    albedo*=mix(1.,.42,seam*worn);
+    vec2 lot=floor(uv*vec2(.19,.27)+.31*floor(uv.yx*.21));
+    float patchy=step(.83,hash(lot+5.));
+    albedo*=1.-.3*patchy;
+    tall=.012*chip*grain+.05*broad+.012*seam*worn;
+    rough=mix(.76,.5,max(seam*worn,patchy*.35));
   }else if(vKind==WINDOW){
     // Rooms behind the panes: some lit, with blinds and furniture shapes.
     vec2 room=floor(uv*vec2(.42,.36)+.13);
@@ -251,6 +289,15 @@ void main(){
     albedo*=.88+.1*sin(w.x)*sin(w.y)*(1.-smoothstep(.25,.9,fwidth(w.x)+fwidth(w.y)))+.12*noise(o.zy*7.);
     rough=.6;sheen=.0;
   }
+  if(coat>0.){
+    // Car paint: a smooth clear coat over color, with road dirt creeping up from below.
+    float dust=fbm(vPos.xz*1.3+vPos.y*1.7);
+    float road=smoothstep(.95,.1,vPos.y+.5*dust)*step(axis.y,.8);
+    float film=.55*road+.3*smoothstep(.45,.75,dust);
+    albedo=mix(albedo*(.8+.2*dust),vec3(.10,.085,.07),film*.75);
+    rough=mix(.13,.62,min(film*1.5,1.));
+    tall=0.;
+  }
   // Nothing here has been washed for years.
   float plain=dot(albedo,vec3(.3,.58,.12));
   if(vKind!=GLOW&&vKind!=BLOOD)albedo=mix(vec3(plain),albedo,figure?.88:.74)*(figure?1.:.86);
@@ -267,6 +314,7 @@ void main(){
     n=normalize(mix(n,vec3((noise(r+time)-.5)*.04,1.,(noise(r-time+7.)-.5)*.04),max(pool,damp*.6)));
   }
   float mirror=ground*wet*(1.-smoothstep(.04,.2,rough));
+  float gleam=ground*wet*max(mirror*.95,.42*smoothstep(.72,.3,rough));
   float hurt=max(vFx.x,0.);
   if(vFx.x<0.){
     // Invincible: the figure is cast in polished gold.
@@ -277,7 +325,7 @@ void main(){
   albedo=mix(albedo,vec3(.9,.012,.01),hurt*.8);
   glow+=vec3(1.5,.03,.02)*hurt*.55;
   albedo*=1.-vFx.y*(vKind==BLOOD?0.:1.);
-  vec3 f0=mix(vec3(.04+.055*mirror),albedo,metal);
+  vec3 f0=mix(vec3(.04+.055*mirror+.03*coat),albedo,metal);
   vec3 diffuse=albedo*(1.-metal);
   float nv=clamp(dot(n,EYE),0.,1.);
   float lit=sunlight(vPos,n);
@@ -315,5 +363,7 @@ void main(){
     float beam=exp(-abs(dist)*5.)+.7*step(abs(dist),.1);
     c+=vec3(.12,1.9,1.3)*beam*(.75+.25*sin((vPos.x+vPos.z)*2.-time*5.));
   }
+  // The scenery leaves a note in alpha: how much of a mirror it is. See wet.frag.
+  if(gloss>0.)alpha=1.-(vKind==WATER?.8*step(.8,axis.y):gleam);
   outColor=vec4(clamp(c,0.,80.),alpha);
 }

@@ -719,6 +719,7 @@ fn platform(m: &mut Mesh, p: V, w: f32, d: f32) {
     wolf::cutaway(m, start);
 }
 fn truck(m: &mut Mesh, p: V, w: f32, d: f32, h: f32, name: &str, [body, trim, glow]: [u32; 3]) {
+    let m = &mut m.coat();
     let q = p + V(0., d / 2.);
     wheels(m, p, E, w, d);
     part(
@@ -2201,6 +2202,7 @@ fn washer(m: &mut Mesh, p: V, y: f32, w: f32, h: f32, d: f32, n: usize) {
 }
 /// Bus that drove here from another galaxy. `h` is its roof.
 fn bus(m: &mut Mesh, p: V, y: f32, w: f32, d: f32, k: [u32; 3], n: usize) {
+    let m = &mut m.coat();
     part(m, p, E, [0., y + 0.95, 0.], [w, 1.2, d], k[0]);
     for x in [-0.33, 0.3] {
         for s in [-1., 1.] {

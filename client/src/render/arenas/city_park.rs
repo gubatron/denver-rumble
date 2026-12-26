@@ -1288,6 +1288,7 @@ pub(super) fn swan(m: &mut Mesh, p: V, f: V, trim: u32) {
     });
 }
 pub(super) fn truck(m: &mut Mesh, p: V, d: V, paint: u32, name: &str) {
+    let m = &mut m.coat();
     // `d` runs along the serving side.
     let o = pt(p, 0.);
     let b = |m: &mut Mesh, u: f32, h: f32, s: f32, size: Pt, k: u32| {

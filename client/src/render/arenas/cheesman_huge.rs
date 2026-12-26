@@ -718,6 +718,7 @@ fn stones(m: &mut Mesh, p: V, r: V) {
 }
 /// Route 10 runs past the park, in white with red and blue.
 fn bus(m: &mut Mesh, p: V, r: V) {
+    let m = &mut m.coat();
     let (w, l) = (r.0 * 2., r.1 * 2.);
     let b = &mut |m: &mut Mesh, x: f32, y: f32, z: f32, s: Pt, k| m.bx(pt(p + V(x, z), y), s, k);
     b(m, 0., 0.95, 0., [w - 0.08, 1.2, l], 0xe9eaec);

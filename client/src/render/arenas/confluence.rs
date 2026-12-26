@@ -2095,6 +2095,7 @@ pub(super) fn wheel(m: &mut Mesh, hub: V, t: f32) {
 }
 /// An open-sided trolley runs the river line.
 pub(super) fn trolley(m: &mut Mesh, line: f32, half: f32, t: f32) {
+    let m = &mut m.coat();
     let x = (t * 2.2).rem_euclid(half * 2.) - half;
     let c = |dx: f32, y: f32, z: f32| [x + dx, y, line + z];
     m.bx(c(0., 0.62, 0.), [7.6, 0.5, 2.], 0x8e2320);

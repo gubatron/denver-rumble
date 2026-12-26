@@ -1485,6 +1485,7 @@ fn dock(m: &mut Mesh, p: V, r: V) {
     }
 }
 fn truck(m: &mut Mesh, p: V, r: V, h: f32, name: &str, body: u32) {
+    let m = &mut m.coat();
     let (w, d) = (r.0 * 2., r.1 * 2.);
     m.bx(pt(p, 0.5), [w - 0.3, 0.4, d - 0.3], 0x1c1f24);
     for x in [-0.33, 0.3] {

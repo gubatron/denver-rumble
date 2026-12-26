@@ -75,6 +75,8 @@ enum Finish {
     Prop,
     /// Arena scenery: stone by default, with chamfered boxes.
     Scenery,
+    /// Scenery under car paint wherever it would be stone.
+    Lacquer,
     /// Everything shines.
     Glow,
 }
@@ -91,6 +93,7 @@ const ROCK: u8 = 12;
 const ASPHALT: u8 = 13;
 const WINDOW: u8 = 14;
 const WATER: u8 = 16;
+const LACQUER: u8 = 23;
 /// The palette doubles as the material table.
 fn surface_of(k: u32, scenery: bool) -> u8 {
     match k {
@@ -114,6 +117,26 @@ fn surface_of(k: u32, scenery: bool) -> u8 {
         k if scenery && !TEAM.contains(&k) && k != 0xffebcc && k != 0xe2383a => STONE,
         k if scenery && TEAM.contains(&k) => GLOWING,
         _ => PAINTED,
+    }
+}
+struct Coat<'a> {
+    mesh: &'a mut Mesh,
+    old: Finish,
+}
+impl std::ops::Deref for Coat<'_> {
+    type Target = Mesh;
+    fn deref(&self) -> &Mesh {
+        self.mesh
+    }
+}
+impl std::ops::DerefMut for Coat<'_> {
+    fn deref_mut(&mut self) -> &mut Mesh {
+        self.mesh
+    }
+}
+impl Drop for Coat<'_> {
+    fn drop(&mut self) {
+        self.mesh.2 = self.old;
     }
 }
 fn pt(v: V, y: f32) -> Pt {
@@ -203,6 +226,14 @@ impl Mesh {
         f(self);
         self.2 = old;
     }
+    /// Until the result is dropped, scenery is painted metal instead of stone.
+    fn coat(&mut self) -> Coat<'_> {
+        let old = self.2;
+        if old == Finish::Scenery {
+            self.2 = Finish::Lacquer;
+        }
+        Coat { mesh: self, old }
+    }
     fn tri(&mut self, a: Pt, b: Pt, c: Pt, k: u32, s: f32) {
         let color = [
             (k >> 16) as f32 * s / 255.,
@@ -211,6 +242,10 @@ impl Mesh {
             (k & 255) as f32 * s / 255.
                 + 8. * f32::from(match self.2 {
                     Finish::Glow => GLOWING,
+                    Finish::Lacquer => match surface_of(k, true) {
+                        STONE => LACQUER,
+                        other => other,
+                    },
                     finish => surface_of(k, finish == Finish::Scenery),
                 }),
         ];
@@ -232,7 +267,7 @@ impl Mesh {
         let h = b[1] * 0.5;
         let base = [u + v, v - u, (u + v) * -1., u - v];
         let least = b[0].min(b[1]).min(b[2]);
-        let cut = if self.2 == Finish::Scenery && least > 0.1 {
+        let cut = if matches!(self.2, Finish::Scenery | Finish::Lacquer) && least > 0.1 {
             (least * 0.14).min(0.07)
         } else {
             0.

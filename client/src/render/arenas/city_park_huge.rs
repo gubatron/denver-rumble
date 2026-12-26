@@ -1093,6 +1093,7 @@ fn cart(m: &mut Mesh, p: V, west: bool) {
     b(m, 0., 0.62, 0.78, [2.2, 0.36, 0.05], 0xffbc27);
 }
 fn bus(m: &mut Mesh, p: V, west: bool) {
+    let m = &mut m.coat();
     let paint = if west { 0xf4f2ec } else { 0xf5b01e };
     let b = |m: &mut Mesh, x: f32, y: f32, z: f32, s: Pt, k: u32| m.bx(pt(p + V(x, z), y), s, k);
     b(m, 0., 1.75, 0., [2.5, 2.5, 8.8], paint);

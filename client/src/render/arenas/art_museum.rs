@@ -1322,6 +1322,7 @@ pub(super) fn tube(m: &mut Mesh, p: V, left: bool) {
     }
 }
 pub(super) fn truck(m: &mut Mesh, p: V, left: bool) {
+    let m = &mut m.coat();
     let s = if left { -1. } else { 1. };
     let at = |x: f32, y: f32, z: f32| pt(p + V(x * s, z), y);
     m.bx(at(-0.85, 1.85, 0.), [4.3, 2.7, 2.6], 0xe8e6df);

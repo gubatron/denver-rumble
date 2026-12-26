@@ -1860,6 +1860,7 @@ pub(super) fn coach(m: &mut Mesh, p: V, w: f32, d: f32, tour: bool) {
     }
 }
 pub(super) fn van(m: &mut Mesh, p: V, w: f32, d: f32, left: bool) {
+    let m = &mut m.coat();
     let k = if left { 0xf0ead8 } else { 0x4b7fb0 };
     let front = d / 2.;
     gloss(m, |m| {

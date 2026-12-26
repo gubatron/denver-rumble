@@ -866,6 +866,7 @@ pub(super) fn wagon(m: &mut Mesh, p: V, n: usize) {
 }
 /// Denver Tramway car on the Berkeley line, back for the evening.
 pub(super) fn streetcar(m: &mut Mesh, p: V, r: V) {
+    let m = &mut m.coat();
     let w = r.0 * 2.;
     let yellow = 0xe5a227;
     let mut b = |x: f32, y: f32, z: f32, s: Pt, c: u32| m.bx(pt(p + V(x, z), y), s, c);

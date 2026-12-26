@@ -844,6 +844,7 @@ fn train(m: &mut Mesh, p: V, r: V, front_east: bool) {
 }
 /// Long city bus with a bend in the middle.
 fn long_bus(m: &mut Mesh, p: V, r: V) {
+    let m = &mut m.coat();
     let (w, d) = (r.0 * 2., r.1 * 2.);
     for x in [-5., -1.6, 4.6] {
         for s in [-1., 1.] {

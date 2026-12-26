@@ -286,6 +286,7 @@ fn shops(m: &mut Mesh, p: V, r: V, n: usize) {
 // ---- Vehicles ----
 /// The open-sided trolley that used to tour downtown.
 fn trolley(m: &mut Mesh, p: V, r: V) {
+    let m = &mut m.coat();
     let b = |m: &mut Mesh, x, y, z, w, h, d, k| m.bx(pt(p + V(x, z), y), [w, h, d], k);
     let (l, w) = (r.0 * 2., r.1 * 2.);
     b(m, 0., 0.42, 0., l - 0.3, 0.5, w - 0.3, IRON);
@@ -340,6 +341,7 @@ fn trolley(m: &mut Mesh, p: V, r: V) {
 }
 /// Box truck pointing down the street.
 fn truck(m: &mut Mesh, p: V, r: V, k: u32) {
+    let m = &mut m.coat();
     let b = |m: &mut Mesh, z, y, w, h, d, k| m.bx(pt(p + V(0., z), y), [w, h, d], k);
     b(m, 0., 0.5, 2.2, 0.3, r.1 * 2. - 0.2, IRON);
     b(m, -0.9, 1.9, r.0 * 2., 2.6, r.1 * 2. - 1.8, CREAM);
