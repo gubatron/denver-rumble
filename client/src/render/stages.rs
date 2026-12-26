@@ -12,6 +12,9 @@ mod confluence;
 mod coors;
 mod folk;
 mod larimer;
+pub(super) fn slogan(m: &mut Mesh, w: &str, px: f32, c: u32, at: impl Fn(f32, f32) -> Pt) {
+    larimer::text(m, w, px, c, at)
+}
 mod mall;
 mod meow_wolf;
 mod red_rocks;

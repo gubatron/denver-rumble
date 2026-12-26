@@ -3,10 +3,10 @@ use super::models::{Look, Model, Pose};
 use super::*;
 
 // Never a clear light blue on clothes: that is what friends wear.
-const HAIR: [u32; 5] = [0x2f7dff, 0xff4fa8, 0x3a5cff, 0x46c85a, 0x8f4be0];
+const HAIR: [u32; 5] = [0x6921a7, 0xd32d76, 0xb8381c, 0x50861c, 0x433194];
 const HATS: [u32; 3] = [0xb3202a, 0x1d1d22, 0x8c2a30];
-const SHIRTS: [u32; 5] = [0xc0242c, 0x26262c, 0xd8d2c2, 0xd8641c, 0x8c2a30];
-const PANTS: [u32; 5] = [0x4d627c, 0x2c2c33, 0x77705a, 0x6d7f94, 0x5a5348];
+const SHIRTS: [u32; 5] = [0xa51628, 0x39293e, 0x775628, 0xad411a, 0x651531];
+const PANTS: [u32; 5] = [0x413342, 0x28262f, 0x574634, 0x343044, 0x45452b];
 /// Ten rows of ten pixels, the leftmost in the highest bit.
 const FIST: [u16; 10] = [
     0b0110110110,
@@ -75,7 +75,7 @@ pub(super) fn wear(m: &mut Mesh, id: u32, part: Model, p: &Pose, look: Look, clo
     let n = id as usize;
     let kind = n % TYPES;
     // Ids often go up in steps, so each choice counts with its own.
-    let of = |list: &[u32], step: usize| list[(n / step + n) % list.len()];
+    let of = |list: &[u32], step: usize| list[(n / step + kind * 3) % list.len()];
     let (name, color) = match part {
         // The comandante and the student cover their hair.
         Model::HEAD if kind % 2 == 1 => ("HEAD", of(&HATS, TYPES)),
@@ -92,13 +92,98 @@ pub(super) fn wear(m: &mut Mesh, id: u32, part: Model, p: &Pose, look: Look, clo
         accent: color,
         ..look
     };
-    let clay = heroes::clay(HEROES.len() + kind, name, close);
-    m.clay(clay, *p, look);
-    if part == Model::BODY && n % 5 == 2 {
-        // A cardboard sign for the next rally.
-        let sign = heroes::clay(HEROES.len(), "CAPE", false);
-        m.clay(sign, p.of(Pose::at(-0.26, 0., 1.3)), look);
+    let mut joint = *p;
+    if part == Model::HEAD {
+        let tilt = ((n / 4) % 5) as f32 - 2.;
+        joint = joint.of(Pose::at(0.02 * tilt, 0., 0.021 * tilt)
+            .roll(0.075 * tilt)
+            .pitch(0.045 * tilt));
     }
+    if part == Model::BODY {
+        joint.y = joint.y.map(|v| v * [1.09, 1.04, 0.91, 0.98][kind]);
+    }
+    // A zipped jacket, scarf over the nose and a rolled banner on the pack.
+    let rally = n / TYPES % 3 == 1;
+    if part == Model::HEAD && rally {
+        let c = |k| if look.hurt > 0.3 { 0xffffff } else { k };
+        stages::slab(
+            m,
+            &joint,
+            [0.144, 0., 0.165],
+            [0.198, 0.33, 0.168],
+            c(0x401521),
+        );
+        slab(
+            m,
+            &joint,
+            [0.245, 0., 0.197],
+            [0.012, 0.29, 0.025],
+            c(0xcc4829),
+        );
+    }
+    if part == Model::BODY && rally {
+        m.model(Model::JERKIN, joint, look);
+        let c = |k| if look.hurt > 0.3 { 0xffffff } else { k };
+        stages::slab(m, p, [-0.26, 0., 0.33], [0.24, 0.44, 0.47], c(0x59321c));
+        stages::slab(m, p, [-0.26, 0., 0.63], [0.17, 0.63, 0.16], c(0xb53420));
+        for side in [-1., 1.] {
+            stages::slab(
+                m,
+                p,
+                [-0.26, side * 0.16, 0.63],
+                [0.185, 0.045, 0.18],
+                c(0x261820),
+            );
+            stages::slab(
+                m,
+                &p.roll(side * 0.12),
+                [0.177, side * 0.234, 0.43],
+                [0.072, 0.066, 0.49],
+                c(0x653820),
+            );
+        }
+    } else if !close && let Some(model) = street_part(part) {
+        let width = [0.94, 1.06, 0.83, 1.][kind];
+        joint.y = joint.y.map(|v| v * width);
+        joint.z = joint.z.map(|v| v * width);
+        m.model(model, joint, look);
+    } else {
+        m.clay(heroes::clay(HEROES.len() + kind, name, close), joint, look);
+    }
+    if part == Model::BODY && n % 5 == 2 {
+        let q = p.of(Pose::at(-0.46, 0.27, 1.4).roll(-0.17));
+        let c = |k| if look.hurt > 0.3 { 0xffffff } else { k };
+        slab(m, &q, [0., 0., -0.42], [0.049, 0.05, 1.36], c(0x69432d));
+        slab(m, &q, [0., 0., 0.33], [0.048, 0.96, 0.58], c(0xd5ae73));
+        let words = [
+            ["FREE", "TACOS"],
+            ["VOTE", "LATER"],
+            ["RENT", "0"],
+            ["NO", "FEES"],
+        ][kind];
+        for (i, w) in words.iter().enumerate() {
+            stages::slogan(
+                m,
+                w,
+                0.029,
+                c(if i == 0 { 0x311720 } else { 0x95101a }),
+                |x, y| q.point([-0.031, x, 0.46 - 0.25 * i as f32 + y]),
+            );
+        }
+        fist(m, &q, 0.032, 0.33, 0.48, c(0x9a1622));
+    }
+}
+
+/// The arena uses fitted sleeves over the same animated bones as the close-up.
+pub(super) fn street_part(part: Model) -> Option<Model> {
+    Some(match part {
+        Model::ARM => Model::CUFF,
+        Model::FORE => Model::MITT,
+        Model::THIGH => Model::DENIM,
+        Model::SHIN => Model::GAITER,
+        Model::FOOT => Model::TREAD,
+        _ => return None,
+    })
 }
 #[test]
 fn prints_read_from_left_to_right_on_both_sides() {
@@ -111,5 +196,38 @@ fn prints_read_from_left_to_right_on_both_sides() {
         print(&mut m, &p, x, 1., 1., &rows, 0xffffff);
         // On screen that is towards -x in front, and towards +x seen from behind.
         assert!(m.0[0] * side > 0.3, "{x} {}", m.0[0]);
+    }
+}
+
+#[test]
+fn crowd_budget() {
+    let atelier = clay::Atelier::new(heroes::CLAY);
+    for id in [12, 17, 2, 27, 52, 37, 42, 7] {
+        let kind = id % TYPES as u32;
+        let mut m = Mesh::default();
+        for part in [
+            Model::HEAD,
+            Model::BODY,
+            Model::ARM,
+            Model::FORE,
+            Model::THIGH,
+            Model::SHIN,
+            Model::FOOT,
+        ] {
+            for _ in 0..if street_part(part).is_some() { 2 } else { 1 } {
+                wear(&mut m, id, part, &Pose::HOME, Look::of(0), false);
+            }
+        }
+        let mut n = m.0.len() / 18;
+        for i in m.1 {
+            n += if i.clay == 0 {
+                models::range(i.model).1 as usize / 3
+            } else {
+                let (hero, part, detail) = heroes::unclay(i.clay as usize - 1);
+                atelier.part(hero, part, detail).len() / 60
+            };
+        }
+        println!("comrade {kind} {n} including placard");
+        assert!(n <= 3500);
     }
 }
