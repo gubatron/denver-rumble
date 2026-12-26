@@ -181,7 +181,7 @@ fn crawdad(m: &mut Mesh, root: &Pose, a: &Pinch) {
         ball(m, &head, [0.98, s * 0.74, 0.98], [0.16, 0.2, 0.24], INK);
         // An eyelid that has seen too many permits.
         let lid = head.of(Pose::at(0.46, s * 0.79, 1.16)).roll(s * -0.35);
-        slab(m, &lid, [0., 0., 0.], [0.62, 0.84, 0.2], paint(DEEP_RED));
+        oval(m, &lid, [0., 0., 0.], [0.62, 0.84, 0.2], paint(DEEP_RED));
         // Feelers sweep back over the shell.
         let wave = 0.3 * (t * 2.3 + s).sin();
         let mid = [1.5, s * 1.3, 1.3 + wave * 0.4];
@@ -347,6 +347,44 @@ fn czar(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
         0.74,
         pinch.white,
     );
+    let c = |k| if pinch.white { 0xffffff } else { k };
+    for side in [-1., 1.] {
+        let shoulder = head.of(Pose::at(-0.45, side * 0.82, -0.74).roll(side * -0.48));
+        for i in 0..3 {
+            let f = i as f32;
+            let plate = shoulder.of(Pose::at(0., side * 0.235 * f, -0.124 * f));
+            oval(
+                m,
+                &plate,
+                [0.; 3],
+                [1.27 - 0.19 * f, 0.719, 0.456],
+                c([0x993018, 0x692423, 0x48171c][i]),
+            );
+            cast(
+                m,
+                &plate,
+                Model::BILLET,
+                [0.27, 0., 0.195],
+                [0.109; 3],
+                c(0xf1b452),
+            );
+        }
+        let brow = head.of(Pose::at(0.718, side * 0.81, 1.192).roll(side * 0.321));
+        oval(m, &brow, [0.; 3], [0.71, 0.95, 0.234], c(0x791e17));
+        for i in 0..5 {
+            let f = i as f32;
+            let jaw = head.of(Pose::at(0.857, side * (0.153 + 0.102 * f), -0.28)
+                .roll(0.53 * side)
+                .pitch(-0.36));
+            tailor(
+                m,
+                &jaw,
+                [0.; 3],
+                [0.176, 0.153, 0.671 - 0.058 * f],
+                c(0xe2b981),
+            );
+        }
+    }
     // A moustache fit for a czar.
     for s in [-1., 1.] {
         let hair = [

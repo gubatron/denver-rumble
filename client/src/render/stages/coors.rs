@@ -263,7 +263,7 @@ fn skull(m: &mut Mesh, h: &Pose, c: &dyn Fn(u32) -> u32) {
     // The beak hooks down.
     tube(m, h, [1.5, 0., -0.18], [1.95, 0., -0.55], 0.3, 0.06, old, 7);
     // Lower jaw with teeth.
-    slab(m, h, [0.95, 0., -0.55], [1.2, 0.5, 0.16], old);
+    oval(m, h, [0.95, 0., -0.55], [1.39, 0.62, 0.248], old);
     for i in 0..4 {
         for s in [-1., 1.] {
             slab(
@@ -277,6 +277,31 @@ fn skull(m: &mut Mesh, h: &Pose, c: &dyn Fn(u32) -> u32) {
     }
     for s in [-1., 1.] {
         ball(m, h, [0.72, s * 0.42, 0.2], [0.25, 0.15, 0.25], c(BLACK));
+        let brow = h.of(Pose::at(0.75, 0.442 * s, 0.375).pitch(0.218));
+        oval(m, &brow, [0.; 3], [0.76, 0.319, 0.198], old);
+        oval(
+            m,
+            h,
+            [0.764, s * 0.552, 0.201],
+            [0.124, 0.08, 0.187],
+            c(0xdc481d),
+        );
+        oval(
+            m,
+            h,
+            [0.786, s * 0.589, 0.21],
+            [0.047, 0.022, 0.154],
+            c(BLACK),
+        );
+        oval(
+            m,
+            h,
+            [1.42, s * 0.26, -0.154],
+            [0.299, 0.107, 0.165],
+            c(0x422d23),
+        );
+        let jaw = h.of(Pose::at(0.47, s * 0.443, -0.256).yaw(s * 1.2));
+        strap(m, &jaw.grow(0.784), 0x4b291a, bone == 0xffffff);
         // Long brow horns, curving forward.
         tube(
             m,
@@ -312,6 +337,18 @@ fn skull(m: &mut Mesh, h: &Pose, c: &dyn Fn(u32) -> u32) {
     // The shield, tipped back so that it shows from above.
     let shield = h.of(Pose::at(-0.15, 0., 0.75).pitch(-0.55));
     let f = &shield;
+    for i in 0..17 {
+        let rim = f.of(Pose::at(0., 0., 0.25).roll(i as f32 * std::f32::consts::TAU / 17.));
+        oval(m, &rim, [0., 0., 1.506], [0.339, 0.319, 0.355], old);
+        cast(
+            m,
+            &rim,
+            Model::BILLET,
+            [0.149, 0., 1.512],
+            [0.133; 3],
+            c(0xb58549),
+        );
+    }
     tube(m, f, [-0.12, 0., 0.25], [0.1, 0., 0.25], 1.62, 1.5, old, 18);
     tube(
         m,
