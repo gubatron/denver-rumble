@@ -42,7 +42,7 @@ fn verdict(s: &State, me: &Player) -> String {
         (FLAME, _) => WEAPONS[5],
         (SAW, _) => WEAPONS[6],
         (n, _) if explosive(n) => "Explosion",
-        _ => "",
+        (k, _) => arsenal::cause(k).unwrap_or(""),
     };
     let by = me
         .killer_id

@@ -850,7 +850,7 @@ impl Render {
             // Rings and lanes can cross the screen from far outside it.
             if !matches!(b.kind, SHOCKWAVE | BEAM)
                 && !visible(b.end, RAID_RADIUS)
-                && (b.kind >= 5 || !visible(b.p, 30.))
+                && (b.kind >= 5 && arsenal::issue(b.kind).is_none() || !visible(b.p, 30.))
             {
                 continue;
             }

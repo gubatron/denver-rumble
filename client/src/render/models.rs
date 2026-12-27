@@ -547,6 +547,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
     if armed {
         let close = act.star.is_some();
         match p.slot {
+            2 | 3 if effects::issued(m, &held, p) => {}
             CHAINSAW => {
                 let running = act.kick > 0. || close;
                 heroes::chainsaw(m, &held, act.t, running, p.hero == LION, look, close);
