@@ -1,6 +1,7 @@
 mod ending;
 mod guide;
 mod music;
+mod pace;
 mod pick;
 mod record;
 mod render;
@@ -346,6 +347,34 @@ fn fill_screen() {
 fn html(id: &str, v: &str) {
     el(id).set_inner_html(v)
 }
+#[wasm_bindgen]
+extern "C" {
+    /// In `index.html`. Tells `done` whether the text really is in the clipboard.
+    #[wasm_bindgen(js_name = copyText)]
+    fn copy_text(text: &str, done: &js_sys::Function);
+}
+/// Put the invite in the clipboard, and let the button say how that went.
+fn copy(button: &Element, link: String) {
+    let b = button.clone();
+    let url = if link.contains("://") {
+        link
+    } else {
+        format!("http://{link}")
+    };
+    let done = Closure::once_into_js(move |ok: JsValue| {
+        // Without its class for a moment, a second copy would not animate again.
+        b.set_class_name("");
+        let _ = b.get_bounding_client_rect();
+        let (class, text) = if ok.is_truthy() {
+            ("copied", "✓ COPIED")
+        } else {
+            ("failed", "COULD NOT COPY")
+        };
+        b.set_class_name(class);
+        b.set_text_content(Some(text));
+    });
+    copy_text(&url, done.unchecked_ref());
+}
 fn page() -> Document {
     win().document().unwrap()
 }
@@ -545,7 +574,7 @@ fn camp(s: &State, c: &Coop, me: u32, link: &str, touch: bool) -> String {
     };
     format!(
         "<small>Stage {} of {}</small><h2>{}</h2><p>{}</p>\
-         <div class=code><small>Invite code</small><b>{}</b><span>{link}</span></div>\
+         <div class=code><small>Invite code</small><b>{}</b><span>{link}</span><button type=button data-copy>COPY LINK</button></div>\
          <p>{} of {SQUAD} here: {}. Friends can also join later.</p>{start}",
         c.stage + 1,
         CAMPAIGN.len(),
@@ -851,14 +880,21 @@ struct Client {
     /// The champion to play, from `HEROES`, counted from one.
     hero: u8,
     muted: bool,
+    /// Tried to start the sound already.
+    deaf: bool,
     audio: Option<AudioContext>,
     bank: Option<sound::Bank>,
     labels: Labels,
     radar_at: f32,
     scale: f32,
     prev_frame: f32,
-    frame_avg: f32,
-    adjust: f32,
+    pace: pace::Pace,
+    /// Frames drawn so far, to spread out work that can wait.
+    frames: u32,
+    /// A boss fell, and nobody has started the next stage yet.
+    triumph: bool,
+    /// Who the row of champions was last drawn for, while you are down or dead.
+    again: Option<u8>,
     cam: V,
     span: V,
     wh: V,
@@ -1115,6 +1151,52 @@ impl Client {
     }
     fn take_cast(&mut self) -> bool {
         std::mem::take(&mut self.special) && self.can_cast()
+    }
+    /// Whether another champion can take over when this one dies.
+    fn mortal(&self) -> bool {
+        self.id != 0
+            && self.watching.is_none()
+            && self
+                .s
+                .coop
+                .as_ref()
+                .is_some_and(|c| matches!(c.phase, Phase::Wave | Phase::Objective | Phase::Boss))
+            && (self.s.players.iter()).any(|p| p.id == self.id && (p.dead > 0 || p.down > 0))
+    }
+    /// The row of champions to come back as.
+    fn offer_heroes(&mut self, me: Option<&Player>) {
+        let offer = me.filter(|_| self.mortal()).map(|_| self.hero);
+        if self.again == offer {
+            return;
+        }
+        self.again = offer;
+        el("again").set_hidden(offer.is_none());
+        if let Some(n) = offer {
+            let row = format!("<b>Come back as</b><div class=heroes>{}</div>", cards(n));
+            html("again", &row);
+        }
+    }
+    /// The browser's sound system and the effects. It stays asleep until the player
+    /// touches something, which `enter` waits for.
+    fn tune_up(&mut self) {
+        if self.audio.is_none() {
+            if std::mem::replace(&mut self.deaf, true) {
+                return;
+            }
+            let Ok(ctx) = AudioContext::new() else { return };
+            // Many shots at once would clip, so everything passes one limiter.
+            if let Ok(master) = ctx.create_dynamics_compressor() {
+                master.threshold().set_value(-9.);
+                master.ratio().set_value(12.);
+                master.attack().set_value(0.002);
+                master.release().set_value(0.12);
+                let _ = master.connect_with_audio_node(&ctx.destination());
+                self.master = Some(master);
+                self.audio = Some(ctx);
+            }
+        } else if let (None, Some(ctx)) = (&self.bank, &self.audio) {
+            self.bank = sound::Bank::new(ctx);
+        }
     }
     // Keep the meter mounted across score and ammo changes so it only pops once.
     fn show_meter(&mut self, p: Option<&Player>) {
@@ -1451,6 +1533,24 @@ impl Client {
                 }
             }
         }
+        self.triumph = next.coop.as_ref().is_some_and(|c| match c.phase {
+            Phase::Won | Phase::Moving => true,
+            Phase::Gather => self.triumph,
+            _ => false,
+        });
+        if let (Some(_), Some(p)) = (
+            &next.coop,
+            next.players.iter().find(|p| p.id == self.id && p.hero != 0),
+        ) {
+            let was = self.s.players.iter().find(|q| q.id == p.id);
+            if p.hero == LION && was.is_some_and(|q| q.hero != LION) {
+                self.slot = CHAINSAW;
+            }
+            // A wish that death never granted.
+            if p.dead == 0 && p.down == 0 && p.hero != self.hero {
+                self.choose_hero(p.hero);
+            }
+        }
         let boasted = self.converse(&next);
         if let Some(p) = next.players.iter().find(|p| p.id == self.id) {
             let end = next
@@ -1624,7 +1724,14 @@ impl Client {
                     }
                 }
                 if let (Some(ctx), Some(deck)) = (&self.audio, &mut self.music) {
-                    deck.schedule(ctx, next.track, self.muted || self.quiet, next.pause > 0);
+                    let fight = next.coop.as_ref().is_some_and(|c| c.phase == Phase::Boss);
+                    deck.schedule(
+                        ctx,
+                        if self.triumph { VICTORY } else { next.track },
+                        fight.then_some(VICTORY),
+                        self.muted || self.quiet,
+                        next.pause > 0,
+                    );
                 }
                 if !self.muted {
                     if let (Some(ctx), Some(bank), Some(master)) =
@@ -1699,9 +1806,7 @@ impl Client {
         // Keep DOM text at native resolution. Adapt only the 3D framebuffer.
         let dt = t - self.prev_frame;
         self.prev_frame = t;
-        if dt > 0. && dt < 0.25 {
-            self.frame_avg += 0.12 * (dt - self.frame_avg);
-        }
+        self.frames = self.frames.wrapping_add(1);
         let pixels = if self.touch.on {
             1_700_000.
         } else {
@@ -1712,36 +1817,28 @@ impl Client {
             .min(win().device_pixel_ratio() as f32)
             .min(2.);
         let old = self.scale;
-        if self.wh.0 != w || self.wh.1 != h {
-            self.scale = max_scale;
-            self.adjust = t + 0.85;
-        } else if t > self.adjust {
-            if self.frame_avg > 0.023 {
-                // Lower the resolution first, then drop effects.
-                let floor = max_scale * 0.58;
-                if self.scale > floor {
-                    self.scale = (self.scale * 0.8).max(floor);
-                } else {
-                    r.simplify();
-                }
-            } else if self.frame_avg < 0.0175 {
-                self.scale = (self.scale + 0.05).min(max_scale);
-            }
-            self.adjust = t + 1.2;
+        // Lower the resolution first, then drop effects.
+        if self.pace.frame(dt) == pace::Verdict::Simplify {
+            r.simplify();
         }
+        self.scale = max_scale * self.pace.scale();
         if self.wh.0 != w || self.wh.1 != h || self.scale != old {
             self.wh = V(w, h);
             let k = self.scale;
             canvas.set_width((w * k) as u32);
             canvas.set_height((h * k) as u32);
         }
+        // Sculpt what somebody may wear later, before it has to be there at once.
+        if self.id == 0 || self.frames.is_multiple_of(4) {
+            r.rehearse();
+        }
+        // Starting the sound takes a while, so do that before anybody plays.
+        if self.id == 0 && self.frames >= 20 {
+            self.tune_up();
+        }
         if self.pick.open && self.id == 0 {
             r.studio(&self.pick.star(self.hero, self.wh, t), self.wh, t);
             return;
-        }
-        // Whoever is still on the title screen can wait for the clay to dry.
-        if self.id == 0 {
-            r.rehearse();
         }
         let fade = ((t - self.received) * 15.).clamp(0., 1.);
         let mut s = self.s.clone();
@@ -1896,6 +1993,7 @@ impl Client {
             self.last_camp = panel;
         }
         self.show_meter(me);
+        self.offer_heroes(me);
         self.bearings(&s, me, view, span, t);
         let Some(p) = me else { return };
         let gone = s.wrecks.iter().filter(|w| w.gone()).count();
@@ -2425,7 +2523,7 @@ impl Client {
                 hud,
                 "<div class=leader><b>{title}</b>{}<small>♫ {}</small><div class=teams style='display:flex'>",
                 self.debrief.as_deref().unwrap_or_default(),
-                TRACKS[s.track % TRACKS.len()]
+                TRACKS[if self.triumph { VICTORY } else { s.track } % TRACKS.len()]
             );
             if s.hill {
                 for (column, chunk) in s.standings().chunks(25).enumerate() {
@@ -2592,6 +2690,14 @@ fn field(id: &str) -> HtmlInputElement {
 const HERO: &str = "denver-rumble.hero";
 /// The champions to pick from, and what there is to say about this one.
 fn lineup(picked: u8) {
+    html("heroes", &cards(picked));
+    let n = (picked as usize).clamp(1, HEROES.len()) - 1;
+    html("champion", HEROES[n]);
+    html("tag", pick::TAGS[n]);
+    html("moveName", MOVES[n].name);
+    html("moveHint", MOVES[n].hint);
+}
+fn cards(picked: u8) -> String {
     let mut out = String::new();
     for (i, name) in HEROES.iter().enumerate() {
         let n = i + 1;
@@ -2601,12 +2707,7 @@ fn lineup(picked: u8) {
             "<button type=button data-hero={n} aria-pressed={on} title='{name}' style='--n:{i}'><i></i>{name}</button>"
         );
     }
-    html("heroes", &out);
-    let n = (picked as usize).clamp(1, HEROES.len()) - 1;
-    html("champion", HEROES[n]);
-    html("tag", pick::TAGS[n]);
-    html("moveName", MOVES[n].name);
-    html("moveHint", MOVES[n].hint);
+    out
 }
 /// Leave the title screen: remember the callsign, wake the sound and ask to join.
 fn enter(a: &Rc<RefCell<Client>>, ws: &WebSocket, prefix: &str) {
@@ -2622,22 +2723,21 @@ fn enter(a: &Rc<RefCell<Client>>, ws: &WebSocket, prefix: &str) {
         fill_screen();
     }
     // Keep one audio context when retrying after a full match.
-    let silent = a.borrow().audio.is_none();
-    if let (true, Ok(ctx)) = (silent, AudioContext::new()) {
-        // Many shots at once would clip, so everything passes one limiter.
-        if let Ok(master) = ctx.create_dynamics_compressor() {
-            master.threshold().set_value(-9.);
-            master.ratio().set_value(12.);
-            master.attack().set_value(0.002);
-            master.release().set_value(0.12);
-            let _ = master.connect_with_audio_node(&ctx.destination());
-            let mut c = a.borrow_mut();
-            c.bank = sound::Bank::new(&ctx);
-            c.music = music::Deck::new(&ctx, &master).ok();
-            c.announcer = Some(voice::Announcer::new(&ctx, &master));
-            c.cast = Some(voice::Cast::new(&master));
-            c.master = Some(master);
-            c.audio = Some(ctx);
+    {
+        let mut guard = a.borrow_mut();
+        let c = &mut *guard;
+        // Whoever is very quick gets here before the sound is ready.
+        while c.bank.is_none() && (!c.deaf || c.audio.is_some()) {
+            let had = c.audio.is_some();
+            c.tune_up();
+            if had {
+                break;
+            }
+        }
+        if let (None, Some(ctx), Some(master)) = (&c.music, &c.audio, &c.master) {
+            c.music = music::Deck::new(ctx, master).ok();
+            c.announcer = Some(voice::Announcer::new(ctx, master));
+            c.cast = Some(voice::Cast::new(master));
         }
     }
     // Phones start and return with the sound asleep.
@@ -2799,6 +2899,15 @@ pub fn start() -> Result<(), JsValue> {
             c.borrow_mut().choose_hero(n);
         }
     });
+    let c = a.clone();
+    let ws = socket.clone();
+    bind(&el("again"), "pointerdown", move |e| {
+        let n = within(&e, "[data-hero]").and_then(|t| t.get_attribute("data-hero"));
+        if let Some(n) = n.and_then(|n| n.parse().ok()) {
+            c.borrow_mut().choose_hero(n);
+            let _ = ws.borrow().send_with_str(&format!("hero:{n}"));
+        }
+    });
     // First the kind of game, then the champion.
     for (id, hill) in [("versus", false), ("king", true)] {
         let b = a.clone();
@@ -2899,8 +3008,14 @@ pub fn start() -> Result<(), JsValue> {
             .pick
             .wheel(notch(&e.unchecked_into::<WheelEvent>()));
     });
+    let c = a.clone();
     let ws = socket.clone();
     bind(&el("camp"), "click", move |e| {
+        if let Some(b) = within(&e, "[data-copy]") {
+            let link = c.borrow().link.clone();
+            copy(&b, link);
+            return;
+        }
         if within(&e, "#begin").is_some() {
             let _ = ws.borrow().send_with_str("start");
         } else if let Some(n) =
@@ -3064,6 +3179,13 @@ pub fn start() -> Result<(), JsValue> {
                     .strip_prefix("Digit")
                     .and_then(|s| s.parse::<u8>().ok())
                 {
+                    // The dead have no use for weapons, so the numbers pick a champion.
+                    let dead = a.s.players.iter().any(|p| p.id == a.id && p.dead > 0);
+                    if dead && a.mortal() && (1..=HEROES.len()).contains(&(k as usize)) {
+                        a.choose_hero(k);
+                        let _ = ws.borrow().send_with_str(&format!("hero:{k}"));
+                        return;
+                    }
                     if let Some(&slot) = RACK.get((k as usize).wrapping_sub(1)) {
                         a.slot = slot;
                     }

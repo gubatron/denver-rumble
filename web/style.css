@@ -160,6 +160,9 @@ table{width:100%;text-align:left;font-size:17px}td,th{padding:4px 12px}
 #route:not([hidden])+#camp{left:auto;right:30px;top:50%;transform:translateY(-50%);border-radius:10px;pointer-events:auto}
 #camp[hidden],.paused #camp{display:none}#camp h2{margin:2px 0 6px}#camp p{margin:8px 0;font-size:16px}
 .code b{display:block;font:400 72px/1 var(--display);letter-spacing:5px;color:var(--acid)}.code span{font-size:18px;color:#fff}
+.code [data-copy]{display:block;margin:10px auto 4px;width:210px;height:44px;padding:0;text-align:center;font:400 22px/44px var(--display);background:#33434e;color:#fff;pointer-events:auto;cursor:pointer!important;transition:background .2s}
+.code .copied{background:var(--acid);color:#091119;animation:copied .5s cubic-bezier(.2,1.6,.4,1)}.code .failed{background:#a33a2a;animation:nope .35s}
+@keyframes copied{0%{transform:scale(.8);box-shadow:0 0 0 0 var(--acid)}45%{transform:scale(1.12)}100%{transform:none;box-shadow:0 0 0 22px #0000}}@keyframes nope{25%{transform:translateX(-7px)}75%{transform:translateX(7px)}}
 .go{display:flex;gap:8px;align-items:stretch}.go button{pointer-events:auto;cursor:pointer!important}.go #begin{flex:1}.go [data-stage]{flex:0 0 56px;text-align:center;background:#33434e;color:#fff;padding:0;font-size:34px}
 #begin{pointer-events:auto;text-align:center;cursor:pointer!important}#begin strong{font-size:14px}#camp .wait{font-size:20px;color:#fff}
 .score.coop{font-size:36px}.score.coop .time{font-size:30px}
@@ -268,6 +271,11 @@ table{width:100%;text-align:left;font-size:17px}td,th{padding:4px 12px}
 #deploy small{color:#25350a;font-size:19px}#deploy:hover,#deploy:focus-visible{background:#f6ffb0}
 #deploy strong{font-size:22px;line-height:58px}
 
+/* Who to come back as, while you are down or dead. */
+#again{position:fixed;left:50%;bottom:148px;transform:translateX(-50%);z-index:4;text-align:center;pointer-events:none;color:#fff;text-shadow:0 2px 8px #000}
+#again b{font:400 24px/1 var(--display);text-transform:uppercase}#again .heroes{grid-template-columns:repeat(6,72px);gap:6px;margin:6px 0 0}
+#again button{padding:0;font-size:0;pointer-events:auto;cursor:pointer!important}#again i{aspect-ratio:1;margin:0;background-size:690% auto}
+#again[hidden],.paused #again{display:none}
 /* The champion screen. The figure behind it is live. */
 #pick{position:fixed;inset:0;z-index:8;touch-action:none;cursor:grab;background:linear-gradient(90deg,#061017f2 0,#061017d9 30%,transparent 56%)}
 #pick:active{cursor:grabbing}

@@ -9,6 +9,8 @@ pub struct Game {
     /// Marks already expired this round. Offsets the indices sessions have sent.
     pub expired: usize,
     casts: Vec<moves::Cast>,
+    /// Who wants to be which champion after dying.
+    wishes: Vec<(u32, u8)>,
     wet: std::collections::VecDeque<(u32, V, f32)>,
     pub round: u64,
     walls: Vec<Cover>,
@@ -171,6 +173,7 @@ impl Game {
             stains: Arc::default(),
             expired: 0,
             casts: Vec::new(),
+            wishes: Vec::new(),
             wet: Default::default(),
             round: 0,
             walls: level.cover(),
@@ -518,6 +521,20 @@ impl Game {
             }
         }
     }
+    /// Come back from the next death in the campaign as another champion.
+    pub fn swap(&mut self, id: u32, hero: u8) {
+        if self.s.coop.is_none() || !(1..=HEROES.len()).contains(&usize::from(hero)) {
+            return;
+        }
+        match self.s.players.iter().find(|p| p.id == id) {
+            Some(p) if p.dead > 0 => self.dress(id, hero),
+            Some(p) if p.down > 0 => {
+                self.wishes.retain(|w| w.0 != id);
+                self.wishes.push((id, hero));
+            }
+            _ => {}
+        }
+    }
     pub fn leave(&mut self, id: u32) {
         self.s.players.retain(|p| p.id != id);
         self.s.drops.retain(|d| d.owner != id);
@@ -594,7 +611,11 @@ impl Game {
         v.rescue = 0;
         v.hp = 0;
         v.down = 0;
-        let name = v.name.clone();
+        let (id, name) = (v.id, v.name.clone());
+        if let Some(n) = self.wishes.iter().position(|w| w.0 == id) {
+            let (_, hero) = self.wishes.swap_remove(n);
+            self.dress(id, hero);
+        }
         if self.s.hill {
             self.spill(i);
         } else if self.s.coop.is_some() {
@@ -1630,6 +1651,10 @@ impl Game {
             return;
         }
         self.s.tick += 1;
+        // Whoever gets up again stays who they are.
+        let players = &self.s.players;
+        self.wishes
+            .retain(|w| players.iter().any(|p| p.id == w.0 && p.down > 0));
         // Count the tick of the last death, including anyone still descending.
         if self.s.hill && self.s.players.iter().any(|p| !p.bot && p.dead == 0) {
             self.last_human_alive = Some(self.s.tick);
@@ -3345,6 +3370,38 @@ mod tests {
         assert_eq!((g.s.players[0].dead, g.s.players[0].hero), (0, 4));
         g.reset();
         assert_eq!(g.s.players[0].hero, 4);
+    }
+    #[test]
+    fn champions_change_only_through_death_in_the_campaign() {
+        let mut g = trio();
+        g.dress(1, 4);
+        g.s.players[0].dead = 9;
+        g.swap(1, 2);
+        assert_eq!(g.s.players[0].hero, 4, "not in an arena");
+        g.s.coop = Some(Coop::default());
+        g.swap(1, 0);
+        g.swap(1, 99);
+        assert_eq!(g.s.players[0].hero, 4, "no such champion");
+        g.swap(1, 2);
+        assert_eq!(g.s.players[0].hero, 2);
+        g.s.players[0].dead = 0;
+        g.swap(1, 3);
+        assert_eq!(g.s.players[0].hero, 2, "not on their feet");
+        // While down it is a wish, which death grants.
+        g.s.players[0].down = 90;
+        g.swap(1, 3);
+        g.swap(1, LION);
+        assert_eq!(g.s.players[0].hero, 2);
+        g.kill(0, 2);
+        assert_eq!((g.s.players[0].hero, g.s.players[0].slot), (LION, CHAINSAW));
+        // Getting up drops the wish.
+        g.s.players[0].dead = 0;
+        g.s.players[0].down = 90;
+        g.swap(1, 5);
+        get_up(&mut g.s.players[0]);
+        g.tick();
+        g.kill(0, 2);
+        assert_eq!(g.s.players[0].hero, LION);
     }
 }
 /// A wounded player in the campaign can only be hurt this often.

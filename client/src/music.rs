@@ -27,6 +27,7 @@ const SONGS: [Song; TRACKS.len()] = [
     song(124., 4., 72.),
     song(124., 4., 72.),
     song(132., 4., 64.),
+    song(122., 4., 32.),
 ];
 /// After the loop each file repeats this many seconds of its start. The jump back happens
 /// in the middle of that, so the padding a decoder adds cannot be heard.
@@ -42,7 +43,7 @@ impl Song {
 fn file(track: usize) -> String {
     format!("music/{track}.m4a")
 }
-/// The song being fetched or played. Only one is ever kept, as a decoded song is big.
+/// A song being fetched or waiting to play. A decoded song is big, so at most two are kept.
 struct Record {
     track: usize,
     sound: Option<AudioBuffer>,
@@ -54,12 +55,11 @@ fn load(ctx: &AudioContext, shelf: &Shelf, track: usize) {
     let (ctx, shelf) = (ctx.clone(), shelf.clone());
     let decode = Closure::once_into_js(move |bytes: JsValue| {
         // Another song was asked for while this one was on its way.
-        let wanted = move |shelf: &Shelf| shelf.borrow().as_ref().is_some_and(|r| r.track == track);
-        if !wanted(&shelf) {
+        if !holds(&shelf, track) {
             return;
         }
         let keep = Closure::once_into_js(move |sound: JsValue| {
-            if wanted(&shelf) {
+            if holds(&shelf, track) {
                 let sound = sound.dyn_into().ok();
                 *shelf.borrow_mut() = Some(Record { track, sound });
             }
@@ -77,12 +77,17 @@ fn load(ctx: &AudioContext, shelf: &Shelf, track: usize) {
         then(&w.fetch_with_str(&file(track)), &read);
     }
 }
+fn holds(shelf: &Shelf, track: usize) -> bool {
+    shelf.borrow().as_ref().is_some_and(|r| r.track == track)
+}
 fn slide(p: &AudioParam, to: f32, at: f64, seconds: f64) {
     let _ = p.set_target_at_time(to, at, seconds);
 }
 pub struct Deck {
     out: GainNode,
     shelf: Shelf,
+    /// A song that has to start without a delay.
+    spare: Shelf,
     /// The song on air, with its own fader.
     playing: Option<(AudioBufferSourceNode, GainNode)>,
     track: Option<usize>,
@@ -96,6 +101,7 @@ impl Deck {
         Ok(Self {
             out,
             shelf: Shelf::default(),
+            spare: Shelf::default(),
             playing: None,
             track: None,
             level: 0.,
@@ -128,7 +134,15 @@ impl Deck {
         Ok(())
     }
     /// Call often. Fetches the song when it is first needed and starts it when it is ready.
-    pub fn schedule(&mut self, ctx: &AudioContext, track: usize, mute: bool, pause: bool) {
+    /// `next` is a song to have ready for later.
+    pub fn schedule(
+        &mut self,
+        ctx: &AudioContext,
+        track: usize,
+        next: Option<usize>,
+        mute: bool,
+        pause: bool,
+    ) {
         let track = track % SONGS.len();
         let now = ctx.current_time();
         let level = match (mute, pause) {
@@ -145,9 +159,16 @@ impl Deck {
             // Whoever plays without music does not have to download it.
             *self.shelf.borrow_mut() = None;
             self.track = (!mute).then_some(track);
-            if !mute {
+            if holds(&self.spare, track) {
+                std::mem::swap(&mut self.shelf, &mut self.spare);
+            } else if !mute {
                 load(ctx, &self.shelf, track);
             }
+        }
+        match next.filter(|_| !mute) {
+            Some(n) if !holds(&self.spare, n) => load(ctx, &self.spare, n),
+            None => *self.spare.borrow_mut() = None,
+            _ => {}
         }
         if self.playing.is_none() {
             // The source keeps the sound from here on.

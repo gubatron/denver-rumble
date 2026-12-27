@@ -32,8 +32,9 @@ pub const RAID_RADIUS: f32 = 12.;
 /// Blood marks fade out and disappear this long after they land.
 pub const BLOOD: u32 = 90 * HZ;
 /// Songs in web/music, in the order of their file names.
-/// The songs. Those after the first `ROTATION` belong to one arena, see `Level::song`.
-pub const TRACKS: [&str; 9] = [
+/// The songs. Those after the first `ROTATION` belong to one arena, see `Level::song`,
+/// or to the moment after a boss falls.
+pub const TRACKS: [&str; 10] = [
     "Voltage Run",
     "Freight Train",
     "Night Shift",
@@ -43,8 +44,10 @@ pub const TRACKS: [&str; 9] = [
     "Black Ice",
     "Front Range",
     "Sopapilla Stomp",
+    "Victory Lap",
 ];
 pub const ROTATION: usize = 8;
+pub const VICTORY: usize = 9;
 pub fn radius(kind: u8) -> f32 {
     match kind {
         4 => 5.,
@@ -875,14 +878,18 @@ impl Player {
     fn loaded(&self, slot: u8) -> bool {
         self.ammo[slot as usize] > 0 || self.reserve[slot as usize] > 0
     }
-    /// Keep the selected weapon while it has rounds or spares, else take the first that does.
-    /// The chainsaw never runs out, so it comes last here, wherever it hangs on the rack.
+    /// Keep the selected weapon while it has rounds or spares, else take the closest one to
+    /// its left on the rack that does. With nothing there, look to the right.
     pub fn usable_slot(&self, slot: u8) -> u8 {
         if self.loaded(slot) {
-            slot
-        } else {
-            (2..=LAST_SLOT).find(|&k| self.loaded(k)).unwrap_or(slot)
+            return slot;
         }
+        let at = RACK.iter().position(|&k| k == slot).unwrap_or(0);
+        let left = RACK[..at].iter().rev();
+        left.chain(&RACK[at..])
+            .copied()
+            .find(|&k| self.loaded(k))
+            .unwrap_or(slot)
     }
     /// The next weapon with rounds, `step` places along and around the ends.
     pub fn cycle(&self, slot: u8, step: i32) -> u8 {
@@ -947,7 +954,7 @@ fn the_rack_ends_with_the_air_raid_and_has_the_chainsaw_fifth() {
     }
 }
 #[test]
-fn empty_weapon_falls_back_to_the_first_loaded_one() {
+fn empty_weapon_falls_back_to_the_one_on_its_left() {
     let mut p = Player::default();
     assert_eq!(p.usable_slot(4), 4, "nothing loaded, keep the choice");
     p.ammo[6] = 1;
@@ -956,6 +963,12 @@ fn empty_weapon_falls_back_to_the_first_loaded_one() {
     assert_eq!(p.usable_slot(2), 3, "a spare counts as ammo");
     assert_eq!(p.usable_slot(5), 5);
     p.ammo[2] = 1;
+    assert_eq!(
+        p.usable_slot(4),
+        3,
+        "the closest on the left, not the first"
+    );
+    p.reserve[3] = 0;
     assert_eq!(p.usable_slot(4), 2);
 }
 #[test]

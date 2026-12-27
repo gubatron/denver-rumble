@@ -80,6 +80,10 @@ pub async fn session(h: Hub, s: WebSocket, mut pass: Pass) {
                                 if let Ok(n) = n.parse() {
                                     room.game.lock().unwrap().travel(id, n);
                                 }
+                            } else if let Some(n) = text.strip_prefix("hero:") {
+                                if let Ok(n) = n.parse() {
+                                    room.game.lock().unwrap().swap(id, n);
+                                }
                             } else if let Ok(cmd) = serde_json::from_str(&text) {
                                 room.game.lock().unwrap().input(id,cmd);
                             }

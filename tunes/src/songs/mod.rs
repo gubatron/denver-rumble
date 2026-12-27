@@ -1,4 +1,4 @@
-//! Nine songs, in the order of `TRACKS` in the simulation crate.
+//! Ten songs, in the order of `TRACKS` in the simulation crate.
 use crate::drums::*;
 use crate::dsp::*;
 use crate::studio::*;
@@ -11,11 +11,12 @@ mod neon_canyon;
 mod night_shift;
 mod rust_and_dust;
 mod sopapilla_stomp;
+mod victory_lap;
 mod voltage_run;
 
 /// The song, its mix before mastering and how loud it should end up.
 pub type Make = fn() -> (Song, Desk, f32);
-pub const ALL: [Make; 9] = [
+pub const ALL: [Make; 10] = [
     voltage_run::make,
     freight_train::make,
     night_shift::make,
@@ -25,6 +26,7 @@ pub const ALL: [Make; 9] = [
     black_ice::make,
     front_range::make,
     sopapilla_stomp::make,
+    victory_lap::make,
 ];
 
 /// A kick drum part, and its hits for the sidechain.
