@@ -864,6 +864,163 @@ pub(super) fn tail(m: &mut Mesh, q: V, t: f32) {
     }
 }
 
+/// A painted hull with pointed stems, sheer strakes and two thwarts.
+fn canoe(m: &mut Mesh) {
+    let p = |i: usize, y: f32| {
+        let u = i as f32 / 5. - 1.;
+        [
+            u * 3.43,
+            5.23 + 0.45 * u * u + y * (1. - u * u),
+            0.1 + 0.46 * (1. - u * u),
+        ]
+    };
+    for i in 0..10 {
+        for (lo, hi, c) in [
+            (-0.31, -0.14, 0x8d291e),
+            (-0.14, 0.18, 0xdf4621),
+            (0.18, 0.25, PINE),
+        ] {
+            m.quad([p(i, lo), p(i + 1, lo), p(i + 1, hi), p(i, hi)], c, 1.);
+        }
+        let far = |j| {
+            let [x, y, z] = p(j, 0.25);
+            [x, y, 0.2 - z]
+        };
+        m.quad(
+            [p(i, 0.25), p(i + 1, 0.25), far(i + 1), far(i)],
+            0x603e26,
+            1.,
+        );
+        for [a, b] in [[p(i, 0.25), p(i + 1, 0.25)], [far(i), far(i + 1)]] {
+            tube(m, a, b, 0.049, 0.049, 0xea5423, 6);
+        }
+    }
+    for i in [3, 7] {
+        let a = p(i, 0.25);
+        rod(m, a, plus(a, [0., 0., 0.2 - 2. * a[2]]), 0.075, PINE);
+        m.bx([a[0], 4.97, 0.08], [0.1, 0.68, 0.48], IRON);
+    }
+}
+fn tent(m: &mut Mesh) {
+    // Two-tone fly pulled back from the mesh inner.
+    let apex = [2.55, 1.76, 1.55];
+    let back = [2.55, 1.69, 0.46];
+    for s in [-1., 1.] {
+        let a = [2.55 + s * 1.18, 0.14, 1.87];
+        let b = [a[0], 0.14, 0.42];
+        let fold = [2.55 + s * 0.79, 0.85, 1.78];
+        let rear = [fold[0], 0.82, 0.44];
+        m.quad([a, b, rear, fold], 0xb84015, 1.);
+        m.quad([fold, rear, back, apex], 0xff8b22, 1.);
+        let hem = [2.55 + s * 0.79, 0.14, 1.87];
+        m.tri(apex, hem, [2.55, 0.14, 1.87], 0x162126, 1.);
+        m.tri(apex, fold, hem, 0xe65417, 1.);
+        m.tri(hem, fold, a, 0xffad38, 1.);
+        for (u, v) in [(a, fold), (fold, apex), (hem, apex), (a, b)] {
+            rod(m, u, v, 0.024, CREAM);
+        }
+        rod(m, a, [2.55, 0.14, 1.87], 0.058, INK);
+    }
+    rod(m, apex, back, 0.04, IRON);
+}
+fn gear_window(m: &mut Mesh) {
+    for (x, c) in [(-3.04, 0xd54126), (-2.31, TEAL)] {
+        m.bx([x, 1.38, 0.29], [0.62, 1.04, 0.29], c);
+        dot(m, [x, 1.89, 0.29], [0.35, 0.2, 0.17], c);
+        m.bx([x, 1.22, 0.46], [0.48, 0.43, 0.13], 0x342e27);
+        for s in [-1., 1.] {
+            m.bx([x + s * 0.17, 1.7, 0.45], [0.056, 0.55, 0.04], INK);
+            panel(m, [x + s * 0.17, 1.64, 0.49], 0.096, 0.09, STEEL);
+        }
+        panel(m, [x, 1.25, 0.54], 0.15, 0.12, PINE);
+    }
+    for (x, r, c) in [
+        (-1.44, 0.31, 0xffb41c),
+        (2.47, 0.18, IRON),
+        (3.05, 0.18, IRON),
+    ] {
+        let rope = x < 0.;
+        for j in 0..if rope { 3 } else { 1 } {
+            let p = |i: usize| {
+                let (s, b) = (i as f32 * TAU / 14.).sin_cos();
+                [
+                    x + s * (r - j as f32 * 0.054),
+                    1.54 + b * (0.65 - j as f32 * 0.061),
+                    0.31,
+                ]
+            };
+            for i in 0..14 {
+                rod(m, p(i), p(i + 1), 0.031, c);
+            }
+        }
+        if rope {
+            m.bx([x, 2.05, 0.33], [0.15, 0.39, 0.1], TEAL);
+        } else {
+            for i in -2..=2 {
+                panel(m, [x, 1.54 + i as f32 * 0.16, 0.3], 0.32, 0.039, CREAM);
+            }
+            m.bx([x, 1.51, 0.36], [0.17, 0.38, 0.13], 0xc94d25);
+        }
+    }
+    for x in [1.09, 1.42, 1.75] {
+        m.bx([x, 1.44, 0.29], [0.164, 1.67, 0.093], 0x145564);
+        dot(m, [x, 2.21, 0.32], [0.095, 0.1, 0.08], 0xe34819);
+        for y in [0.84, 1.94, 2.09] {
+            panel(m, [x, y, 0.35], 0.16, 0.086, BULB);
+        }
+        m.bx([x, 1.33, 0.38], [0.13, 0.39, 0.09], INK);
+    }
+}
+pub(super) fn wild_gear(m: &mut Mesh, w: f32, d: f32) {
+    storefront(m, w, d, 0x603e26, 0x112728);
+    // Salvaged cedar with old nail heads and split grain.
+    for i in 0..10 {
+        let x = -w / 2. - 0.01;
+        let y = 0.24 + i as f32 * 0.45;
+        let z = -d + 0.2;
+        let k = [0x67442e, 0x513c30, 0x6a4e39, 0x603e26][i % 4];
+        m.quad(
+            [
+                [x, y - 0.21, z],
+                [x, y - 0.21, 0.],
+                [x, y + 0.21, 0.],
+                [x, y + 0.21, z],
+            ],
+            k,
+            1.,
+        );
+        let l = -1.1 - (i * 3 % 7) as f32;
+        rod(
+            m,
+            [x - 0.02, y, l],
+            [x - 0.02, y + 0.06, l - 1.3],
+            0.016,
+            0x302820,
+        );
+        for u in [-0.23, -3.6, -7.] {
+            dot(m, [x, y, u], [0.033; 3], IRON);
+        }
+        let q = [x - 0.08, y, -0.45 - (i * 7 % 5) as f32 * 0.32];
+        dot(m, q, [0.14, 0.116, 0.2], [0xce4223, JADE, BULB][i % 3]);
+        dot(m, plus(q, [-0.134, 0., 0.]), [0.034; 3], IRON);
+    }
+    m.bx([0., 3.61, 0.16], [7.84, 1.14, 0.33], 0x122825);
+    lettering(m, [0.76, 3.68, 0.35], V(1., 0.), "WILD GEAR", 0.094, LIT);
+    for (x, y, z, c) in [(-3.09, 4.09, 0.36, JADE), (-2.55, 3.88, 0.37, CREAM)] {
+        m.tri([x - 0.61, 3.21, z], [x, y, z], [x + 0.61, 3.21, z], c, 1.);
+        m.tri(
+            [x - 0.18, y - 0.25, z + 0.01],
+            [x, y, z + 0.01],
+            [x + 0.18, y - 0.25, z + 0.01],
+            0xffffff,
+            1.,
+        );
+    }
+    canoe(m);
+    gear_window(m);
+    tent(m);
+}
+
 /// One-storey shop with its front at `z`.
 pub(super) fn low_shop(m: &mut Mesh, x: f32, z: f32, [w, d]: [f32; 2], c: [u32; 2], name: &str) {
     let h = 4.4;
@@ -1926,7 +2083,9 @@ fn build(m: &mut Mesh, layout: &[Cover]) {
             25 if r.0 > 3. => food_truck(m, p, r),
             25 => art_tent(m, p, r, i),
             27 if p.0 < 0. => moved(m, CAT, false, |m| cat_cafe(m, 8., 13. - APRON)),
-            27 => block(m, p, r, 13., "RECORDS"),
+            27 => moved(m, V(p.0, p.1 + r.1 - APRON), false, |m| {
+                wild_gear(m, 2. * r.0, 13. - APRON)
+            }),
             _ => {}
         }
     }

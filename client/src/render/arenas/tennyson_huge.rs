@@ -826,11 +826,13 @@ fn build(m: &mut Mesh, layout: &[Cover]) {
             25 if r.0 > 3.5 => glasshouse(m, p, r),
             25 if r.0 > 3. => food_truck(m, p, r),
             25 => art_tent(m, p, r, i),
-            27 if p.0 == HUGE_CAT.0 && p.1 < 0. => {
+            27 if p.1 < 0. => {
+                let glass = V(p.0, p.1 + r.1 - APRON);
                 let inset = V(0., APRON / 2.);
-                see_through(m, p - inset, r - inset, HUGE_CAT.1, |m| {
-                    moved(m, HUGE_CAT, false, |m| {
-                        cat_cafe(m, 2. * r.0, 2. * r.1 - APRON)
+                see_through(m, p - inset, r - inset, glass.1, |m| {
+                    moved(m, glass, false, |m| {
+                        let shop = if west { cat_cafe } else { wild_gear };
+                        shop(m, 2. * r.0, 2. * r.1 - APRON)
                     })
                 });
             }
@@ -891,15 +893,7 @@ fn building(m: &mut Mesh, p: V, r: V, k: u8, i: usize) {
             56 => sawtooth(m, p, r, 0xe6ddc9, "STUDIO"),
             _ => tanks(m, p, r),
         },
-        27 => {
-            let name = match (west, north) {
-                (true, true) => "BOOKS",
-                (false, true) => "RECORDS",
-                (true, false) => "FLOWERS",
-                (false, false) => "BIKES",
-            };
-            block(m, p, r, 12., name);
-        }
+        27 => block(m, p, r, 12., if west { "FLOWERS" } else { "BIKES" }),
         30 if p.0 != 0. => moved(m, V(p.0, -18.9 + 23.9), false, |m| {
             flats(m, if west { -0.01 } else { 0.01 })
         }),
