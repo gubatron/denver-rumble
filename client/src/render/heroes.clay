@@ -22,7 +22,7 @@ end
 
 # Offset the valleys of the cloth as the folds fan out below the hips.
 def cloak
-piece cape team cell=.033
+piece cape team cell=.036
 line .03 .045 -.012 0 .017 -.083 0 -.4 -.18 0 -.94 k=.042
 &line .035 .048 .012 .058 .02 -.04 .066 -.47 -.118 .076 -.921 k=.044
 &line .036 .049 .013 .112 .02 -.022 .126 -.4 -.083 .148 -.93 k=.045
@@ -139,9 +139,11 @@ box -.012 0 -.03 .071 .065 .077 r=.045
 cap .016 0 .012 .137 0 -.057 .063 .05 k=.022
 box .142 0 -.063 .097 .08 .044 r=.039 k=.018
 -ball .062 0 -.135 .058 .14 .056 k=.006
-piece rubber $sole cell=.028
-box -.022 0 -.101 .064 .069 .012 r=.01
-box .152 0 -.101 .094 .081 .012 r=.012
+piece rubber $sole cell=.021
+box -.029 0 -.097 .052 .058 .016 r=.013
+box .158 0 -.097 .081 .074 .016 r=.014
+*box .08 0 -.096 .17 .082 .015 r=.008 k=.002
+-ball .046 0 -.122 .039 .14 .033 k=.003
 piece rubber $boot cell=.014 fine
 box .182 0 -.062 .062 .082 .046 r=.038
 -box .112 0 -.04 .019 .12 .1 r=.003 k=.003
@@ -177,6 +179,20 @@ use bootleg
 use footwear
 end
 
+# Two keeper straps with square frames and tongues over the cuisse.
+def keepers
+piece rubber $strap cell=.016 fine
+ring .127 0 0 .117 .015 rot=90,0,0
+ring .275 0 .003 .099 .013 rot=90,0,0
+piece metal $edge cell=.01 fine
+&box .127 .128 .002 .025 .007 .032 r=.006
+&-box .127 .128 .002 .014 .02 .021 r=.003 k=.002
+&cap .127 .138 -.022 .127 .138 .008 .005
+&ball .274 .109 .003 .011
+&line .008 .006 .054 .096 .094 .175 .089 .113 .299 .058 .098 .33 0 .106
+&ball .186 .072 .125 .01
+end
+
 # --- Rocket Baron: a spacesuit for a man who forgot to leave ------------------
 let n 1
 let suit 23262e
@@ -189,20 +205,34 @@ use limbs
 part 1 BODY
 piece cloth $suit cell=.028
 use trunk
-piece paint bfcbd1 cell=.024
-shell .022
+piece paint bfcbd1 cell=.025
+shell .024
 *box .05 0 .53 .3 .3 .135 r=.06 k=.02
 -box .2 0 .53 .2 .006 .3 r=0 k=.008
 &-box .15 .2 .4 .3 .006 .3 rot=0,0,28 r=0 k=.008
-piece paint bfcbd1 cell=.024
+-ball .199 -.114 .524 .017 .033 .024 k=.006
+&-line .007 .005 .185 .077 .407 .19 .145 .462 .169 .187 .531 k=.004
+dab .184 -.12 .524 .083 5a493c .75
+piece rubber 273542 cell=.027
+&line .021 .018 .14 .153 .416 .158 .184 .35 .1 .209 .243 -.055 .214 .26 -.158 .16 .357 k=.005
+piece metal 8696a4 cell=.014 fine
+&cap .143 .155 .422 .155 .17 .385 .033 .03
+&ring .155 .168 .38 .024 .008 rot=12,0,0
+&line .009 .008 0 .01 .404 0 .134 .402 0 .206 .463 0 .242 .561 on=.027
+&line .006 .004 0 .11 .497 0 .14 .526 0 .139 .577 on=.026
+piece rubber 141d28 cell=.015 fine
+ring 0 0 .653 .126 .029
+ring 0 0 .681 .115 .018
+&ring .11 .209 .255 .019 .005 rot=55,0,0
+piece paint bfcbd1 cell=.026
 shell .02
 *box 0 0 .28 .3 .3 .045 r=.02 k=.012
 piece paint c9ced4 cell=.024
 shell .02
 *box 0 0 .185 .3 .3 .035 r=.02 k=.012
 piece metal b8c4cc cell=.02
-ring 0 0 .665 .165 .032
-ring 0 0 .695 .158 .018
+ring 0 0 .653 .143 .027
+ring 0 0 .679 .129 .016
 piece paint team cell=.022
 shell 0.022
 *box 0 0 0.085 .4 .4 0.03 r=.012 k=.01
@@ -253,6 +283,12 @@ piece metal 6a7783 cell=.014 fine
 &ball .082 .119 .081 .015
 ball .084 0 .157 .015
 ring .095 0 .025 .123 .012 rot=90,0,0
+piece rubber 1c242e cell=.016 fine
+ring .287 0 0 .068 .012 rot=90,0,0
+ring .314 0 -.012 .061 .009 rot=90,0,0
+piece metal 778696 cell=.015 fine
+ring .207 0 0 .083 .009 rot=90,0,0
+&cap .015 .105 .105 .056 .111 .088 .012 .009
 part 1 FORE
 piece paint bfcbd1 cell=.022
 cap .06 0 .01 .23 0 .005 .08 .066 k=0
@@ -267,6 +303,11 @@ part 1 THIGH
 piece paint bfcbd1 cell=.024
 cap .09 0 .034 .3 0 .03 .118 .088 k=0
 -box .2 0 -.075 .4 .3 .1 r=0 k=.015
+-ball .156 .033 .152 .036 .03 .016 k=.006
+&-line .006 .006 .098 .071 .128 .215 .054 .123 .3 .044 .11
+dab .153 .03 .141 .061 53483e .62
+let strap 394552
+use keepers
 part 1 SHIN
 piece paint bfcbd1 cell=.022
 ball .0 0 .045 .075 .07 .06 k=.02
@@ -274,6 +315,14 @@ cap .08 0 .03 .2 0 .03 .078 .072 k=.01
 -box .1 0 -.09 .4 .3 .09 r=0 k=.02
 piece paint team cell=.02
 ring .225 0 0 .08 .016 rot=90,0,0
+
+piece rubber 2b333d cell=.016 fine
+ring .322 0 -.008 .073 .01 rot=94,0,0
+ring .276 0 -.008 .078 .012 rot=90,0,0
+piece metal aab6be cell=.013 fine
+&box .276 .085 0 .02 .007 .029 r=.006
+&-box .276 .085 0 .011 .02 .017 r=.003 k=.001
+&line .009 .006 .003 .062 .078 .094 .064 .074 .195 .052 .08 .208 0 .1
 
 # --- Glad Sad: honey badger from ears to claws ------------------------------
 let n 2
@@ -285,7 +334,7 @@ let glove 1d1b20
 let grip hair
 use limbs
 part 2 BODY
-piece cloth $suit cell=.028
+piece rubber 352523 cell=.029
 use trunk
 piece hair ece9e2 cell=.026
 shell .012
@@ -293,7 +342,15 @@ shell .012
 comb .1 .95 .1 130 .004
 piece hair ece9e2 cell=.022
 mop 0 0 .6 .16 .24 .07 60 .1 .04 .01 droop=.6 wild=.3 floor=-.9 front=2 k=.02
-piece paint 8a6a1c cell=.024
+piece hair 534842 cell=.022 fine
+&line .034 .004 .01 .168 .639 .087 .195 .579 .107 .226 .473 fat=.019
+&line .034 .003 .047 .136 .635 .131 .155 .554 .14 .15 .445 fat=.018
+&line .027 .004 .12 .102 .612 .166 .105 .55 .185 .073 .482 fat=.013
+piece hair ede2ca cell=.016 fine
+&line .028 .003 .053 .125 .649 .113 .17 .605 .151 .173 .509 fat=.012
+&line .029 .003 .049 .185 .647 .086 .218 .604 .126 .235 .514 fat=.013
+&line .03 .003 .082 .09 .648 .156 .123 .591 .183 .11 .52
+piece rubber 754524 cell=.026
 shell 0.022
 *box 0 0 0.085 .4 .4 0.034 r=.012 k=.01
 piece paint team cell=.016
@@ -314,11 +371,15 @@ part 2 CAPE
 use cloak
 part 2 ARM
 piece hair 26242a cell=.022
-mop .02 0 0 .1 .11 .1 40 .09 .04 .012 droop=.2 wild=.3 back=-.6 k=.02
+mop .019 0 .005 .088 .097 .087 36 .069 .033 .008 droop=.52 wild=.24 back=-.6 k=.015
+piece hair 807268 cell=.017 fine
+&line .026 .003 -.045 .062 .081 .043 .077 .117 .149 .067 .075 fat=.018
+&line .031 .004 -.028 .099 .029 .048 .133 .042 .164 .09 .013 fat=.016
+line .034 .004 -.066 0 .097 .028 0 .145 .129 0 .092 fat=.018
 piece paint team cell=.02
 ring .2 0 0 .078 .018 rot=90,0,0
 part 2 FORE
-piece paint 3a3640 cell=.022
+piece rubber 503124 cell=.023
 cap .07 0 .01 .22 0 .005 .079 .064 k=0
 -box .1 0 -.09 .4 .3 .07 r=0 k=.01
 piece metal ffd45a cell=.018
@@ -329,10 +390,19 @@ line .013 .003 .392 -.014 .038 .46 -.014 .053 .525 -.014 .033
 line .013 .003 .392 .014 .038 .46 .014 .053 .525 .014 .033
 line .013 .003 .385 .042 .035 .45 .042 .05 .51 .042 .03
 use trim
+piece rubber 26181a cell=.014 fine
+ring .113 0 .01 .081 .012 rot=90,0,0
+ring .188 0 .005 .072 .011 rot=90,0,0
+piece metal b48652 cell=.01 fine
+&ball .114 .066 .074 .013
+&ball .189 .056 .066 .011
 part 2 THIGH
-piece paint 3a3640 cell=.024
+piece rubber 482e25 cell=.025
 cap .1 0 .036 .28 0 .032 .115 .088 k=0
 -box .2 0 -.075 .4 .3 .1 r=0 k=.015
+&-line .007 .005 .098 .04 .14 .159 .055 .128 .236 .032 .127 k=.005
+let strap 261919
+use keepers
 part 2 SHIN
 piece paint 3a3640 cell=.022
 ball .0 0 .045 .075 .068 .056 k=.02
