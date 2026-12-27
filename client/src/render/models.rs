@@ -206,12 +206,8 @@ pub(super) struct Gait {
     at: V,
     speed: V,
     phase: f32,
-    /// The pose on show. It changes twelve times a second, like stop-motion.
-    held: (V, f32),
-    frame: i32,
     seen: f32,
 }
-const POSES: f32 = 12.;
 impl Gait {
     pub fn follow(&mut self, p: &Player, t: f32) {
         let dt = t - self.seen;
@@ -228,11 +224,6 @@ impl Gait {
             self.phase += step.len() * 2.9;
             self.at = p.p;
             self.seen = t;
-        }
-        let frame = (t * POSES + p.id as f32 * 0.37) as i32;
-        if frame != self.frame {
-            self.frame = frame;
-            self.held = (self.speed, self.phase);
         }
     }
 }
@@ -268,11 +259,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
     };
     let size = SIZE * p.role.figure().tall / SOLDIER.tall;
     let crawl = p.down > 0 && p.dead == 0;
-    let t = if act.star.is_some() {
-        act.t
-    } else {
-        (act.t * POSES).floor() / POSES
-    };
+    let t = act.t;
     let mut root = match &act.star {
         Some((_, root)) => root.grow(size),
         None => Pose::stand(
@@ -304,7 +291,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
     } else if crawl {
         root = root.of(Pose::at(-0.95, 0., 0.24).pitch(1.45));
     }
-    let (speed, phase) = gait.held;
+    let (speed, phase) = (gait.speed, gait.phase);
     let side = V(-p.dir.1, p.dir.0);
     let go = V(speed.dot(p.dir), speed.dot(side));
     let pace = (go.len() / 6.).min(1.);
@@ -399,7 +386,9 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         None => head,
     };
     if level.is_none_or(|l| (stages::show(l).helmet)(p.role)) {
-        part(top, Model::HEAD, head, 1.);
+        // Closer to life than the sculpts, which have the big heads of figurines.
+        let grown = if level.is_none() { 0.86 } else { 1. };
+        part(top, Model::HEAD, head.grow(grown), 1.);
     }
 
     for (i, s) in [(0., -1.), (1., 1.)] {
