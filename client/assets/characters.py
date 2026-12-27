@@ -40,7 +40,7 @@ VOICES = {
     "Hero3": ("A stocky, muscular American man in his fifties, a podcast host and fight commentator, with a deep, husky, gravelly low male voice. Amazed and laughing, relaxed bro talk, chest voice, not screaming.", 1.0, "near"),
     "Hero4": ("A young American man, a debater, with a nasal, reedy tenor voice, speaking extremely fast, clipped and precise, in a flat rapid staccato. Smug, dry and unimpressed. Adult male, not shouting.", 1.03, "near"),
     "Hero5": ("A Canadian man in his early sixties, a psychology professor from Alberta, with a thin, creaky, strained, froggy male voice full of vocal fry. Intense, grave and scolding, close to tears, with a prairie accent. Adult male tenor, not shouting.", 0.82, "near"),
-    "Hero6": ("Un político argentino de unos cincuenta años con fuerte acento porteño de Buenos Aires, voz ronca y rasposa, gritando con furia y euforia en un acto.", 1.0, "near"),
+    "Hero6": ("Voz de hombre adulto, barítono grave y áspero, argentino rioplatense de Buenos Aires con entonación porteña muy marcada. Un político enojado y eufórico que ruge en un acto, con voz de pecho profunda, nunca aguda.", 0.93, "near"),
 }
 TRIM = "silenceremove=start_periods=1:start_threshold=-42dB,areverse,silenceremove=start_periods=1:start_threshold=-42dB,areverse,"
 EFFECTS = {

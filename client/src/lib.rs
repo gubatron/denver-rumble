@@ -1075,12 +1075,18 @@ impl Client {
         }
         self.debrief = Some(record::debrief(&self.runs));
     }
-    /// Another champion comes on, and is remembered for the next visit.
+    /// Whether the name of your own move is still in the air.
+    fn casting(&self, tick: u32) -> bool {
+        self.cast_at
+            .and_then(|t| tick.checked_sub(t))
+            .is_some_and(|gap| gap < 5 * HZ / 2)
+    }
     /// Let the bosses and the champions talk. True when your own champion does.
     fn converse(&mut self, next: &State) -> bool {
         if let (Some(cast), Some(ctx)) = (&mut self.cast, &self.audio) {
             cast.prepare(ctx, next.coop.as_ref().map(|_| next.level), &next.players);
         }
+        let casting = self.casting(next.tick);
         let mut say = |name: &str, seat, volume| {
             if let (false, Some(cast), Some(ctx)) = (self.muted, &mut self.cast, &self.audio) {
                 cast.say(ctx, name, seat, volume);
@@ -1117,9 +1123,14 @@ impl Client {
         let Some((who, line, volume)) = heard else {
             return false;
         };
+        // He is still shouting the name of his move.
+        if who == self.id && casting {
+            return false;
+        }
         say(&line, 1, volume);
         who == self.id
     }
+    /// Another champion comes on, and is remembered for the next visit.
     fn choose_hero(&mut self, n: u8) {
         if n != self.hero {
             self.pick.enter(now());
@@ -1676,9 +1687,7 @@ impl Client {
             (self.prev_streak, self.prev_power) = (p.streak, p.power);
             self.prev_deaths = p.deaths;
             // Nothing but death talks over the name of your own move.
-            let busy = self
-                .cast_at
-                .is_some_and(|t| next.tick.checked_sub(t).is_some_and(|gap| gap < 5 * HZ / 2));
+            let busy = self.casting(next.tick);
             if let Some((line, text)) = news.filter(|_| died || !busy) {
                 if !died {
                     shout(&text, p.streak);
@@ -1720,9 +1729,16 @@ impl Client {
                     }
                     // Yours is always announced, others only now and then.
                     let mine = b.owner == self.id;
-                    if (self.announced.over(next.tick, 8 * HZ) || mine) && !self.muted {
-                        if let (Some(v), Some(ctx)) = (&mut self.announcer, &self.audio) {
-                            v.say(ctx, voice::cast(b.kind - MOVE));
+                    if (self.announced.over(next.tick, 8 * HZ) || mine)
+                        && !self.muted
+                        && let Some(ctx) = &self.audio
+                    {
+                        if let Some(line) = voice::cast(b.kind - MOVE) {
+                            if let Some(v) = &mut self.announcer {
+                                v.say(ctx, line);
+                            }
+                        } else if let Some(c) = &mut self.cast {
+                            c.say(ctx, voice::BATTLE_CRY, 1, if mine { 1. } else { 0.7 });
                         }
                     }
                 }

@@ -8,7 +8,8 @@ use std::{
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioNode, GainNode, Response};
 /// Lines for 2 to 10 kills in a row, then the extras, the quick kills and the deaths.
-const LINES: usize = CASTS + rumble_sim::MOVES.len();
+/// El León shouts his own, in his own voice.
+const LINES: usize = CASTS + rumble_sim::MOVES.len() - 1;
 /// The names of the signature moves, in the order of `MOVES`.
 const CASTS: usize = PAPERS + crate::ending::PAGES;
 /// The front pages at the end of the campaign.
@@ -39,9 +40,10 @@ pub fn line(streak: u32) -> Option<usize> {
         _ => Some(UNSTOPPABLE),
     }
 }
-/// The line for the move of a champion, counted from one.
-pub fn cast(hero: u8) -> usize {
-    CASTS + usize::from(hero.max(1)) - 1
+/// The announcer's line for the move of a champion, counted from one. None for the
+/// champion who shouts it himself, see `BATTLE_CRY`.
+pub fn cast(hero: u8) -> Option<usize> {
+    (hero != LION).then(|| CASTS + usize::from(hero.max(1)) - 1)
 }
 fn file(line: usize) -> String {
     match line {
@@ -188,6 +190,10 @@ const STROKE: u32 = 3 * HZ / 2;
 const REMARKS: usize = 4;
 /// Ticks between the taunts of a boss.
 const TAUNT: u32 = 15 * HZ;
+/// El León, who has something to say about every single kill.
+const LION: u8 = 6;
+/// What he shouts as he throws his chainsaw.
+pub const BATTLE_CRY: &str = "Hero6-5";
 /// Too far away to hear another champion.
 const EARSHOT: f32 = 24.;
 /// The recorded words of `name`. See client/assets/characters.py.
@@ -235,6 +241,9 @@ impl Cast {
             .filter(|&h| heroes[h])
             .flat_map(|h| (1..=REMARKS).map(move |n| champion(h as u8, n)))
             .collect();
+        if heroes[usize::from(LION)] {
+            wanted.insert(BATTLE_CRY.into());
+        }
         if let Some(level) = stage {
             wanted.extend((1..=REMARKS).map(|n| boss(level, n)));
             if level == Level::Capitol {
@@ -310,7 +319,7 @@ impl Villain {
         None
     }
 }
-/// Notices champions who take out two or more at a stroke.
+/// Notices champions who take out two or more at a stroke. One is enough for El León.
 #[derive(Default)]
 pub struct Boasts {
     /// Kills of each player, and when the last one was.
@@ -340,7 +349,8 @@ impl Boasts {
             };
             let new = p.kills.saturating_sub(kills);
             let last = last.filter(|t| *t <= tick && p.kills >= kills);
-            let stroke = new > 1 || new == 1 && last.is_some_and(|t| tick - t <= STROKE);
+            let stroke =
+                new > 1 || new == 1 && (p.hero == LION || last.is_some_and(|t| tick - t <= STROKE));
             let when = if new > 0 { Some(tick) } else { last };
             self.tally.insert(p.id, (p.kills, when));
             let far = if p.id == me { 0. } else { (p.p - ear).len() };
@@ -360,10 +370,14 @@ impl Boasts {
         {
             return None;
         }
-        // Any remark but the last one.
+        // Any remark but the last one. El León comes back to his motto half of the time.
         let said = &mut self.said[usize::from(p.hero)];
         let step = 1 + (random() * (REMARKS - 1) as f64) as usize % (REMARKS - 1);
-        *said = (*said + step) % REMARKS;
+        *said = if p.hero == LION && *said != 0 && random() < 0.5 {
+            0
+        } else {
+            (*said + step) % REMARKS
+        };
         let volume = if mine {
             1.
         } else {
@@ -381,7 +395,7 @@ fn everyone_has_recorded_words() {
         .flatten()
         .flat_map(|l| (1..=REMARKS).map(move |n| boss(l, n)))
         .chain((1..=HEROES.len()).flat_map(|h| (1..=REMARKS).map(move |n| champion(h as u8, n))))
-        .chain(["Secretary1".to_owned(), "Secretary2".to_owned()])
+        .chain(["Secretary1", "Secretary2", BATTLE_CRY].map(str::to_owned))
         .collect();
     for name in &names {
         assert!(words(name).is_some_and(|w| !w.is_empty()), "{name}");
@@ -445,6 +459,40 @@ fn champions_boast_about_two_kills_at_a_stroke() {
     // A new round starts from zero.
     assert_eq!(hear(&[who(1, 1, 0.)], 5), None);
     assert_eq!(hear(&[who(1, 3, 0.)], 6), Some(1));
+}
+#[test]
+fn el_leon_comments_on_single_kills_and_shouts_his_own_move() {
+    let seed = std::cell::Cell::new(7u32);
+    let random = || {
+        seed.set(
+            seed.get()
+                .wrapping_mul(1_664_525)
+                .wrapping_add(1_013_904_223),
+        );
+        f64::from(seed.get()) / 4_294_967_296.
+    };
+    let who = |kills| Player {
+        id: 1,
+        kills,
+        hero: LION,
+        ..Default::default()
+    };
+    let mut b = Boasts::default();
+    let mut said = Vec::new();
+    for n in 0..200 {
+        let heard = b.hear(&[who(n)], 1, V(0., 0.), n * 10 * HZ, 6 * HZ, random);
+        assert_eq!(heard.is_some(), n > 0);
+        said.extend(heard.map(|x| x.1));
+    }
+    assert!(said.windows(2).all(|w| w[0] != w[1]));
+    let times = |n| said.iter().filter(|s| **s == champion(LION, n)).count();
+    assert!((60..110).contains(&times(1)), "{}", times(1));
+    assert!((2..=REMARKS).all(|n| times(n) > 15));
+    assert_eq!(
+        rumble_sim::HEROES.iter().position(|h| *h == "El León"),
+        Some(usize::from(LION) - 1)
+    );
+    assert_eq!((cast(LION), cast(1)), (None, Some(CASTS)));
 }
 #[test]
 fn every_streak_has_a_recorded_line() {
