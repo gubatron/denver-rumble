@@ -716,7 +716,8 @@ impl Atelier {
                     let list = out.pieces.get_mut(&(hero, part)).expect("a piece first");
                     if head == "locks" {
                         let (piece, under) = list.split_last_mut().unwrap();
-                        let under = under.last().expect("something to grow on");
+                        let under = under.iter().rfind(|p| p.locks.is_none());
+                        let under = under.expect("something to grow on");
                         let mut flow = named("flow").unwrap_or("0,0,-1").split(',');
                         piece.locks = Some(Locks {
                             under: Box::new(under.clone()),
