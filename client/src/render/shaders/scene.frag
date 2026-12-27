@@ -313,12 +313,12 @@ void main(){
     // Pores and fine creases, blood under thin skin, and a film of oil where it stretches.
     Matter pores=wrap(CONCRETE,o,6.);
     float flush=smoothstep(.42,.72,fbm(o.xz*7.+o.y*6.)),spots=SOFT(noise(o.xy*41.+o.z*37.),41);
-    albedo*=mix(vec3(1.),vec3(1.03,.86,.82),flush*.5);
-    albedo*=(.88+.16*pores.c.r)*(.94+.1*spots);
+    albedo*=mix(vec3(1.),vec3(1.03,.88,.85),flush*.4);
+    albedo*=(.88+.16*pores.c.r)*(.90+.16*spots);
     // Dirt and sweat.
-    albedo*=mix(.8,1.03,smoothstep(.28,.6,fbm(o.xz*5.+o.y*6.)));
-    tall=.012*pores.h/9.;open=.8+.2*pores.open;
-    rough=.50-.12*spots+.10*pores.h;
+    albedo*=mix(.91,1.03,smoothstep(.28,.6,fbm(o.xz*5.+o.y*6.)));
+    tall=.022*pores.h/9.+.0011*spots;open=.8+.2*pores.open;
+    rough=.60-.10*spots+.10*pores.h;
   }else if(vKind==HAIR){
     // Strands run down the sides and back over the top, in locks that wander a little.
     vec3 flat_=abs(cross(dFdx(o),dFdy(o)));

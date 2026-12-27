@@ -246,7 +246,7 @@ pub(super) fn smoulder(puffs: &mut Mesh, star: &Star, view: &View, t: f32) {
             let (low, tall, wide) = if loose {
                 (0.1 + 0.2 * u, 0.09 * (1. - u), 0.022 * (1. - u))
             } else {
-                (-0.07, 0.25 + 0.05 * beat - side.abs() * 2.6, 0.05)
+                (-0.005, 0.24 + 0.05 * beat - side.abs() * 2.6, 0.05)
             };
             let sway = 0.02 * beat;
             let place = |x: f32, y: f32| {
