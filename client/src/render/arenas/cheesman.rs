@@ -163,12 +163,7 @@ pub(super) fn rose(m: &mut Mesh, q: V, y: f32, size: f32, bloom: u32) {
         for i in 0..6 {
             let d = V(0.1 + 0.34 * chance(n + i), 0.).rot(i as f32 * 1.05 + n as f32);
             let h = y + size * (0.62 - 0.5 * d.len());
-            m.oriented(
-                pt(q + d * size, h),
-                [0.16, 0.13, 0.16],
-                bloom,
-                V(1., 0.).rot(i as f32),
-            );
+            models::bloom(m, q + d * size, h - 0.04, 0.112 * size, bloom);
         }
     });
 }
@@ -845,22 +840,12 @@ pub(super) fn cover(m: &mut Mesh, &Cover(p, r, k): &Cover) {
         }
         (23, 50) => {
             // Yew clipped into a wall with two finials.
-            m.bx(pt(p, 0.8), [r.0 * 2., 1.6, r.1 * 2.], HEDGE);
-            m.bx(
-                pt(p, 1.64),
-                [r.0 * 2. - 0.3, 0.12, r.1 * 2. - 0.3],
-                0x629740,
-            );
-            for i in 0..26 {
-                let q = V((chance(i) - 0.5) * 4.6, r.1 - 0.05);
-                shrub(m, p + q, chance(i + 30) * 1.1, 0.5, 0x4f8a3c);
-            }
+            models::hedge(m, p, 0., 2. * r.0, 1.7, 2. * r.1, HEDGE);
         }
         (25, 20) => linden(m, p, r),
         (22, 12) => {
             let n = (r.1 * 2. / 0.62) as i32;
-            m.bx(pt(p, 0.55), [1.2, 1.1, r.1 * 2.], HEDGE);
-            m.bx(pt(p, 1.14), [1.1, 0.12, r.1 * 2. - 0.1], 0x629740);
+            models::hedge(m, p, 0., 1.2, 1.2, 2. * r.1, HEDGE);
             for i in 0..=n {
                 let z = (i as f32 / n as f32 * 2. - 1.) * (r.1 - 0.2);
                 for x in [-0.5, 0.5] {

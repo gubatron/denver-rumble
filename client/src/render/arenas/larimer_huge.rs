@@ -411,13 +411,13 @@ fn monument(m: &mut Mesh, p: V, r: V) {
     for s in [-1., 1.] {
         for i in -3..=3 {
             let q = p + V(i as f32 * 0.75, s * 2.2);
-            ball(m, pt(q, 1.32), 0.3, LEAVES, 7);
-            ball(
+            super::cheesman::shrub(m, q, 1.15, 1.1, LEAVES);
+            models::bloom(
                 m,
-                pt(q + V(0.1, 0.1), 1.6),
-                0.13,
+                q + V(0.1, 0.1),
+                1.58,
+                0.15,
                 [0xe8486e, 0xf0a030, 0xf6e7c0][(i + 3) as usize % 3],
-                5,
             );
         }
     }

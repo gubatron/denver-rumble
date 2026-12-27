@@ -69,6 +69,16 @@ impl Plant {
             self.blade(start, end, w, n, paint(tint, light, 8));
         }
     }
+    // Match the original model envelope even when the highest twig varies.
+    fn height(&mut self, target: f32) {
+        let top = self.out.iter().map(|v| v.0[2]).fold(0., f32::max);
+        let scale = target / top;
+        for (p, n, _) in &mut self.out {
+            p[2] *= scale;
+            n[2] /= scale;
+            *n = unit(*n);
+        }
+    }
     fn tree(&mut self) {
         let fork = [0.05, -0.04, 1.52];
         self.limb([0.; 3], [0., 0., 0.32], 0.29, 0.18, BARK, 9);
@@ -91,6 +101,7 @@ impl Plant {
                 self.spray(tip, b, 0.252, 51, c);
             }
         }
+        self.height(3.5992);
     }
     fn shrub(&mut self) {
         for i in 0..10 {
@@ -116,6 +127,7 @@ impl Plant {
                 }
             }
         }
+        self.height(0.475);
     }
     fn palm(&mut self) {
         let trunk = |t: f32| [0.5 * t * t, 0., 5. * t];

@@ -665,17 +665,7 @@ pub(super) fn tufts(m: &mut Mesh, p: V, y: f32, r: f32, n: usize, seed: f32) {
     for i in 0..n {
         let a = i as f32 * 2.4 + seed;
         let q = p + V(r * ((i as f32 + 0.5) / n as f32).sqrt(), 0.).rot(a);
-        for j in 0..5 {
-            let v = V(0.24, 0.).rot(a + j as f32 * 1.26);
-            let w = V(-v.1, v.0) * 0.28;
-            m.tri(
-                pt(q + w, y),
-                pt(q - w, y),
-                pt(q + v, y + 0.42),
-                [0x81b457, 0x629740][j % 2],
-                1.,
-            );
-        }
+        models::tuft(m, q, y, 0.42, 0.24, [0x81b457, 0x629740, 0x95ba5a]);
     }
 }
 pub(super) fn shrub(m: &mut Mesh, q: V, y: f32, size: f32, bloom: u32) {

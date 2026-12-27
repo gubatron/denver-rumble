@@ -660,7 +660,7 @@ fn barn(m: &mut Mesh, p: V, r: V) {
 /// Clipped hedge, or in the brewery yard a low run of barrels.
 fn hedge(m: &mut Mesh, p: V, r: V) {
     if p.0 < 0. {
-        m.bx(pt(p, 0.55), [r.0 * 2. - 0.1, 1.1, r.1 * 2. - 0.1], 0x558b44);
+        models::hedge(m, p, 0., r.0 * 2. - 0.1, 1.1, r.1 * 2. - 0.1, 0x558b44);
         for i in 0..5 {
             let q = p + V(0., -r.1 + 0.5 + i as f32);
             shrub(m, q, 0.7, 1.1, 0xf4f0ff);

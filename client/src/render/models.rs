@@ -203,6 +203,95 @@ pub(super) fn tree(m: &mut Mesh, q: V, size: f32) {
         },
     );
 }
+/// Overlap shrubs along the long axis without expanding the planter.
+pub(super) fn hedge(m: &mut Mesh, p: V, y: f32, w: f32, h: f32, d: f32, c: u32) {
+    let (f, l, b) = if w > d {
+        (V(1., 0.), w, d)
+    } else {
+        (V(0., 1.), d, w)
+    };
+    let count = (l / 0.69).ceil() as usize;
+    let stride = l / count as f32;
+    for i in 0..count {
+        let q = p + f * ((i as f32 + 0.5) * stride - l * 0.5);
+        let mut pose = Pose::stand(q, y, if i % 2 == 0 { f } else { f * (-1.) });
+        pose.x = times(pose.x, stride * 1.96);
+        pose.y = times(pose.y, b * 1.5);
+        pose.z = times(pose.z, h * (2.04 + 0.12 * q.0.sin()));
+        m.model(
+            Model::SHRUB,
+            pose,
+            Look {
+                cut: true,
+                ..Look::of(c)
+            },
+        );
+    }
+}
+/// A low rosette fills the space between the stems in a flower bed.
+pub(super) fn rosette(m: &mut Mesh, p: V, y: f32, h: f32, r: f32) {
+    for i in 0..9 {
+        let a = i as f32 * 2.4 + p.0 * 7. + p.1;
+        let d = V(r, 0.).rot(a);
+        let w = V(-d.1, d.0) * 0.31;
+        let mid = p + d * 0.54;
+        let top = y + h * (0.85 + 0.15 * a.cos());
+        m.quad(
+            [
+                pt(p, y),
+                pt(mid + w, top - h * 0.23),
+                pt(p + d, top),
+                pt(mid - w, top - h * 0.19),
+            ],
+            [0x558b44, 0x629740, 0x77aa52][i % 3],
+            0.9,
+        );
+    }
+}
+/// Curled petals for beds with thousands of blooms and a strict instance cap.
+pub(super) fn bloom(m: &mut Mesh, p: V, y: f32, r: f32, k: u32) {
+    for j in 0..7 {
+        let d = V(r, 0.).rot(j as f32 * 0.898 + p.0 + p.1);
+        let side = V(-d.1, d.0) * 0.37;
+        let h = y + r * (0.25 + 0.15 * (j as f32 * 2.).sin());
+        m.quad(
+            [
+                pt(p, y),
+                pt(p + d * 0.7 + side, h),
+                pt(p + d, h + r * 0.16),
+                pt(p + d * 0.7 - side, h),
+            ],
+            k,
+            0.78 + 0.03 * j as f32,
+        );
+    }
+    let d = V(r * 0.29, 0.);
+    m.tri(
+        pt(p + d, y + 0.02),
+        pt(p + d.rot(2.1), y + 0.02),
+        pt(p + d.rot(4.2), y + 0.02),
+        0xffb636,
+        1.,
+    );
+}
+/// Bent ribbons with a wide base and a narrow, leaning tip.
+pub(super) fn tuft(m: &mut Mesh, p: V, y: f32, h: f32, r: f32, colors: [u32; 3]) {
+    for i in 0..7 {
+        let a = i as f32 * 2.4 + p.0 * 3. + p.1;
+        let d = V(r, 0.).rot(a);
+        let w = V(-d.1, d.0) * 0.18;
+        let b = p + d * 0.24;
+        let knee = p + d * 0.5;
+        let top = y + h * (0.83 + 0.17 * (a * 5.).cos());
+        let k = colors[i % 3];
+        let (l, t) = (
+            pt(knee - w * 0.6, y + h * 0.56),
+            pt(knee + w * 0.6, y + h * 0.56),
+        );
+        m.quad([pt(b - w, y), pt(b + w, y), t, l], k, 0.72);
+        m.tri(l, t, pt(p + d, top), k, 1.);
+    }
+}
 /// How a fighter moved lately, so feet match the ground they cover.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Gait {

@@ -1008,8 +1008,8 @@ pub(super) fn flowerbed(m: &mut Mesh, n: usize, q: V, r: f32) {
             for i in 0..count {
                 let v = V(e, 0.).rot(i as f32 * TAU / count as f32 + j as f32);
                 let h = 0.32 + 0.12 * j as f32 + 0.1 * hash(i + j as i32 * 50);
-                m.drum(q + v, 0.18, h - 0.1, 0.17, 0x558b44, 4);
-                m.drum(q + v, h + 0.05, 0.13, 0.14, k, 6);
+                models::rosette(m, q + v, 0.18, h - 0.07, 0.274);
+                models::bloom(m, q + v, h + 0.09, 0.166, k);
             }
         }
     });
