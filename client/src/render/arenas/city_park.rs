@@ -690,28 +690,14 @@ pub(super) fn bird(m: &mut Mesh, q: V, y: f32, f: V, peck: bool, wings: Option<f
 }
 /// Colorado blue spruce, cheap enough for a whole park of them.
 pub(super) fn spruce(m: &mut Mesh, q: V, h: f32) {
-    m.rigid(pt(q, 0.), |m| {
-        m.drum(q, 0., h * 0.15, h * 0.035, 0x603e26, 7);
-        for t in 0..6 {
-            let t = t as f32 / 6.;
-            let (r, y) = (h * 0.27 * (1. - t * 0.86), h * (0.1 + 0.82 * t));
-            for i in 0..11 {
-                let v = |i: i32| {
-                    let j = if i % 2 == 0 { 1. } else { 0.74 };
-                    q + V(r * j, 0.).rot(i as f32 * TAU / 22. + t * 5.)
-                };
-                for n in [i * 2, i * 2 + 1] {
-                    m.tri(
-                        pt(v(n), y),
-                        pt(v(n + 1), y),
-                        pt(q, y + h * 0.27),
-                        [0x3f6a5e, 0x4b7a70, 0x5b8c84][(i % 3) as usize],
-                        0.85 + 0.2 * t,
-                    );
-                }
-            }
-        }
-    });
+    m.model(
+        Model::SPRUCE,
+        Pose::stand(q, 0., V(1., 0.).rot(q.0 * 1.7 + q.1)).grow(h * 1.053 / 5.),
+        Look {
+            cut: true,
+            ..Look::of(0x639b92)
+        },
+    );
 }
 pub(super) fn shore(q: V, size: V, a: f32) -> V {
     // A long lake with squared-off ends and a wandering bank.

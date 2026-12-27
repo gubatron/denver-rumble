@@ -687,23 +687,17 @@ pub(super) fn shrub(m: &mut Mesh, q: V, y: f32, size: f32, bloom: u32) {
     );
 }
 pub(super) fn pine(m: &mut Mesh, q: V, h: f32) {
-    m.rigid(pt(q, 0.), |m| {
-        rod(m, pt(q, 0.), pt(q, h * 0.3), 0.18, 0.16, TIMBER, 6);
-        for i in 0..5 {
-            let u = i as f32 / 5.;
-            let r = h * 0.27 * (1. - u * 0.8);
-            let y = h * (0.16 + u * 0.68);
-            rod(
-                m,
-                pt(q, y),
-                pt(q, y + h * 0.26),
-                r,
-                0.03,
-                [0x2f6b3c, 0x3a7a45][i % 2],
-                9,
-            );
-        }
-    });
+    pine_at(m, q, 0., h);
+}
+pub(super) fn pine_at(m: &mut Mesh, q: V, y: f32, h: f32) {
+    m.model(
+        Model::SPRUCE,
+        Pose::stand(q, y, V(1., 0.).rot(q.0 * 1.7 + q.1)).grow(h * 0.964 / 5.),
+        Look {
+            cut: true,
+            ..Look::of(0x509053)
+        },
+    );
 }
 pub(super) fn rail(m: &mut Mesh, a: V, b: V, h: f32) {
     let n = ((b - a).len() / 2.).round().max(1.);
@@ -1795,49 +1789,26 @@ pub(super) fn hip(m: &mut Mesh, p: V, y: f32, r: V, h: f32) {
     m.quad(ring(1.), 0x2f7a5c, 1.);
 }
 pub(super) fn palm(m: &mut Mesh, q: V, h: f32) {
-    m.rigid(pt(q, 0.), |m| {
-        let top = pt(q + V(0.5, 0.2), h);
-        rod(m, pt(q, 0.), top, 0.2, 0.13, 0x9a7650, 7);
-        for i in 0..9 {
-            let v = V(1., 0.).rot(i as f32 * TAU / 9.);
-            let w = V(-v.1, v.0) * 0.28;
-            let c = V(top[0], top[2]);
-            let k = [0x558b44, 0x81b457][i % 2];
-            let (a, b) = (c + v * 1.1, c + v * 2.2);
-            m.quad(
-                [
-                    pt(c, h),
-                    pt(a + w, h + 0.35),
-                    pt(b, h - 0.7),
-                    pt(a - w, h + 0.35),
-                ],
-                k,
-                1.,
-            );
-        }
-    });
+    let mut pose = Pose::stand(q, 0., V(0.928477, 0.371391));
+    pose.z[1] = h / 5.;
+    m.model(
+        Model::PALM,
+        pose,
+        Look {
+            cut: true,
+            ..Look::of(0x81b457)
+        },
+    );
 }
 pub(super) fn acacia(m: &mut Mesh, q: V, h: f32) {
-    m.rigid(pt(q, 0.), |m| {
-        rod(m, pt(q, 0.), pt(q, h * 0.55), 0.24, 0.17, TIMBER, 7);
-        for i in 0..4 {
-            let v = V(h * 0.24, 0.).rot(i as f32 * 1.57 + q.0);
-            rod(
-                m,
-                pt(q, h * 0.5),
-                pt(q + v, h * 0.84),
-                0.14,
-                0.07,
-                TIMBER,
-                6,
-            );
-            toy(m, q + v, h * 0.88, 0., 1.).ball(
-                [0.; 3],
-                [h * 0.27, 0.32, h * 0.24],
-                [0x558b44, 0x629740][i % 2],
-            );
-        }
-    });
+    m.model(
+        Model::ACACIA,
+        Pose::stand(q, 0., V(1., 0.).rot(q.0 * 1.7 + q.1)).grow(h / 5.),
+        Look {
+            cut: true,
+            ..Look::of(0xffffff)
+        },
+    );
 }
 fn sides(m: &mut Mesh) {
     // East: giraffes and zebras on the savanna, facing the field.

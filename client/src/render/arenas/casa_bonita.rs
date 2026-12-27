@@ -323,62 +323,16 @@ pub(super) fn spike(m: &mut Mesh, p: V, y: f32, s: f32) {
 }
 /// Mexican fan palm: a curved trunk and drooping fronds.
 pub(super) fn palm(m: &mut Mesh, q: V, base: f32, h: f32) {
-    m.rigid(pt(q, base), |m| {
-        let seed = dice(q.0 * 3.1 + q.1);
-        let lean = V(0.5, 0.).rot(seed * TAU);
-        let at = |t: f32| pt(q + lean * (t * t), base + h * t);
-        for i in 0..9 {
-            let (a, b) = (at(i as f32 / 9.), at((i + 1) as f32 / 9.));
-            let r = 0.2 - 0.08 * i as f32 / 9.;
-            for j in 0..7 {
-                let c = |p: Pt, j: i32, r: f32| plus(p, pt(V(r, 0.).rot(j as f32 * TAU / 7.), 0.));
-                m.quad(
-                    [
-                        c(a, j, r + 0.05),
-                        c(a, j + 1, r + 0.05),
-                        c(b, j + 1, r),
-                        c(b, j, r),
-                    ],
-                    if i % 2 == 0 { 0x8c6a4c } else { 0x775840 },
-                    1.,
-                );
-            }
-        }
-        let top = at(1.);
-        // A skirt of dry leaves hangs under the green ones.
-        lathe(
-            m,
-            V(top[0], top[2]),
-            &[(top[1] - 1.1, 0.2), (top[1] - 0.7, 0.36), (top[1], 0.14)],
-            0x9a7a4c,
-            9,
-        );
-        for i in 0..23 {
-            let a = i as f32 * 2.4 + seed * 6.;
-            let up = 0.95 - (i % 3) as f32 * 0.5;
-            let (d, len) = (X.rot(a), 1.9 + 0.6 * dice(a));
-            let side = V(-d.1, d.0);
-            let p = |t: f32| (d * (len * t), top[1] + up * t * 1.2 - 1.5 * t * t);
-            for j in 0..4 {
-                let (t, u) = (j as f32 / 4., (j + 1) as f32 / 4.);
-                let wide = |t: f32| 0.3 * (t * PI * 0.93 + 0.12).sin();
-                let ((a, ya), (b, yb)) = (p(t), p(u));
-                let o = V(top[0], top[2]);
-                for s in [-1., 1.] {
-                    m.quad(
-                        [
-                            pt(o + a, ya),
-                            pt(o + b, yb),
-                            pt(o + b + side * (s * wide(u)), yb - 0.16),
-                            pt(o + a + side * (s * wide(t)), ya - 0.16),
-                        ],
-                        if (i + j) % 3 == 0 { LEAF } else { PALM },
-                        1.,
-                    );
-                }
-            }
-        }
-    });
+    let mut pose = Pose::stand(q, base, V(1., 0.).rot(dice(q.0 * 3.1 + q.1) * TAU));
+    pose.z[1] = h / 5.;
+    m.model(
+        Model::PALM,
+        pose,
+        Look {
+            cut: true,
+            ..Look::of(PALM)
+        },
+    );
 }
 /// Agave rosette.
 pub(super) fn agave(m: &mut Mesh, q: V, y: f32, s: f32) {

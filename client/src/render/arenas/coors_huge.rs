@@ -465,12 +465,7 @@ fn outfield(m: &mut Mesh) {
         boulder(m, V(s * 22.4, -45.2), V(2.3, 2.2), 4.6, 0x9c7c66);
         for (x, z, h) in [(23., -45.6, 4.), (12., -48.4, 3.4), (14.2, -47.6, 2.4)] {
             let y = if x > 20. { 4.4 } else { 2.3 };
-            let first = m.0.len();
-            pine(m, V(s * x, z), h);
-            m.3.last_mut().unwrap().1[1] = 0.;
-            for v in m.0[first..].chunks_exact_mut(6) {
-                v[1] += y;
-            }
+            super::zoo::pine_at(m, V(s * x, z), y, h);
         }
         wolf::cutaway(m, start);
         for (x, z, h) in [(6.6, -50.6, 5.), (17.6, -50.4, 6.), (26.2, -50., 5.4)] {

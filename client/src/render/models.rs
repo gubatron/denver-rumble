@@ -194,9 +194,13 @@ impl Mesh {
 pub(super) fn tree(m: &mut Mesh, q: V, size: f32) {
     let f = V(1., 0.).rot(q.0 * 1.7 + q.1);
     m.model(
-        Model::TREE,
+        [Model::TREE, Model::ELM, Model::LINDEN]
+            [((q.0 * 12.989 + q.1 * 78.233).sin() * 43758.).abs() as usize % 3],
         Pose::stand(q, 0., f).grow(size),
-        Look::of(0xffffff),
+        Look {
+            cut: true,
+            ..Look::of(0xffffff)
+        },
     );
 }
 /// How a fighter moved lately, so feet match the ground they cover.

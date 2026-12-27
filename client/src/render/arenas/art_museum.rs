@@ -1002,79 +1002,24 @@ pub(super) fn snow(m: &mut Mesh, p: V, y: f32, r: f32) {
 }
 /// Bare branches with a few golden leaves still on them.
 pub(super) fn bare_tree(m: &mut Mesh, p: V, y: f32, h: f32) {
-    let bark = 0xcfc8ba;
-    stick(m, pt(p, y), pt(p, y + h * 0.62), 0.17, bark);
-    for i in 0..11 {
-        let t = i as f32 / 11.;
-        let d = V(1., 0.).rot(i as f32 * 2.4 + p.0);
-        let a = pt(p, y + h * (0.28 + 0.34 * t));
-        let b = plus(a, pt(d * (h * (0.30 - 0.15 * t)), h * 0.27));
-        stick(m, a, b, 0.08, bark);
-        for s in [-1., 1.] {
-            let c = mix(a, b, 0.6);
-            let e = plus(c, pt(d.rot(s * 0.8) * (h * 0.13), h * 0.13));
-            stick(m, c, e, 0.045, bark);
-            for (j, q) in [b, e, mix(c, e, 0.6)].into_iter().enumerate() {
-                let w = 0.10 + 0.05 * chance(i as f32, j as f32 + p.1);
-                let k = if (i + j) % 3 == 0 { 0xc9791f } else { 0xe0a52c };
-                blob_leaf(m, plus(q, [s * 0.06, j as f32 * 0.04, 0.]), w, k);
-            }
-        }
-    }
-}
-pub(super) fn blob_leaf(m: &mut Mesh, c: Pt, w: f32, k: u32) {
-    let p = |x: f32, y: f32, z: f32| plus(c, [x * w, y * w, z * w]);
-    m.quad(
-        [
-            p(-1., 0., 0.4),
-            p(0., -1., 0.),
-            p(1., 0., -0.4),
-            p(0., 1., 0.),
-        ],
-        k,
-        1.,
-    );
-    m.quad(
-        [
-            p(0., 0.4, 1.),
-            p(-1., 0., 0.),
-            p(0., -0.4, -1.),
-            p(1., 0., 0.),
-        ],
-        k,
-        0.85,
+    m.model(
+        Model::ASPEN,
+        Pose::stand(p, y, V(1., 0.).rot(p.0 * 1.7 + p.1)).grow(h / 5.),
+        Look {
+            cut: true,
+            ..Look::of(0xffffff)
+        },
     );
 }
 pub(super) fn spruce(m: &mut Mesh, p: V, h: f32) {
-    m.drum(p, 0., h * 0.2, 0.16, 0x67442e, 8);
-    for i in 0..6 {
-        let t = i as f32 / 6.;
-        let (r, y) = (h * 0.30 * (1. - t * 0.86), h * (0.13 + 0.14 * i as f32));
-        for j in 0..14 {
-            // Drooping boughs with gaps between them, snow on every other tip.
-            let d = |s: f32| V(1., 0.).rot((j as f32 + s) * TAU / 14. + i as f32);
-            let reach = r * (0.84 + 0.3 * chance(j as f32, i as f32 + p.0));
-            let top = pt(p, y + h * 0.21);
-            let (a, b, c) = (
-                pt(p + d(0.) * (reach * 0.72), y + 0.1),
-                pt(p + d(0.5) * reach, y - 0.1),
-                pt(p + d(1.) * (reach * 0.72), y + 0.1),
-            );
-            let k = if j % 2 == 0 { 0x3f5f58 } else { 0x4f746a };
-            m.tri(top, a, b, k, 1.);
-            m.tri(top, b, c, k, 0.9);
-            if (i + j) % 2 == 0 {
-                let up = [0., 0.05, 0.];
-                m.tri(
-                    plus(mix(top, b, 0.45), up),
-                    plus(mix(a, b, 0.7), up),
-                    plus(mix(c, b, 0.7), up),
-                    SNOW,
-                    1.,
-                );
-            }
-        }
-    }
+    m.model(
+        Model::FROST,
+        Pose::stand(p, 0., V(1., 0.).rot(p.0 * 1.7 + p.1)).grow(h * 1.04 / 5.),
+        Look {
+            cut: true,
+            ..Look::of(0x568279)
+        },
+    );
 }
 pub(super) fn cover(m: &mut Mesh, &Cover(p, r, k): &Cover) {
     let left = p.0 < 0.;
