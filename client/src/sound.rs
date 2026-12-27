@@ -19,26 +19,32 @@ pub enum Cue {
     Down,
     Up,
     LowHealth,
+    /// A boss was hit where it hurts, by anybody.
+    Weak,
     Zone,
     Kill,
     Medkit,
     Pickup,
     Empty,
+    /// Your shot landed in somebody's back.
+    Behind,
     Hit,
     Jetpack,
 }
 impl Cue {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 14] = [
         Self::Won,
         Self::Lost,
         Self::Down,
         Self::Up,
         Self::LowHealth,
+        Self::Weak,
         Self::Zone,
         Self::Kill,
         Self::Medkit,
         Self::Pickup,
         Self::Empty,
+        Self::Behind,
         Self::Hit,
         Self::Jetpack,
     ];
@@ -50,11 +56,13 @@ impl Cue {
             Self::Down => (0.55, 0.11, 1.),
             Self::Up => (0.5, 0.105, 1.),
             Self::LowHealth => (1.15, 0.11, 5.),
+            Self::Weak => (0.55, 0.19, 0.3),
             Self::Zone => (0.62, 0.088, 3.),
             Self::Kill => (0.2, 0.087, 0.25),
             Self::Medkit => (0.5, 0.084, 0.6),
             Self::Pickup => (0.24, 0.085, 0.25),
             Self::Empty => (0.1, 0.138, 0.3),
+            Self::Behind => (0.17, 0.15, 0.2),
             // The machine gun, flames and chain hit far more often than this.
             Self::Hit => (0.05, 0.175, 0.12),
             // Each piece starts halfway through the one before.
@@ -169,6 +177,16 @@ pub fn cues(before: &State, after: &State, me: u32) -> Vec<Cue> {
             }
         }
     }
+    let newer = |tick: fn(&Player) -> u32, p: &Player| {
+        let old = before.players.iter().find(|q| q.id == p.id);
+        tick(p) > old.map_or(0, tick)
+    };
+    if after.players.iter().any(|p| newer(|p| p.weak, p)) {
+        list.push(Cue::Weak);
+    }
+    if a.confirm > b.confirm && after.players.iter().any(|p| newer(|p| p.back, p)) {
+        list.push(Cue::Behind);
+    }
     // Your last rocket may land after you fall.
     if a.kills > b.kills {
         list.push(Cue::Kill);
@@ -226,11 +244,22 @@ fn chime(cue: Cue, rate: f32) -> Vec<f32> {
                     .enumerate()
                     .map(|(n, &at)| note(at, 92., 22.) * if n % 2 == 0 { 1. } else { 0.7 })
                     .sum(),
+                // Something heavy breaks, and the jackpot rings.
+                Cue::Weak => {
+                    low * 5. * (-t * 20.).exp()
+                        + click(0.)
+                        + 1.3 * note(0., 98., 13.)
+                        + tune(&[1047., 1568., 2093.], 0.055, 8.) * 0.7
+                }
                 Cue::Zone => tune(&[740., 587., 740., 587.], 0.14, 14.),
                 Cue::Kill => note(0., 1480., 30.) + 0.8 * note(0.035, 2217., 26.) + 0.4 * click(0.),
                 Cue::Medkit => tune(&[523., 698.], 0.12, 9.) + (mid - low) * 0.5 * (-t * 14.).exp(),
                 Cue::Pickup => tune(&[880., 1319.], 0.06, 22.),
                 Cue::Empty => click(0.) + 0.7 * click(0.045) + 0.4 * note(0., 310., 90.),
+                // A blade goes in.
+                Cue::Behind => {
+                    (noise - mid) * 0.5 * (-t * 45.).exp() + note(0.02, 175., 28.) + click(0.03)
+                }
                 Cue::Hit => click(0.) + 0.5 * note(0., 1250., 120.),
                 Cue::Jetpack => {
                     let swell = (t / duration * std::f32::consts::PI).sin();

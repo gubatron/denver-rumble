@@ -65,6 +65,7 @@ pub(super) const STAGE: Stage = Stage {
         ..SOLDIER
     },
     // He waits on top of the divers' cliff.
+    weakness: (FLAMER, "DEEP FRIED!"),
     bosses: &[("Comrade Sopapilla", V(-21., -20.6), 6.)],
     tip: "Run out of his shadow, then shoot him while he is flat",
     ..PLAIN

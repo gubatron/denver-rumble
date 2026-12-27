@@ -203,6 +203,14 @@ pub(super) fn gilded(p: &Player) -> bool {
 /// Lights thrown by the fight, strongest claims first.
 pub(super) fn fight(s: &State, sub_tick: f32, time: f32) -> Vec<Light> {
     let mut out = vec![];
+    // A hit on a weakness lights up everything around the boss.
+    for p in s.players.iter().filter(|p| p.weak > 0) {
+        let u = (s.tick as f32 + sub_tick - p.weak as f32) / HZ as f32 / 0.4;
+        if (0. ..1.).contains(&u) {
+            let up = p.height + p.role.figure().tall * 0.6;
+            out.push(light(p.p, up, 15., 0xffd23a, 95. * (1. - u)));
+        }
+    }
     for b in &s.shots {
         let dir = (b.end - b.p).unit();
         match b.kind {

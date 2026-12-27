@@ -56,6 +56,7 @@ pub(super) const STAGE: Stage = Stage {
         tall: 5.4,
         ..PLAIN.boss
     },
+    weakness: (FLAMER, "RENT THAWED!"),
     bosses: &[("The Rent Freezer", V(0., -7.), 0.)],
     tip: "Sidestep the ice and stay between the lanes",
     ..PLAIN

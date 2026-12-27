@@ -14,6 +14,16 @@ use rumble_sim::*;
 use std::{cell::RefCell, collections::HashSet, fmt::Write, rc::Rc};
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::*;
+/// The elements that `tag` fills.
+const TAGS: [&str; 2] = ["crit", "stab"];
+/// The picture for a weapon slot.
+fn loot(slot: usize) -> usize {
+    match slot {
+        6 => 4,
+        8 => 12,
+        _ => slot + 4,
+    }
+}
 fn icon(kind: usize) -> String {
     format!(
         "<svg class='glyph' aria-hidden='true' viewBox='0 0 32 24'><use href='#loot{kind}'/></svg>"
@@ -893,6 +903,8 @@ struct Client {
     frames: u32,
     /// A boss fell, and nobody has started the next stage yet.
     triumph: bool,
+    /// Who carries the labels for a weakness and for a hit from behind, and until when.
+    tags: [(u32, f32); 2],
     /// Who the row of champions was last drawn for, while you are down or dead.
     again: Option<u8>,
     cam: V,
@@ -1151,6 +1163,38 @@ impl Client {
     }
     fn take_cast(&mut self) -> bool {
         std::mem::take(&mut self.special) && self.can_cast()
+    }
+    /// Labels on whoever was just hit on a weakness by anybody, or in the back by you.
+    fn tag(&mut self, next: &State) {
+        let t = now();
+        let find = |s: &State, id| s.players.iter().find(|p| p.id == id).cloned();
+        let sure = |s: &State| find(s, self.id).map_or(0, |p| p.confirm);
+        let mine = self.id != 0 && sure(next) > sure(&self.s);
+        for n in 0..TAGS.len() {
+            // One at a time, long enough to read.
+            if t < self.tags[n].1 - 0.25 {
+                continue;
+            }
+            let tick = |p: &Player| if n == 0 { p.weak } else { p.back };
+            let new = next.players.iter().find(|p| {
+                let old = self.s.players.iter().find(|q| q.id == p.id);
+                tick(p) > old.map_or(0, tick) && (n == 0 || mine)
+            });
+            let Some(p) = new else { continue };
+            self.tags[n] = (p.id, t + 1.1);
+            let e = el(TAGS[n]);
+            let text = match p.role {
+                Role::Boss(l) if n == 0 => {
+                    format!("{}<small>double damage</small>", stage(l).weakness.1)
+                }
+                _ => "FROM BEHIND<small>+50% damage</small>".to_owned(),
+            };
+            e.set_inner_html(&text);
+            e.set_class_name(if e.class_name() == "a" { "b" } else { "a" });
+            if n == 0 && mine && self.kick < 5. {
+                (self.kick, self.kick_start, self.kick_duration) = (5., t, 0.3);
+            }
+        }
     }
     /// Whether another champion can take over when this one dies.
     fn mortal(&self) -> bool {
@@ -1551,6 +1595,7 @@ impl Client {
                 self.choose_hero(p.hero);
             }
         }
+        self.tag(&next);
         let boasted = self.converse(&next);
         if let Some(p) = next.players.iter().find(|p| p.id == self.id) {
             let end = next
@@ -2141,6 +2186,14 @@ impl Client {
             if q.0 < -80. || q.0 > w + 80. || q.1 < 0. || q.1 > h + 40. {
                 continue;
             }
+            for (tag, name) in self.tags.iter().zip(TAGS) {
+                if tag.0 == a.id && t < tag.1 {
+                    let style = el(name).style();
+                    let _ =
+                        style.set_property("left", &format!("{:.0}px", q.0.clamp(150., w - 150.)));
+                    let _ = style.set_property("top", &format!("{:.0}px", q.1.max(190.)));
+                }
+            }
             // Names appear under the cursor. Bars and rescue timers are enough elsewhere.
             if a.id == focus {
                 own = q;
@@ -2262,10 +2315,21 @@ impl Client {
                 elite.map(|e| (e.name.as_str(), e.health()))
             };
             if let Some((name, health)) = bar {
+                let struck = bosses.iter().any(|b| b.weak > 0 && s.tick < b.weak + 9);
+                let weak = here.weakness.0 as usize;
+                let hint = if bosses.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "<span>{} Weak to: {}</span>",
+                        icon(loot(weak)),
+                        WEAPONS[weak - 2]
+                    )
+                };
                 let _ = write!(
                     hud,
-                    "<div class=boss><b>{}</b><div class=bar><i style='width:{}%'></i></div></div>",
-                    name, health
+                    "<div class='boss{}'><b>{name}</b><div class=bar><i style='width:{health}%'></i></div>{hint}</div>",
+                    if struck { " struck" } else { "" },
                 );
             }
         } else if s.hill {

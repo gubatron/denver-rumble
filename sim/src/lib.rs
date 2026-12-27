@@ -661,6 +661,11 @@ pub struct Player {
     /// The killer for this death, including zero for the zone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub killer_id: Option<u32>,
+    /// Ticks of the latest hit on a weakness and of the latest from behind, or zero.
+    #[serde(default, skip_serializing_if = "none")]
+    pub weak: u32,
+    #[serde(default, skip_serializing_if = "none")]
+    pub back: u32,
     /// Tick of the latest damage, or zero. Drives the hit flash and blood mist.
     #[serde(default, skip_serializing_if = "none")]
     pub hurt: u32,
@@ -891,6 +896,23 @@ impl Player {
             .copied()
             .find(|&k| self.loaded(k))
             .unwrap_or(slot)
+    }
+    /// Whether this kind of hit is the one that a boss cannot stand.
+    pub fn weak_to(&self, hit: u8) -> bool {
+        let slot = match hit {
+            FLAME => FLAMER,
+            SAW => CHAINSAW,
+            n if n <= 5 => n,
+            _ => 0,
+        };
+        matches!(self.role, Role::Boss(l) if slot > 0 && stage(l).weakness.0 == slot)
+    }
+    /// Whether something that flies along `way` strikes this one in the back.
+    pub fn back_to(&self, way: V) -> bool {
+        way.len() > 0.001
+            && self.down == 0
+            && !self.role.is_target()
+            && way.unit().dot(self.dir.unit()) > 0.5
     }
     /// The next weapon with rounds, `step` places along and around the ends.
     pub fn cycle(&self, slot: u8, step: i32) -> u8 {

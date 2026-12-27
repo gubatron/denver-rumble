@@ -37,6 +37,7 @@ pub(super) const STAGE: Stage = Stage {
         name: "DJ Marx",
         ..PLAIN.boss
     },
+    weakness: (3, "RECORD SCRATCH!"),
     bosses: &[("DJ Marx", V(0., -17.), 1.18)],
     ..PLAIN
 };

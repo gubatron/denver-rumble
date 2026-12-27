@@ -758,8 +758,25 @@ impl Game {
             close = weapon == 3 && (pos - a.p).len().hypot(height - a.height) <= 3.;
             a.confirm = self.s.tick + 6;
         }
+        let squad = self.s.coop.is_some();
         let p = &mut self.s.players[i];
         p.hurt = self.s.tick;
+        // Signature moves are strong enough. A crowd that comes from every side is, too.
+        let plain = weapon > 0 && signature(weapon).is_none();
+        let mut amount = amount;
+        if plain && p.weak_to(weapon) {
+            amount *= 2;
+            // Fast weapons land several times a second. Let every burst play out.
+            if p.weak == 0 || self.s.tick >= p.weak + 12 {
+                p.weak = self.s.tick;
+            }
+        }
+        if plain && !(squad && !p.bot) && p.back_to(impact) {
+            amount += (amount + 1) / 2;
+            if p.back == 0 || self.s.tick >= p.back + 9 {
+                p.back = self.s.tick;
+            }
+        }
         p.hit_weapon = weapon;
         p.point_blank = close;
         p.fall = if impact.len() > 0.001 {
@@ -778,7 +795,6 @@ impl Game {
         p.armor -= used;
         p.hp -= amount - used;
         // In the campaign players always go down first, and enemies never do.
-        let squad = self.s.coop.is_some();
         let falls = if squad {
             !p.bot && p.hp <= 0
         } else {
@@ -2617,8 +2633,49 @@ mod tests {
         }
     }
     #[test]
+    fn a_hit_from_behind_hurts_half_as_much_again() {
+        let taken = |facing: V, by: V, weapon| {
+            let mut g = trio();
+            g.s.tick = 9;
+            (g.s.players[0].dir, g.s.players[0].armor) = (facing, 100);
+            g.damage(0, 2, 1, 21, false, by, weapon);
+            let p = &g.s.players[0];
+            (100 - p.armor, p.back)
+        };
+        let east = V(1., 0.);
+        assert_eq!(taken(V(-1., 0.), east, 2), (21, 0), "face to face");
+        assert_eq!(taken(V(0., 1.), east, 2), (21, 0), "from the side");
+        assert_eq!(taken(east, east, 2), (32, 9));
+        assert_eq!(taken(east, V(0., 0.), FLAME), (21, 0), "fire has no side");
+    }
+    #[test]
+    fn every_boss_takes_double_from_one_weapon_only() {
+        let hits = [
+            (2, 2),
+            (3, 3),
+            (4, 4),
+            (5, 5),
+            (FLAMER, FLAME),
+            (CHAINSAW, SAW),
+        ];
+        for level in CAMPAIGN.into_iter().chain([Level::Capitol]) {
+            for (slot, hit) in hits {
+                let mut g = trio();
+                g.s.tick = 9;
+                let p = &mut g.s.players[0];
+                (p.role, p.hp, p.armor, p.dir) = (Role::Boss(level), 1000, 0, V(-1., 0.));
+                g.damage(0, 2, 1, 20, false, V(1., 0.), hit);
+                let weak = stage(level).weakness.0 == slot;
+                let p = &g.s.players[0];
+                let want = if weak { (960, 9) } else { (980, 0) };
+                assert_eq!((p.hp, p.weak), want, "{level:?} {slot}");
+            }
+        }
+    }
+    #[test]
     fn armor_cover_and_supplies() {
         let mut g = trio();
+        g.s.players[0].dir = V(-1., 0.);
         g.s.players[0].armor = 100;
         g.damage(0, 2, 1, 30, false, V(1., 0.), 2);
         assert_eq!((g.s.players[0].hp, g.s.players[0].armor), (100, 70));
@@ -2631,6 +2688,7 @@ mod tests {
     fn armor_is_used_up_before_any_health() {
         for weapon in [2, 3, 4, 7, FLAME] {
             let mut g = trio();
+            g.s.players[0].dir = V(-1., 0.);
             (g.s.players[0].hp, g.s.players[0].armor) = (20, 50);
             g.damage(0, 2, 1, 50, true, V(1., 0.), weapon);
             let a = &g.s.players[0];

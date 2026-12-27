@@ -60,6 +60,7 @@ pub(super) const STAGE: Stage = Stage {
         scripted: true,
         ..SOLDIER
     },
+    weakness: (CHAINSAW, "RED TAPE CUT!"),
     bosses: &[("The Zoning Board", V(0., 5.), 0.)],
     tip: "Dodge the stamps, hop over the red tape",
     ..PLAIN

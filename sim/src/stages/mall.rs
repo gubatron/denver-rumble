@@ -62,6 +62,7 @@ pub(super) const STAGE: Stage = Stage {
         tall: 4.6,
         ..PLAIN.boss
     },
+    weakness: (4, "SERVICE CANCELLED!"),
     bosses: &[("The Free Ride", V(0., 2.3), 0.)],
     tip: "Get out of the bus lane and jump when it honks",
     then: Some(Level::Capitol),

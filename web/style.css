@@ -271,8 +271,18 @@ table{width:100%;text-align:left;font-size:17px}td,th{padding:4px 12px}
 #deploy small{color:#25350a;font-size:19px}#deploy:hover,#deploy:focus-visible{background:#f6ffb0}
 #deploy strong{font-size:22px;line-height:58px}
 
+/* Under a boss's name, and on whoever was hit where it hurts. */
+.boss span{display:inline-flex;align-items:center;gap:8px;margin-top:5px;padding:3px 12px;border-radius:5px;background:#091119d0;font:700 18px Arial,sans-serif;color:#ffe14a}.boss .glyph{width:26px;height:20px}
+.boss.struck span{background:#ffe14a;color:#231400}.boss.struck .bar i{background:#ffe14a}.touch .boss span{font-size:14px;padding:2px 8px}
+#crit,#stab{position:fixed;left:50%;top:40%;opacity:0;pointer-events:none;white-space:nowrap;text-align:center;font:400 clamp(38px,4.4vw,68px)/.95 var(--display);color:#ffe14a;text-shadow:0 0 22px #ff3df2,0 4px 0 #6d1252,0 0 6px #000}
+#stab{font-size:clamp(22px,2.2vw,32px);color:#ff5d6e;text-shadow:0 3px 0 #3d0410,0 0 6px #000}#crit small,#stab small{display:block;font:700 max(15px,.4em)/1.2 Arial,sans-serif;color:#fff}
+#crit.a,#stab.a{animation:crit 1.1s both}#crit.b,#stab.b{animation:crit2 1.1s both}
+@keyframes crit{0%{opacity:0;transform:translate(-50%,-60%) scale(2.1) rotate(-7deg)}11%{opacity:1;transform:translate(-50%,-100%) scale(.92) rotate(-3deg)}20%,70%{opacity:1;transform:translate(-50%,-105%) rotate(-3deg)}100%{opacity:0;transform:translate(-50%,-160%)}}
+@keyframes crit2{0%{opacity:0;transform:translate(-50%,-60%) scale(2.1) rotate(7deg)}11%{opacity:1;transform:translate(-50%,-100%) scale(.92) rotate(3deg)}20%,70%{opacity:1;transform:translate(-50%,-105%) rotate(3deg)}100%{opacity:0;transform:translate(-50%,-160%)}}
+.touch .code{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap}.touch .code [data-copy]{width:130px;height:40px;margin:0;font-size:19px;line-height:40px}.touch .code span{flex-basis:100%;order:3}
+.touch #again{bottom:144px}.touch #again b{font-size:18px}.touch #again .heroes{grid-template-columns:repeat(6,46px);gap:4px}
 /* Who to come back as, while you are down or dead. */
-#again{position:fixed;left:50%;bottom:148px;transform:translateX(-50%);z-index:4;text-align:center;pointer-events:none;color:#fff;text-shadow:0 2px 8px #000}
+#again{position:fixed;left:50%;bottom:206px;transform:translateX(-50%);z-index:4;text-align:center;pointer-events:none;color:#fff;text-shadow:0 2px 8px #000}
 #again b{font:400 24px/1 var(--display);text-transform:uppercase}#again .heroes{grid-template-columns:repeat(6,72px);gap:6px;margin:6px 0 0}
 #again button{padding:0;font-size:0;pointer-events:auto;cursor:pointer!important}#again i{aspect-ratio:1;margin:0;background-size:690% auto}
 #again[hidden],.paused #again{display:none}

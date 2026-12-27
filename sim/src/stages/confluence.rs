@@ -62,6 +62,7 @@ pub(super) const STAGE: Stage = Stage {
         tall: 5.6,
         ..PLAIN.boss
     },
+    weakness: (4, "DAM BUSTED!"),
     bosses: &[("The River Czar", V(0., 8.5), 0.)],
     tip: "Fly over the big waves. Step off the bubbles",
     ..PLAIN

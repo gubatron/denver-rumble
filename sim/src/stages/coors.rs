@@ -56,6 +56,7 @@ pub(super) const STAGE: Stage = Stage {
         tall: 5.,
         ..PLAIN.boss
     },
+    weakness: (2, "STRIKE THREE!"),
     bosses: &[("The Equalizer", V(0., -1.), 0.)],
     tip: "Leave its lane, then shoot while it is dizzy. Hide between the bars of the =",
     ..PLAIN

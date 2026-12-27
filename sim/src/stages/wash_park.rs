@@ -62,6 +62,7 @@ pub(super) const STAGE: Stage = Stage {
         scripted: true,
         ..SOLDIER
     },
+    weakness: (CHAINSAW, "HEDGE TRIMMED!"),
     bosses: &[
         ("Chairman", V(0., 0.), 0.),
         ("Treasurer", V(-12.5, 1.), 0.),

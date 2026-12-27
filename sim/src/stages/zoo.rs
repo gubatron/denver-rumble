@@ -60,6 +60,7 @@ pub(super) const STAGE: Stage = Stage {
         tall: 5.6,
         ..PLAIN.boss
     },
+    weakness: (5, "PICNIC'S OVER!"),
     bosses: &[("The Liberator", V(0., -15.5), 0.)],
     tip: "Make him charge into something solid",
     ..PLAIN

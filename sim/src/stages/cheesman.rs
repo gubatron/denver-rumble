@@ -55,6 +55,7 @@ pub(super) const STAGE: Stage = Stage {
         ..PLAIN.boss
     },
     // He comes up where the squad just held the circle.
+    weakness: (FLAMER, "EXORCISED!"),
     bosses: &[("The Ghost of Karl", V(0., 9.), 1.1)],
     tip: "Leave the circles and jump over his chains",
     ..PLAIN

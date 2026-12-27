@@ -54,6 +54,7 @@ pub(super) const STAGE: Stage = Stage {
         tall: 5.4,
         ..PLAIN.boss
     },
+    weakness: (3, "GOOSE SEASON!"),
     bosses: &[
         ("Secretary Honk", V(-6.5, 0.6), 0.),
         ("Chairgoose", V(0., -0.8), 0.),

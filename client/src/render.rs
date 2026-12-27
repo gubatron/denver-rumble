@@ -816,6 +816,9 @@ impl Render {
                 if let Some(cut) = models::cut_of(p) {
                     effects::gore(puffs, p, cut, sub_tick);
                 }
+                let since = |tick: u32| (s.tick as f32 + sub_tick - tick as f32) / HZ as f32;
+                effects::crit(m, puffs, p, since(p.weak));
+                effects::stab(m, puffs, p, since(p.back));
                 if let Some(level) = p.role.level() {
                     let start = m.mark();
                     if (stages::show(level).figure)(m, puffs, p, &act) {
@@ -903,6 +906,12 @@ impl Render {
             }
         }
         self.water.draw(puffs, s, sub_tick, id, visible);
+        if s.level == Level::Tennyson {
+            let (q, top) = arenas::tennyson::chimney(s.hill);
+            if visible(q, 6.) {
+                effects::chimney(puffs, q, top, t);
+            }
+        }
         effects::motes(puffs, cam, span, t);
         let mut glows = light::fight(s, sub_tick, t);
         // You carry a little light of your own.

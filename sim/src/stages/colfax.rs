@@ -71,6 +71,7 @@ pub(super) const STAGE: Stage = Stage {
         tall: 6.2,
         ..PLAIN.boss
     },
+    weakness: (5, "DEFUNDED!"),
     bosses: &[("Defund-O-Tron", V(0., -7.6), 0.)],
     tip: "Slip between the beams, and hide behind cover when it inhales",
     ..PLAIN

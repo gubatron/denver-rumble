@@ -20,7 +20,7 @@ mod larimer_huge;
 mod mall_huge;
 mod meow_wolf_huge;
 mod red_rocks_huge;
-mod tennyson;
+pub(super) mod tennyson;
 mod tennyson_huge;
 mod underground;
 mod union_station_huge;

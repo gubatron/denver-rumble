@@ -310,6 +310,94 @@ pub(super) fn sparkle(puffs: &mut Mesh, p: V, floor: f32, wide: f32, tall: f32, 
         particle(puffs, p + around, floor + u * tall, 0.1, 0.6 * fade, SPARK);
     }
 }
+/// How long a hit on a weakness and one from behind stay visible, in seconds.
+const CRIT: f32 = 0.5;
+const STAB: f32 = 0.3;
+/// The boss felt that: two rings and a burst of sparks as tall as the boss.
+pub(super) fn crit(m: &mut Mesh, puffs: &mut Mesh, p: &Player, age: f32) {
+    let u = age / CRIT;
+    if p.weak == 0 || !(0. ..1.).contains(&u) {
+        return;
+    }
+    let f = p.role.figure();
+    let (r, mid) = (f.bulk.max(1.2), p.height + f.hover + f.tall * 0.55);
+    let out = 1. - (1. - u) * (1. - u);
+    m.glow(|m| {
+        let thin = 0.42 * (1. - u);
+        m.ring(
+            p.p,
+            p.height + 0.15,
+            r * (0.7 + 2.2 * out),
+            thin,
+            0xffe14a,
+            32,
+        );
+        m.ring(p.p, mid, r * (0.6 + 1.5 * out), thin * 0.6, 0xff3df2, 28);
+    });
+    particle(puffs, p.p, mid, 0.9 * r * (1. - u), 0.4 * (1. - u), SPARK);
+    for i in 0..22 {
+        let n = i as f32;
+        let way = V(r * 0.5 + out * (1.6 + (n * 0.618).fract() * 2.6), 0.).rot(n * 2.4);
+        let rise = out * (3.2 * (n * 0.37).fract() - 0.6) - u * u * 1.4;
+        particle(
+            puffs,
+            p.p + way,
+            mid + rise,
+            0.42 * (1. - u),
+            1.5 * (1. - u),
+            SPARK,
+        );
+    }
+}
+/// A cross cut into the back.
+pub(super) fn stab(m: &mut Mesh, puffs: &mut Mesh, p: &Player, age: f32) {
+    let u = age / STAB;
+    if p.back == 0 || !(0. ..1.).contains(&u) {
+        return;
+    }
+    let f = p.role.figure();
+    let (at, side) = (p.p - p.dir * (0.5 * f.bulk), V(-p.dir.1, p.dir.0));
+    let mid = p.height + f.hover + f.tall * 0.6;
+    let long = f.bulk * (0.5 + 0.9 * u.min(0.4));
+    m.glow(|m| {
+        for s in [-1., 1.] {
+            let cut = side.rot(s * 0.6) * long;
+            m.line(at - cut, at + cut, mid, 0.15 * (1. - u), 0xff2f45);
+        }
+    });
+    for i in 0..6 {
+        let way = p.dir * (-u * 1.6) + side * ((i as f32 - 2.5) * 0.35 * (0.4 + u));
+        particle(
+            puffs,
+            at + way,
+            mid + 0.3 * u,
+            0.22 * (1. - u),
+            1.1 * (1. - u),
+            SPARK,
+        );
+    }
+}
+/// Smoke from a chimney that never goes out.
+pub(super) fn chimney(puffs: &mut Mesh, q: V, top: f32, t: f32) {
+    const PUFFS: usize = 18;
+    for i in 0..PUFFS {
+        let n = i as f32;
+        let u = (t * 0.17 + n / PUFFS as f32).fract();
+        let sway = V(
+            (t * 0.7 + n).sin() * 0.25 - 1.5 * u,
+            (t * 0.5 + n * 2.).cos() * 0.2,
+        ) * u;
+        let show = (u * 9.).min(1.) * (1. - u);
+        particle(
+            puffs,
+            q + sway,
+            top + 5.5 * u,
+            0.3 + 1.25 * u,
+            1.9 * show,
+            0.,
+        );
+    }
+}
 fn gunfire(m: &mut Mesh, puffs: &mut Mesh, b: &Shot) {
     let full = b.end - b.p;
     let f = full.unit();

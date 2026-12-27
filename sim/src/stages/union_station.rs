@@ -61,6 +61,7 @@ pub(super) const STAGE: Stage = Stage {
         ..PLAIN.boss
     },
     // On the rails that `server/src/game/stages/union_station.rs` runs him along.
+    weakness: (5, "DERAILED!"),
     bosses: &[("The People's Conductor", V(0., -11.5), 0.)],
     tip: "Stay off his rails. Leave the lane or fly over the ghost train",
     ..PLAIN

@@ -139,6 +139,8 @@ pub struct Stage {
     pub cue: &'static str,
     pub hint: &'static str,
     pub boss: Figure,
+    /// The slot of the one weapon that hurts the boss twice as much, and what to shout then.
+    pub weakness: (u8, &'static str),
     /// One boss for each entry: name, place in the drawing grid, height.
     pub bosses: &'static [(&'static str, V, f32)],
     /// How to survive the boss, in a few words.
@@ -205,6 +207,7 @@ pub const PLAIN: Stage = Stage {
         scripted: true,
         ..SOLDIER
     },
+    weakness: (0, ""),
     bosses: &[("Boss", V(0., 0.), 0.)],
     tip: "Hide behind cover from the shockwaves, or fly over them",
 };
@@ -218,6 +221,12 @@ fn every_stage_is_filled_in() {
         assert!((0. ..=1.).contains(&s.minions), "{level:?}");
         assert!((1..=WAVES).contains(&s.first) && s.horde >= 1., "{level:?}");
         assert!(s.breeds.iter().all(|b| b.1 > 0.3), "{level:?}");
+        // Everybody carries these from the start, unlike air raids.
+        assert!(
+            matches!(s.weakness.0, 2..=5 | FLAMER | CHAINSAW),
+            "{level:?}"
+        );
+        assert!(!s.weakness.1.is_empty());
         // A part never leads to another stage, or back to itself.
         assert!(
             s.then

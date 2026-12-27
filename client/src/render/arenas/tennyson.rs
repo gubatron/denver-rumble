@@ -1219,26 +1219,10 @@ pub(super) fn barbecue(m: &mut Mesh, w: f32, d: f32) {
     picnic(m, V(2.37, 1.09));
     picnic(m, V(2.37, 2.81));
 }
-/// The arena pass draws opaque triangles. Thin the ribbons at both ends.
-pub(super) fn chimney(m: &mut Mesh, q: V, t: f32) {
-    for j in 0..3 {
-        let phase = j as f32 / 3.;
-        let age = (t * 0.31 + phase).fract();
-        let at = |i: usize, s: f32| {
-            let v = i as f32 / 7.;
-            let h = age + v * 0.46;
-            let width = (PI * v).sin() * (0.16 + 0.32 * h) * (1. - age) * (age * 12.).min(1.);
-            let x = -1.48 * h + 0.34 * h * (h * 9. - t * 2.).sin() + s * width;
-            pt(q + PIPE + V(x, phase * 0.08 + h * 0.14), 3.36 + h * 2.44)
-        };
-        for i in 0..7 {
-            m.quad(
-                [at(i, -1.), at(i, 1.), at(i + 1, 1.), at(i + 1, -1.)],
-                0xe3d8ce,
-                0.99 - i as f32 * 0.019,
-            );
-        }
-    }
+/// Where the smoke leaves the pit, in the world, and how high.
+pub(in crate::render) fn chimney(hill: bool) -> (V, f32) {
+    let shop = if hill { tennyson_huge::HUGE_BBQ } else { BBQ };
+    ((shop + PIPE) * SCALE, 3.4)
 }
 
 /// One-storey shop with its front at `z`.
@@ -2359,7 +2343,6 @@ pub(super) fn chasers(m: &mut Mesh, t: f32) {
     }
 }
 fn live(m: &mut Mesh, lights: &mut Vec<Light>, t: f32) {
-    chimney(m, BBQ, t);
     tail(m, CAT, t);
     chasers(m, t);
     for (q, late) in [(V(-22.9, -23.9), 0.), (V(33.9, -23.9), 2.)] {

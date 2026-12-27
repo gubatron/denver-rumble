@@ -58,6 +58,7 @@ pub(super) const STAGE: Stage = Stage {
         tall: 6.2,
         ..PLAIN.boss
     },
+    weakness: (5, "REALITY CHECK!"),
     bosses: &[("The Lived Experience", V(0., 6.5), 0.)],
     tip: "Hide from the eye behind cover. Stay off the portals",
     ..PLAIN

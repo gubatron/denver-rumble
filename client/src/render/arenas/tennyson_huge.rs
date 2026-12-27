@@ -29,7 +29,7 @@ pub(super) const SCENE: Scene = Scene {
 const WALK: u32 = 0x7f786e;
 const LAWN: u32 = 0x77aa52;
 const SOIL: u32 = 0x6b4b36;
-const HUGE_BBQ: V = V(-31., -23. - PIT_DEPTH);
+pub(super) const HUGE_BBQ: V = V(-31., -23. - PIT_DEPTH);
 const HUGE_CAT: V = V(-19.5, -20. - APRON);
 /// The street grid is the small arena's, three units further south.
 const SHIFT: V = V(0., 3.);
@@ -870,7 +870,6 @@ fn stage_house(m: &mut Mesh, p: V, r: V) {
     m.bx(pt(p + V(-3., 0.4), 3.15), [2.4, 0.08, 1.2], GLASS);
 }
 fn live(m: &mut Mesh, lights: &mut Vec<Light>, t: f32) {
-    chimney(m, HUGE_BBQ, t);
     tail(m, HUGE_CAT, t);
     moved(m, SHIFT, false, |m| chasers(m, t));
     for (q, late) in [

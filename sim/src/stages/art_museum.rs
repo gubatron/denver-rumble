@@ -67,6 +67,7 @@ pub(super) const STAGE: Stage = Stage {
         scripted: true,
         ..SOLDIER
     },
+    weakness: (2, "CANCELLED!"),
     bosses: &[("The Struggle Sessionist", V(0., 5.6), 0.)],
     tip: "Hide from the shouting. When fingers surround you, run out through the gap",
     ..PLAIN

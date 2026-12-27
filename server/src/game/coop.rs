@@ -8,6 +8,8 @@ fn crowd(base: u32, squad: usize) -> u32 {
 fn tough(base: i32, squad: usize) -> i32 {
     base + base * 3 / 4 * (squad.max(1) as i32 - 1)
 }
+/// How much of a target's walk enemy throws allow for.
+const LEAD: f32 = 0.85;
 impl Game {
     /// A campaign nobody has joined yet.
     pub fn campaign(code: &str) -> Self {
@@ -668,20 +670,39 @@ impl Game {
         a.cooldown = if fan { 27 } else { LIFE + jitter };
         a.safe = 0;
         start_reload(a);
-        let mut range: f32 = if fan { 10. } else { 28. };
-        if matches!(w, Issue::Latte | Issue::Stamp) && !fan {
-            range = range.min((a.input.aim - a.p).len());
+        let far: f32 = if fan { 10. } else { 28. };
+        let lob = matches!(w, Issue::Latte | Issue::Stamp) && !fan;
+        let (from, dir, h0) = (a.p, a.dir, a.height);
+        let (mut aim, id, team) = (a.input.aim, a.id, a.team);
+        // Bullets arrive at once and these do not, so aim most of the way to where the
+        // target is walking. Whoever turns during the warning gets away.
+        let prey = (self.s.players.iter())
+            .filter(|p| p.team != team && p.dead == 0 && (p.p - aim).len() < 3.)
+            .min_by(|p, q| (p.p - aim).len().total_cmp(&(q.p - aim).len()));
+        // The petition comes back for a second try, which is unfair enough.
+        if let (Some(p), true) = (prey, w != Issue::Petition) {
+            let life = if fan { FAN_LIFE } else { LIFE };
+            let dist = (p.p - from).len();
+            let left = (BURST..10)
+                .rev()
+                .find(|&left| !lob && w.progress(left as f32) * far >= dist)
+                .unwrap_or(BURST);
+            let pace = if p.slow > 0 { 3.1 } else { 6.2 } / HZ as f32;
+            aim = aim + p.input.mv.unit() * (pace * LEAD * (life - left) as f32);
         }
-        let d = a.dir.rot(if fan { 0. } else { spread * 0.053 });
-        let h = surface(&self.walls, a.input.aim);
-        range = ray(&self.walls, a.p, d, range, a.height, h);
+        let (was, now) = (self.s.players[i].input.aim - from, aim - from);
+        let turn = (was.0 * now.1 - was.1 * now.0).atan2(was.dot(now));
+        let mut range = if lob { far.min(now.len()) } else { far };
+        let d = dir.rot(turn + if fan { 0. } else { spread * 0.053 });
+        let h = surface(&self.walls, aim);
+        range = ray(&self.walls, from, d, range, h0, h);
         self.s.shots.push(Shot {
-            p: a.p,
-            end: a.p + d * range,
-            start_h: a.height,
+            p: from,
+            end: from + d * range,
+            start_h: h0,
             end_h: h,
-            owner: a.id,
-            team: a.team,
+            owner: id,
+            team,
             time: if fan { FAN_LIFE } else { LIFE },
             kind: w as u8,
             style: if fan { FAN } else { 0 },
@@ -845,6 +866,7 @@ mod tests {
         distance: f32,
         ticks: u32,
         force: Option<u8>,
+        walk: bool,
     ) -> (i32, f32) {
         let (mut g, _) = squad(1);
         g.walls.clear();
@@ -863,6 +885,14 @@ mod tests {
                 b.time > 0
             });
             g.advance_issues();
+            if walk {
+                // Back and forth, a second and a half each way.
+                let way = V(0., if tick / 45 % 2 == 0 { 1. } else { -1. });
+                g.s.players[0].input.mv = way;
+                let pace = if g.s.players[0].slow > 0 { 3.1 } else { 6.2 };
+                g.s.players[0].p = g.s.players[0].p + way * (pace / HZ as f32);
+                g.s.players[0].slow = g.s.players[0].slow.saturating_sub(1);
+            }
             let mut cmd = g.ai(i);
             if let Some(slot) = force {
                 cmd.slot = slot;
@@ -895,11 +925,19 @@ mod tests {
     fn campaign_weapon_balance() {
         for (role, id) in ranged() {
             for d in [4., 12., 18.] {
-                let (old, _) = firing_line(Role::Soldier, id, d, 18000, None);
-                let (new, _) = firing_line(role, id, d, 18000, None);
+                let (old, _) = firing_line(Role::Soldier, id, d, 18000, None, false);
+                let (new, _) = firing_line(role, id, d, 18000, None, false);
                 assert!(
                     old > 0 && (new - old).abs() * 100 <= old * 15,
                     "{role:?} id {id} at {d}: {new}/{old}"
+                );
+            }
+            for d in [8., 14.] {
+                let (old, _) = firing_line(Role::Soldier, id, d, 9000, None, true);
+                let (new, _) = firing_line(role, id, d, 9000, None, true);
+                assert!(
+                    (60..=135).contains(&(new * 100 / old)),
+                    "{role:?} {id} at {d}"
                 );
             }
             // AI stops initiating fire at 19. Force the trigger to measure the
@@ -908,13 +946,17 @@ mod tests {
                 if slot == 3 && id % 4 != 0 {
                     continue;
                 }
-                let (old, reach) = firing_line(Role::Soldier, id, limit - 0.1, 900, Some(slot));
-                let (new, range) = firing_line(role, id, limit - 0.1, 900, Some(slot));
+                let (old, reach) =
+                    firing_line(Role::Soldier, id, limit - 0.1, 900, Some(slot), false);
+                let (new, range) = firing_line(role, id, limit - 0.1, 900, Some(slot), false);
                 assert!(
                     old > 0 && new > 0 && (range - reach).abs() <= reach * 0.15,
                     "{role:?} {id} {slot} {range}/{reach}"
                 );
-                assert_eq!(firing_line(role, id, limit * 1.16, 900, Some(slot)).0, 0);
+                assert_eq!(
+                    firing_line(role, id, limit * 1.16, 900, Some(slot), false).0,
+                    0
+                );
             }
         }
     }

@@ -63,6 +63,7 @@ pub(super) const STAGE: Stage = Stage {
         tall: 4.5,
         ..PLAIN.boss
     },
+    weakness: (3, "VETOED!"),
     bosses: &[("Mayor Mike Johnstoned", V(0., -11.), 0.)],
     tip: "Hide from his speeches, step off the red ribbons and keep the horde behind you",
     ..PLAIN
