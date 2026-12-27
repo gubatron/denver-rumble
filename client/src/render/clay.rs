@@ -145,6 +145,7 @@ struct Piece {
     shapes: Vec<Shape>,
     combs: Vec<Comb>,
     dabs: Vec<Dab>,
+    locks: Option<Locks>,
 }
 fn melt(a: f32, b: f32, k: f32) -> f32 {
     if k <= 0. {
@@ -213,6 +214,16 @@ impl Piece {
         }
         p
     }
+}
+fn vertex(p: Pt, normal: Pt, c: Pt, kind: u8) -> [u8; VERTEX] {
+    let mut v = [0u8; VERTEX];
+    for i in 0..3 {
+        v[i * 4..i * 4 + 4].copy_from_slice(&p[i].to_le_bytes());
+        v[12 + i] = (normal[i] * 127.).round() as i8 as u8;
+        v[16 + i] = (c[i] * 255.).round().clamp(0., 255.) as u8;
+    }
+    v[19] = kind;
+    v
 }
 /// Cells along each side of a block that shares one list of shapes.
 const B: usize = 4;
@@ -315,11 +326,29 @@ impl Casting {
     /// Measures the distance to the surface in one row of blocks.
     fn fill(&mut self, by: usize, bz: usize) {
         let r = (B as f32 * 0.5 + 1.) * self.cell * 1.74 * 1.35 + self.deep;
+        let mid = |b: usize| (b * B) as f32 + (B - 1) as f32 * 0.5;
+        // Most strands of hair are far from the whole row.
+        let row = self.place(0., mid(by), mid(bz));
+        let close: Vec<usize> = (0..self.near.len())
+            .filter(|&i| {
+                let s = &self.piece.shapes[i];
+                let Form::Cap(b, r1, r2) = s.form else {
+                    return true;
+                };
+                let gap = |k: usize| {
+                    let (a, b) = (s.at[k], s.at[k] + b[k]);
+                    (a.min(b) - row[k]).max(row[k] - a.max(b)).max(0.)
+                };
+                s.op != Op::Add
+                    || s.turn.is_some()
+                    || gap(1).max(gap(2)) < r1.max(r2) + s.grow + s.soft + 3. * r
+            })
+            .collect();
         for bx in 0..self.blocks[0] {
-            let mid = |b: usize| (b * B) as f32 + (B - 1) as f32 * 0.5;
             let c = self.place(mid(bx), mid(by), mid(bz));
             let mut least = f32::MAX;
-            for (s, d) in self.piece.shapes.iter().zip(&mut self.near) {
+            for &i in &close {
+                let (s, d) = (&self.piece.shapes[i], &mut self.near[i]);
                 *d = s.far(c);
                 if s.op == Op::Add {
                     least = least.min(*d - s.soft * 0.25);
@@ -328,7 +357,9 @@ impl Casting {
             if least > r {
                 continue;
             }
-            let list: Vec<u16> = (0..self.near.len())
+            let list: Vec<u16> = close
+                .iter()
+                .copied()
                 .filter(|&i| {
                     let (s, d) = (&self.piece.shapes[i], self.near[i]);
                     match s.op {
@@ -397,13 +428,7 @@ impl Casting {
                 let push = (mean / (steep / (4. * h)).max(0.3)).clamp(-cell * 0.5, cell * 0.5);
                 p = add(p, normal, -push);
                 let c = self.piece.tint(p);
-                let mut v = [0u8; VERTEX];
-                for i in 0..3 {
-                    v[i * 4..i * 4 + 4].copy_from_slice(&p[i].to_le_bytes());
-                    v[12 + i] = (normal[i] * 127.).round() as i8 as u8;
-                    v[16 + i] = (c[i] * 255.).round().clamp(0., 255.) as u8;
-                }
-                v[19] = self.piece.kind;
+                let v = vertex(p, normal, c, self.piece.kind);
                 self.index
                     .insert(self.at(x, y, z) as u32, self.points.len() as u32);
                 self.points.push(v);
@@ -460,9 +485,17 @@ impl Work {
     /// One more slice. The finished triangles, in the layout of the baked models.
     pub fn step(&mut self) -> Option<Vec<u8>> {
         if self.casting.is_none() {
-            let Some(piece) = self.pieces.pop() else {
+            let Some(piece) = self.pieces.last_mut() else {
                 return Some(std::mem::take(&mut self.out));
             };
+            if let Some(mut locks) = piece.locks.take() {
+                // Four strands are about a tenth of a millisecond.
+                if (0..4).all(|_| locks.grow(piece, &mut self.out)) {
+                    piece.locks = Some(locks);
+                }
+                return None;
+            }
+            let piece = self.pieces.pop().unwrap();
             self.casting = Casting::new(&piece, self.detail);
         }
         if let Some(c) = &mut self.casting
@@ -674,13 +707,35 @@ impl Atelier {
                         shapes: vec![],
                         combs: vec![],
                         dabs: vec![],
+                        locks: None,
                     });
                 }
                 _ => {
                     let base = if PARTS[part] == "BROW" { 0 } else { part };
                     let base = out.pieces.get(&(hero, base)).map(|p| p[0].clone());
-                    let list = out.pieces.get_mut(&(hero, part));
-                    let piece = list.and_then(|p| p.last_mut()).expect("a piece first");
+                    let list = out.pieces.get_mut(&(hero, part)).expect("a piece first");
+                    if head == "locks" {
+                        let (piece, under) = list.split_last_mut().unwrap();
+                        let under = under.last().expect("something to grow on");
+                        let mut flow = named("flow").unwrap_or("0,0,-1").split(',');
+                        piece.locks = Some(Locks {
+                            under: Box::new(under.clone()),
+                            skin: base.map(Box::new),
+                            from: pt3(0),
+                            count: nums[3] as usize,
+                            long: nums[4],
+                            thick: (nums[5], nums[6]),
+                            flow: std::array::from_fn(|_| flow.next().unwrap().parse().unwrap()),
+                            crown: value("crown", 0.),
+                            wild: value("wild", 0.3),
+                            lift: value("lift", 0.),
+                            wave: value("wave", 0.),
+                            seed: value("seed", 1.) as u32 * 7919 + 17,
+                            grown: 0,
+                        });
+                        continue;
+                    }
+                    let piece = list.last_mut().unwrap();
                     let both = head.starts_with('&');
                     let head = head.trim_start_matches('&');
                     match head {
@@ -764,6 +819,124 @@ impl Atelier {
                 return mesh;
             }
         }
+    }
+}
+/// Strands that lie on the piece before this one and follow its shape. They run along
+/// "flow" and, by "crown", away from a point inside. There can be a thousand of them, so
+/// they only grow once somebody looks, a few at a time.
+#[derive(Clone, Debug)]
+struct Locks {
+    under: Box<Piece>,
+    skin: Option<Box<Piece>>,
+    from: Pt,
+    count: usize,
+    long: f32,
+    /// Thickness at the root and at the tip.
+    thick: (f32, f32),
+    flow: Pt,
+    crown: f32,
+    wild: f32,
+    lift: f32,
+    wave: f32,
+    seed: u32,
+    grown: usize,
+}
+fn nearby(p: &Piece, at: Pt, r: f32) -> Vec<u16> {
+    (0..p.shapes.len() as u16)
+        .filter(|&i| {
+            let s = &p.shapes[i as usize];
+            s.op != Op::Add || s.far(at) < r + s.soft
+        })
+        .collect()
+}
+impl Locks {
+    fn roll(&mut self) -> f32 {
+        self.seed = self.seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (self.seed >> 8) as f32 / 8388608. - 1.
+    }
+    /// Adds one more strand, a thin tube. False when all have grown.
+    fn grow(&mut self, piece: &Piece, out: &mut Vec<u8>) -> bool {
+        const STEPS: usize = 8;
+        const SIDES: usize = 4;
+        if self.grown == self.count {
+            return false;
+        }
+        let i = self.grown as f32;
+        self.grown += 1;
+        let z = 1. - (i + 0.5) / self.count as f32 * 2.;
+        let a = i * 2.399_963 + self.roll() * 0.2;
+        let flat = (1. - z * z).sqrt();
+        let d = [a.cos() * flat, a.sin() * flat, z];
+        let jitter = [self.roll(), self.roll(), self.roll()];
+        let under = &self.under;
+        // From far outside towards the point, until it meets the hair.
+        let all: Vec<u16> = (0..under.shapes.len() as u16).collect();
+        let mut far = 0.6;
+        while far > 0. {
+            let gap = under.field(add(self.from, d, far), &all);
+            if gap < 0.001 {
+                break;
+            }
+            far -= gap.max(0.002) * 0.8;
+        }
+        let mut at = add(self.from, d, far);
+        let buried = |s: &Piece| s.field(at, &nearby(s, at, 0.05)) < -0.002;
+        if far <= 0. || self.skin.as_ref().is_some_and(|s| buried(s)) {
+            return true;
+        }
+        let size = self.long * (1. + 0.35 * jitter[0]);
+        let root = self.thick.0 * (1. + 0.3 * jitter[1]);
+        let phase = jitter[2] * 9.;
+        let list = nearby(under, at, size + 0.03);
+        let slope = |p: Pt| {
+            let d = under.field(p, &list);
+            let g: Pt = std::array::from_fn(|i| {
+                let mut q = p;
+                q[i] += 0.004;
+                under.field(q, &list) - d
+            });
+            (d, g.map(|v| v / len(g).max(1e-9)))
+        };
+        let mut up = slope(at).1;
+        // No two strands have quite the same color.
+        let shade = 1. + 0.22 * jitter[1];
+        let mut last: Option<[[u8; VERTEX]; SIDES]> = None;
+        for j in 0..STEPS {
+            let u = (j + 1) as f32 / STEPS as f32;
+            let away = add(self.flow, sub(at, self.from), self.crown);
+            let mut way = add(away, jitter, self.wild);
+            way = add(way, up, -dot(way, up));
+            way = way.map(|v| v / len(way).max(1e-3));
+            let side = [
+                up[1] * way[2] - up[2] * way[1],
+                up[2] * way[0] - up[0] * way[2],
+                up[0] * way[1] - up[1] * way[0],
+            ];
+            let mut to = add(at, way, size / STEPS as f32);
+            to = add(to, side, self.wave * (phase + u * 7.).sin());
+            // Half sunk into the hair below, and free at the tip.
+            let gap;
+            (gap, up) = slope(to);
+            to = add(to, up, self.lift * u * u - 0.35 * root - gap);
+            let r = (root * (0.35 + 2.2 * u).min(1.)).min(root + (self.thick.1 - root) * u * u);
+            let c = piece.tint(to).map(|c| c * shade);
+            let ring = std::array::from_fn(|k| {
+                let (sin, cos) = (k as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+                let n = add(up.map(|v| v * cos), side, sin);
+                vertex(add(to, n, r), n, c, piece.kind)
+            });
+            if let Some(last) = last {
+                for k in 0..SIDES {
+                    let l = (k + 1) % SIDES;
+                    for v in [last[k], ring[k], ring[l], last[k], ring[l], last[l]] {
+                        out.extend(v);
+                    }
+                }
+            }
+            last = Some(ring);
+            at = to;
+        }
+        true
     }
 }
 /// Locks of hair all around an ellipsoid: center, radii, how many, how long, then

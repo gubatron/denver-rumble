@@ -381,6 +381,8 @@ impl Cast {
             if self.work.is_none() {
                 // Everything for the arena first. The finer ones wait until somebody looks.
                 let next = (0..FINE).find(|&n| self.parts[n].is_none());
+                // The sculptor looks at one champion, and only close up.
+                let next = next.filter(|_| cfg!(not(feature = "atelier")));
                 let Some(n) = next.or(self.wanted.take()) else {
                     if arenas::airport::rehearse() || stages::airport::rehearse() {
                         continue;

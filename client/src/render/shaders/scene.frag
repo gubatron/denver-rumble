@@ -115,7 +115,7 @@ Matter wrap(int layer,vec3 o,float times){
 void armor(vec3 o,vec3 n,inout vec3 albedo,inout float rough,inout float metal,inout float tall,inout float open){
   Matter m=wrap(PLATE,o,1.9),d=wrap(CONCRETE,o.yzx,2.6);
   float turn=length(fwidth(n))/(length(fwidth(vPos))+1e-4);
-  float bare=smoothstep(7.,16.,turn*(.3+1.5*d.h));
+  float bare=smoothstep(6.,26.,turn*(.3+1.5*d.h));
   bare=max(bare,smoothstep(.60,.70,noise(o.xz*15.+o.y*13.)*.7+.45*(d.h-.3)));
   float dust=smoothstep(.35,.75,fbm(o.xz*4.+o.y*5.));
   float l=dot(albedo,vec3(.3,.58,.12));
@@ -311,14 +311,13 @@ void main(){
   }
   else if(vKind==SKIN){
     // Pores and fine creases, blood under thin skin, and a film of oil where it stretches.
-    Matter pores=wrap(HIDE,o,9.),lines=wrap(HIDE,o.yzx,2.6);
+    Matter pores=wrap(CONCRETE,o,6.);
     float flush=smoothstep(.42,.72,fbm(o.xz*7.+o.y*6.)),spots=SOFT(noise(o.xy*41.+o.z*37.),41);
-    albedo*=mix(vec3(1.),vec3(1.06,.80,.74),flush*.55);
+    albedo*=mix(vec3(1.),vec3(1.03,.86,.82),flush*.5);
     albedo*=(.88+.16*pores.c.r)*(.94+.1*spots);
-    albedo*=mix(vec3(.90,.78,.73),vec3(1.),smoothstep(.2,.75,lines.open*.6+lines.h*.8));
     // Dirt and sweat.
     albedo*=mix(.8,1.03,smoothstep(.28,.6,fbm(o.xz*5.+o.y*6.)));
-    tall=.022*pores.h/9.+.0035*lines.h;open=.75+.25*lines.open;
+    tall=.012*pores.h/9.;open=.8+.2*pores.open;
     rough=.50-.12*spots+.10*pores.h;
   }else if(vKind==HAIR){
     // Strands run down the sides and back over the top, in locks that wander a little.
@@ -402,6 +401,8 @@ void main(){
   vec3 diffuse=albedo*(1.-metal);
   float nv=clamp(dot(n,EYE),0.,1.);
   float lit=sunlight(vPos,n)*shade;
+  // A figure shades itself in coarse steps where the light only grazes it. Fade before that.
+  if(figure)lit*=smoothstep(.0,.38,dot(n,sunDir));
   vec3 c=sunColor*lit*(diffuse*max(dot(n,sunDir),0.)/PI+specular(sunDir,n,rough,f0));
   if(vKind==SKIN){
     // Light that went in comes out redder, just past the edge of the shadow.

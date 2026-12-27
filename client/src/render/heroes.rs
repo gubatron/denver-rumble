@@ -286,7 +286,7 @@ pub(super) fn smoulder(puffs: &mut Mesh, star: &Star, view: &View, t: f32) {
 /// Height and width of what the camera sees, and the middle of it over the feet.
 fn framing(star: &Star) -> (f32, f32) {
     let mix = |a: f32, b: f32| a + (b - a) * star.close;
-    (mix(2.45, 1.02), mix(1.07, 1.68))
+    (mix(2.3, 0.74), mix(1.02, 1.68))
 }
 fn feet(star: &Star, span: V) -> Pt {
     seen(
@@ -301,7 +301,7 @@ pub(super) fn pose(m: &mut Mesh, star: &Star, wh: V, t: f32) -> (View<'static>, 
     // Height of what fills the room, and of its middle over the feet.
     let mix = |a: f32, b: f32| a + (b - a) * star.close;
     let (tall, _) = framing(star);
-    let span = (tall / star.room.1).max(mix(1.9, 0.95) / star.room.0 * wh.1 / wh.0);
+    let span = (tall / star.room.1).max(mix(1.9, 0.72) / star.room.0 * wh.1 / wh.0);
     let span = V(span * wh.0 / wh.1, span);
     let stand = feet(star, span);
     let front = Pose {
@@ -513,5 +513,21 @@ fn how_long_sculpting_takes() {
                 start.elapsed().as_millis()
             );
         }
+    }
+}
+
+#[test]
+#[ignore = "prints times, run with --release"]
+fn how_long_close_ups_take() {
+    let atelier = clay::Atelier::new(CLAY);
+    for hero in 0..HEROES.len() {
+        let mut line = String::new();
+        for (part, name) in PARTS.iter().enumerate().take(11) {
+            let start = std::time::Instant::now();
+            let n = atelier.part(hero, part, DETAIL[1]).len() / 60;
+            let ms = start.elapsed().as_millis();
+            line += &format!(" {name} {ms} ms {n}");
+        }
+        println!("Champion {}{line}", hero + 1);
     }
 }

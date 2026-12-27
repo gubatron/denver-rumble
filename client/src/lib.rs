@@ -3452,6 +3452,7 @@ fn atelier_frame(r: &mut Render, canvas: &HtmlCanvasElement) -> bool {
             canvas.set_height(h as u32 * 2);
         }
         r.studio(&star, V(w as f32, h as f32), 0.4);
+        r.rehearse(0.08);
         true
     })
 }
