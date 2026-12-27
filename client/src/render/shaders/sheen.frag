@@ -4,11 +4,12 @@ uniform sampler2D image;
 out vec4 outColor;
 void main(){
   vec2 px=1./vec2(textureSize(image,0));
-  // Each sample falls between four pixels, so eight of them cover a wide patch.
+  // Rays are scattered from pixel to pixel, so gather a patch that is wide enough to
+  // hide it. Each sample falls between four pixels.
   vec4 sum=vec4(0.);
-  for(int i=0;i<8;i++){
-    float y=float(i/2)*2.-3.;
-    sum+=texture(image,uv+vec2(i%2==0?-.6:.6,y)*px)*(abs(y)<2.?.17:.08);
+  for(int x=-1;x<=1;x++)for(int y=-2;y<=2;y++){
+    vec2 d=vec2(x,y);
+    sum+=texture(image,uv+(d*2.+.5*vec2(sign(d.x),sign(d.y)))*px)*exp(-dot(d,d*vec2(.5,.25)));
   }
-  outColor=sum;
+  outColor=sum/7.45;
 }

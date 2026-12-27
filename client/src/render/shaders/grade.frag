@@ -18,7 +18,7 @@ void main(){
   c*=1.+clamp((own-near)/(own+.05),-.3,.3)*.55;
   c+=texture(bloom,uv).rgb*.05;
   vec2 d=uv-.5;
-  c*=.82*exposure*(1.-smoothstep(.12,.62,dot(d,d))*.62);
+  c*=.96*exposure*(1.-smoothstep(.12,.62,dot(d,d))*.62);
   // Very bright colors drift to white, as they do on film.
   float peak=max(c.r,max(c.g,c.b));
   c=mix(c,vec3(peak),smoothstep(1.4,9.,peak)*.55);

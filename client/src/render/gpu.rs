@@ -25,7 +25,7 @@ impl Program {
         for (kind, parts) in [(Gl::VERTEX_SHADER, vertex), (Gl::FRAGMENT_SHADER, fragment)] {
             let sh = g.create_shader(kind).unwrap();
             let src = format!(
-                "#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;\n{head}{}",
+                "#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;precision highp sampler2DArray;\n{head}{}",
                 parts.concat()
             );
             g.shader_source(&sh, &src);
@@ -101,6 +101,62 @@ fn texture(g: &Gl, format: u32, w: i32, h: i32, filter: u32) -> WebGlTexture {
 }
 fn attach(g: &Gl, slot: u32, image: &WebGlTexture) {
     g.framebuffer_texture_2d(Gl::FRAMEBUFFER, slot, Gl::TEXTURE_2D, Some(image), 0);
+}
+/// Side of a material in texels, and how many there are. See matter.frag.
+const MATTER: i32 = 512;
+const MATTERS: i32 = 10;
+/// Where their textures stay bound.
+const TONES: u32 = 6;
+/// Paints every material into two stacks of textures: color with roughness, and relief.
+fn matter(g: &Gl) {
+    let p = Program::new(g, "", &[shader!("screen.vert")], &[shader!("matter.frag")]);
+    let sharp = g
+        .get_extension("EXT_texture_filter_anisotropic")
+        .ok()
+        .flatten();
+    let stacks = [0, 1].map(|i| {
+        g.active_texture(Gl::TEXTURE0 + TONES + i);
+        let t = g.create_texture().unwrap();
+        g.bind_texture(Gl::TEXTURE_2D_ARRAY, Some(&t));
+        let levels = MATTER.ilog2() as i32 + 1;
+        g.tex_storage_3d(
+            Gl::TEXTURE_2D_ARRAY,
+            levels,
+            Gl::RGBA8,
+            MATTER,
+            MATTER,
+            MATTERS,
+        );
+        let linear = Gl::LINEAR_MIPMAP_LINEAR as i32;
+        g.tex_parameteri(Gl::TEXTURE_2D_ARRAY, Gl::TEXTURE_MIN_FILTER, linear);
+        if sharp.is_some() {
+            // TEXTURE_MAX_ANISOTROPY_EXT: the ground is always seen at an angle.
+            g.tex_parameteri(Gl::TEXTURE_2D_ARRAY, 0x84fe, 4);
+        }
+        t
+    });
+    let frame = g.create_framebuffer().unwrap();
+    g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&frame));
+    let both = js_sys::Array::of2(&Gl::COLOR_ATTACHMENT0.into(), &Gl::COLOR_ATTACHMENT1.into());
+    g.draw_buffers(&both);
+    g.viewport(0, 0, MATTER, MATTER);
+    g.use_program(Some(&p.0));
+    let blank = g.create_vertex_array().unwrap();
+    g.bind_vertex_array(Some(&blank));
+    for layer in 0..MATTERS {
+        for (slot, t) in (Gl::COLOR_ATTACHMENT0..).zip(&stacks) {
+            g.framebuffer_texture_layer(Gl::FRAMEBUFFER, slot, Some(t), 0, layer);
+        }
+        g.uniform1i(p.at("layer"), layer);
+        g.draw_arrays(Gl::TRIANGLES, 0, 3);
+    }
+    for i in 0..2 {
+        g.active_texture(Gl::TEXTURE0 + TONES + i);
+        g.generate_mipmap(Gl::TEXTURE_2D_ARRAY);
+    }
+    g.active_texture(Gl::TEXTURE0);
+    g.delete_framebuffer(Some(&frame));
+    g.delete_program(Some(&p.0));
 }
 /// Everything that depends on the canvas size.
 struct Screen {
@@ -491,6 +547,7 @@ impl Gpu {
         g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&sun));
         attach(&g, Gl::DEPTH_ATTACHMENT, &sun_map);
         g.depth_func(Gl::LEQUAL);
+        matter(&g);
         Self {
             hdr,
             scene: [scene(shader!("world.vert")), scene(shader!("model.vert"))],
@@ -602,6 +659,8 @@ impl Gpu {
         g.uniform1f(p.at("shadowTexel"), 1. / SHADOW as f32);
         g.uniform1f(p.at("bias"), if v.studio { 0.3 } else { 1. });
         g.uniform1i(p.at("shadowMap"), 0);
+        g.uniform1i(p.at("tones"), TONES as i32);
+        g.uniform1i(p.at("forms"), TONES as i32 + 1);
     }
     fn image(&self, p: &Program, unit: u32, name: &str, t: &WebGlTexture) {
         self.g.active_texture(Gl::TEXTURE0 + unit);
@@ -754,7 +813,7 @@ impl Gpu {
         let p = &self.outline;
         g.use_program(Some(&p.0));
         self.image(p, 0, "mask", &s.mask.image);
-        g.uniform1f(p.at("width"), (s.size.1 as f32 / 620.).clamp(1.2, 3.6));
+        g.uniform1f(p.at("width"), (s.size.1 as f32 / 960.).clamp(1., 2.2));
         self.fill();
         if self.full && !v.studio {
             s.fog.bind(&g);

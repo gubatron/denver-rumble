@@ -15,5 +15,5 @@ void main(){
     if(c.a>near.a)near=c;
   }
   // Edges of the mask blend with black, so take the color back out.
-  outColor=vec4(pow(near.rgb/max(near.a,.01),vec3(2.2))*.95,near.a*(1.-texture(mask,uv).a));
+  outColor=vec4(pow(near.rgb/max(near.a,.01),vec3(2.2))*.95,near.a*.85*(1.-texture(mask,uv).a));
 }
