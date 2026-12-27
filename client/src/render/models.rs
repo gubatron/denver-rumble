@@ -480,7 +480,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
     };
     if level.is_none_or(|l| (stages::show(l).helmet)(p.role)) {
         // Closer to life than the sculpts, which have the big heads of figurines.
-        let grown = if level.is_none() { 0.86 } else { 1. };
+        let grown = if level.is_none() { 0.68 } else { 1. };
         part(top, Model::HEAD, head.grow(grown), 1.);
     }
 

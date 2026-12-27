@@ -1,11 +1,11 @@
 // Sculpts the champions while the game loads. Each piece is a list of soft shapes
-// that melt into each other like clay, written in heroes.clay and turned into a
+// that melt into each other like clay, written in the .clay files and turned into a
 // mesh here, so that detailed figures add next to nothing to the download.
 use super::Pt;
 use super::models::Pose;
 use std::collections::HashMap;
 
-/// Everything a champion is assembled from, as named in heroes.clay.
+/// Everything a champion is assembled from, as named in the .clay files.
 pub(super) const PARTS: [&str; 15] = [
     "HEAD", "BODY", "ARM", "FORE", "THIGH", "SHIN", "FOOT", "CAPE", "EYE", "LID", "BROW", "SAW",
     "TOOTH", "FLAMER", "TANKS",

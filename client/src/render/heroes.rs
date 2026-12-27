@@ -5,7 +5,11 @@ use super::models::{Act, Model, Pose};
 use super::*;
 
 /// How every champion is built, piece by piece. See clay.rs.
-pub(super) const CLAY: &str = concat!(include_str!("heroes.clay"), include_str!("comrades.clay"));
+pub(super) const CLAY: &str = concat!(
+    include_str!("heads.clay"),
+    include_str!("heroes.clay"),
+    include_str!("comrades.clay")
+);
 /// The champions, then the comrades, then the plain soldier.
 pub(super) const FIGURES: usize = SOLDIER + 1;
 const SOLDIER: usize = HEROES.len() + comrade::TYPES;

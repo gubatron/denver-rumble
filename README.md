@@ -10,7 +10,7 @@ A 25v25 isometric shooter for browsers on computers, tablets and phones. Rust ru
 
 Six champions, one screen. Drag to turn them, scroll for a closer look, and use the cards or the arrow keys to change. Their eyes follow the pointer. Each has a signature move. El León also starts with the chainsaw in hand.
 
-They are not model files. [client/src/render/heroes.clay](client/src/render/heroes.clay) describes each one in lines of text (balls, caps, boxes, rings and mops), and the game sculpts the meshes from it while the title screen shows. Its first lines explain the syntax.
+They are not model files. [client/src/render/heads.clay](client/src/render/heads.clay) and [heroes.clay](client/src/render/heroes.clay) describe each one in lines of text (balls, caps, boxes, rings and mops), and the game sculpts the meshes from it while the title screen shows. The first lines of `heads.clay` explain the syntax.
 
 ## Arenas
 
