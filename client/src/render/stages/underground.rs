@@ -149,16 +149,6 @@ fn hit(act: &Act) -> impl Fn(u32) -> u32 {
     let white = act.hurt > 0.3;
     move |k| if white { 0xffffff } else { k }
 }
-/// Anything the night shift shoots with looks like a prop from a bad movie.
-fn raygun(m: &mut Mesh, r: &Pose, at: Pt, act: &Act) {
-    let [x, y, z] = [at[0] - act.kick * 0.1, at[1], at[2]];
-    rod(m, r, [x - 0.1, y, z], [x + 0.4, y, z], 0.09, 0.05, STEEL, 6);
-    slab(m, r, [x, y, z - 0.12], [0.09, 0.07, 0.2], INK);
-    m.glow(|m| {
-        ball(m, r, [x + 0.45, y, z], [0.07; 3], GOO, 5);
-        slab(m, r, [x + 0.16, y, z], [0.05, 0.2, 0.2], GOO);
-    });
-}
 /// Middle management from outer space.
 fn lizard(m: &mut Mesh, p: &Player, act: &Act) {
     let (r, step) = stance(p, act);
@@ -179,7 +169,7 @@ fn lizard(m: &mut Mesh, p: &Player, act: &Act) {
             6,
         );
         slab(m, &r, [f + 0.1, 0.16 * s, 0.06], [0.36, 0.16, 0.12], INK);
-        // Sleeves and three-fingered hands on the gun.
+        // Sleeves and three-fingered hands around the stapler.
         rod(
             m,
             &r,
@@ -291,7 +281,7 @@ fn lizard(m: &mut Mesh, p: &Player, act: &Act) {
         skin,
         6,
     );
-    raygun(m, &r, [0.42, 0., 1.22], act);
+    effects::issued(m, &r.of(Pose::at(0.42, 0., 1.22)).grow(0.83), p);
 }
 /// Small, grey and very interested in cattle.
 fn alien(m: &mut Mesh, p: &Player, act: &Act) {
@@ -370,7 +360,7 @@ fn alien(m: &mut Mesh, p: &Player, act: &Act) {
         ball(m, &eye, [0.; 3], [0.1, 0.13, 0.2], INK, 8);
         m.glow(|m| slab(m, &eye, [0.08, 0.04, 0.08], [0.04, 0.05, 0.06], 0xd0fff0));
     }
-    raygun(m, &r, [0.42, 0., 1.04], act);
+    effects::issued(m, &r.of(Pose::at(0.42, 0., 1.04)).grow(0.83), p);
 }
 /// Knee-high security. They were in the airport all along.
 fn gargoyle(m: &mut Mesh, p: &Player, act: &Act) {
@@ -471,7 +461,7 @@ fn gargoyle(m: &mut Mesh, p: &Player, act: &Act) {
             c(0xf4f0e0),
         );
     }
-    raygun(m, &r, [0.46, 0., 0.92], act);
+    effects::issued(m, &r.of(Pose::at(0.46, 0., 0.92)).grow(0.83), p);
 }
 /// The Slide-Rock Bolter: mostly mouth. It comes down the hill at you, hill or not.
 fn bolter(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {

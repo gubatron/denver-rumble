@@ -497,11 +497,17 @@ fn prop(w: arsenal::Issue, rate: f32) -> Vec<f32> {
             Shirt => (75. + 240. * (-36. * t).exp(), 0.88, 1.2),
             Chant => (440. - 160. * u, 0.82, 0.13),
             Petition => (910. - 670. * u, 0.23, 1.35),
+            Gold => (1450. + 250. * (u * 31.).sin(), 0.42, 0.22),
+            Staple => (210. + 1200. * (-t * 54.).exp(), 0.3, 1.7),
+            Saucer => (600. + 210. * (u * 13.).sin(), 0.55, 0.1),
+            Stamp => (135. - 75. * u, 0.94, 0.84),
             Bread => (1200. + (u * 22.).sin() * 104., 0.51, 0.34),
         };
         phase += std::f32::consts::TAU * hz / rate;
         let note = match w {
             Chant => (phase.sin() * 3.).tanh(),
+            Staple => (phase.sin() + air) * ((u * 2.).fract() * -9.).exp(),
+            Gold => phase.sin() * (phase * 0.49).cos(),
             Bread => phase.sin() * (89. * t).cos(),
             _ => phase.sin(),
         };
@@ -591,7 +597,13 @@ impl Bank {
                     continue;
                 }
                 let duration = match shot.kind {
-                    k if arsenal::issue(k).is_some() => arsenal::LIFE,
+                    k if arsenal::issue(k).is_some() => {
+                        if shot.style == arsenal::FAN {
+                            arsenal::FAN_LIFE
+                        } else {
+                            arsenal::LIFE
+                        }
+                    }
                     2..=3 => 3,
                     FLAME | SAW => 6,
                     4 => ((shot.p - shot.end).len() * 1.4) as u32 + 2,
@@ -949,4 +961,15 @@ fn splash_mix() {
     splash(12, false, V(17., 0.), 1.);
     let far = SPLASHES.take()[0].unwrap();
     assert!(far.volume < other.volume && far.rate != other.rate);
+}
+
+#[test]
+fn campaign_props_have_short_distinct_quiet_reports() {
+    let mut seen = std::collections::HashSet::new();
+    for &w in arsenal::ALL {
+        let s = prop(w, 48000.);
+        assert!(s.len() <= 12000 && s.iter().all(|x| x.abs() < 0.36));
+        assert!(s.iter().any(|x| x.abs() > 0.01));
+        assert!(seen.insert(s[480].to_bits()));
+    }
 }

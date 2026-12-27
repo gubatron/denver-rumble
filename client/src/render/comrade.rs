@@ -376,3 +376,20 @@ fn crowd_budget() {
     }
     println!("armed comrade peaks {peak:?}");
 }
+
+#[test]
+fn each_costume_has_a_hand_prop() {
+    let mut m = Mesh::default();
+    let pose = Pose::at(0., 0., 0.);
+    for id in 0..TYPES as u32 {
+        m.clear();
+        let p = Player {
+            id,
+            role: Role::Comrade,
+            ..Default::default()
+        };
+        assert!(effects::issued(&mut m, &pose, &p));
+        assert!((1..300).contains(&(m.0.len() / 18)));
+    }
+    assert!(!effects::issued(&mut m, &pose, &Player::default()));
+}

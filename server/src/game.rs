@@ -574,7 +574,7 @@ impl Game {
         let mut earned = false;
         let v = &mut self.s.players[i];
         let fate = signature(v.hit_weapon);
-        let issued = arsenal::issue(v.hit_weapon);
+        let issued = arsenal::cause(v.hit_weapon);
         v.act = 0;
         let spot = v.p;
         v.streak = 0;
@@ -661,7 +661,7 @@ impl Game {
         }
         if let Some(w) = issued {
             line.push_str("  ·  ");
-            line.push_str(w.name());
+            line.push_str(w);
         }
         self.news(line);
         if earned {

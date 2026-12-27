@@ -445,6 +445,7 @@ impl Game {
                     if near(p.p, COLLECT) {
                         p.hp = 0;
                         p.dead = RESPAWN;
+                        p.eliminated = self.s.tick;
                         done += 1;
                     }
                 }
@@ -467,6 +468,7 @@ impl Game {
                 for p in self.s.players.iter_mut().filter(|p| p.role.is_target()) {
                     p.hp = 0;
                     p.dead = RESPAWN;
+                    p.eliminated = self.s.tick;
                 }
             }
         }
@@ -653,20 +655,21 @@ impl Game {
             }
         }
     }
-    /// Bundle five automatic rounds into one dodgeable throw. Reload still
-    /// overlaps the last cooldown, so take six points off each bundle.
+    /// Bundle five rounds into one throw. A little timing variation keeps
+    /// volleys from always sampling the same part of the bot's aim wobble.
     pub(super) fn launch(&mut self, i: usize, w: arsenal::Issue) {
         use arsenal::*;
         let spread = self.rng() - 0.5;
+        let jitter = (self.rng() * 6.) as u32;
         let a = &mut self.s.players[i];
         let k = a.slot as usize;
         let fan = k == 3;
         a.ammo[k] -= if fan { 1 } else { 5 };
-        a.cooldown = if fan { 27 } else { LIFE };
+        a.cooldown = if fan { 27 } else { LIFE + jitter };
         a.safe = 0;
         start_reload(a);
         let mut range: f32 = if fan { 10. } else { 28. };
-        if w == Issue::Latte && !fan {
+        if matches!(w, Issue::Latte | Issue::Stamp) && !fan {
             range = range.min((a.input.aim - a.p).len());
         }
         let d = a.dir.rot(if fan { 0. } else { spread * 0.053 });
@@ -679,10 +682,10 @@ impl Game {
             end_h: h,
             owner: a.id,
             team: a.team,
-            time: LIFE,
+            time: if fan { FAN_LIFE } else { LIFE },
             kind: w as u8,
             style: if fan { FAN } else { 0 },
-            power: 34,
+            power: 37,
             ..Default::default()
         });
     }
@@ -716,7 +719,7 @@ impl Game {
                 continue;
             }
             let fan = b.style == FAN;
-            let lob = w == Issue::Latte && !fan;
+            let lob = matches!(w, Issue::Latte | Issue::Stamp) && !fan;
             if lob && b.time > BURST {
                 continue;
             }
@@ -725,6 +728,9 @@ impl Game {
             let dir = lane.unit();
             let from = w.progress(b.time as f32 + 1.) * len;
             let to = w.progress(b.time as f32) * len;
+            if from == to && b.time > BURST {
+                continue;
+            }
             let mut best = f32::INFINITY;
             let mut hit = None;
             for (i, p) in self.s.players.iter().enumerate() {
@@ -734,8 +740,19 @@ impl Game {
                 let v = p.p - b.p;
                 let along = v.dot(dir);
                 let side = (v - dir * along).len();
+                // Low shots can be hurdled as well as sidestepped.
+                if matches!(w, Issue::Gold | Issue::Bread)
+                    && p.height > b.start_h.max(b.end_h) + HOP
+                {
+                    continue;
+                }
                 if lob {
-                    if (p.p - b.end).len() > 1. || (p.height - b.end_h).abs() > 1.3 {
+                    let outside = if w == Issue::Stamp {
+                        side >= 0.67 || (along - len).abs() > 1.5
+                    } else {
+                        (p.p - b.end).len() > 1.
+                    };
+                    if outside || (p.height - b.end_h).abs() > 1.3 {
                         continue;
                     }
                 } else if along < from.min(to)
@@ -806,7 +823,8 @@ impl Game {
             if let Some(j) = hit {
                 self.s.players[i].cooldown = HZ;
                 let push = self.s.players[j].p - p;
-                self.damage(j, id, 1, f.melee, false, push, 2);
+                let weapon = arsenal::contact(self.s.players[i].role, id).unwrap_or(2);
+                self.damage(j, id, 1, f.melee, false, push, weapon);
             }
         }
     }
@@ -864,9 +882,14 @@ mod tests {
         (1_000_000 - g.s.players[0].armor, range)
     }
     fn ranged() -> impl Iterator<Item = (Role, u32)> {
-        [Role::Comrade, Role::Elite(Level::CityPark)]
-            .into_iter()
-            .flat_map(|role| (4..8).map(move |id| (role, id)))
+        [
+            Role::Comrade,
+            Role::Elite(Level::CityPark),
+            Role::Elite(Level::CasaBonita),
+        ]
+        .into_iter()
+        .flat_map(|role| (4..8).map(move |id| (role, id)))
+        .chain((4..16).map(|id| (Role::Minion(Level::Underground), id)))
     }
     #[test]
     fn campaign_weapon_balance() {
@@ -928,6 +951,44 @@ mod tests {
                     assert_eq!((g.s.players[0].armor, g.s.players[0].slow), (100, 0));
                 }
             }
+        }
+    }
+    #[test]
+    fn contact_attacks_keep_their_reach_and_one_blow_per_second() {
+        for (_, l) in places() {
+            for role in [Role::Minion(l), Role::Elite(l)] {
+                let f = role.figure();
+                if f.melee == 0 {
+                    continue;
+                }
+                let (mut g, _) = squad(1);
+                let i = g.send_in(role, "Foe", V(0., 0.), 0.);
+                let reach = 0.7 + f.bulk * 0.87;
+                let victim = &mut g.s.players[0];
+                victim.p = V(reach + 0.01, 0.);
+                victim.armor = 10000;
+                victim.safe = 0;
+                g.chop();
+                assert_eq!(g.s.players[0].armor, 10000);
+                g.s.players[0].p.0 = reach - 0.01;
+                for tick in 1..=HZ * 60 {
+                    g.s.tick = tick;
+                    let cd = &mut g.s.players[i].cooldown;
+                    *cd = cd.saturating_sub(1);
+                    g.chop();
+                }
+                assert_eq!(10000 - g.s.players[0].armor, 60 * f.melee, "{role:?}");
+                assert!(arsenal::cause(g.s.players[0].hit_weapon).is_some());
+            }
+        }
+    }
+    #[test]
+    fn feed_uses_the_cause_even_after_the_attacker_leaves() {
+        for &w in arsenal::ALL {
+            let (mut g, _) = squad(1);
+            g.s.players[0].hit_weapon = w as u8;
+            g.kill(0, 99);
+            assert!(g.s.feed[0].1.ends_with(w.name()));
         }
     }
     /// Every place in the campaign with the stage it belongs to, second parts included.

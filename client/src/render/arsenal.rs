@@ -49,6 +49,33 @@ fn board(m: &mut Mesh, p: &Pose) {
         slab(m, p, [x, -0.2, 0.08], [0.09, 0.09, 0.02], RED);
     }
 }
+fn coin(m: &mut Mesh, p: &Pose) {
+    let f = p.roll(1.5707964);
+    cone(m, &f, -0.08, 0.08, 0.39, 0.39, GOLD);
+    cone(m, &f, 0.08, 0.094, 0.31, 0.31, COFFEE);
+    slab(m, p, [0., -0.11, 0.], [0.095, 0.04, 0.45], GOLD);
+    slab(m, p, [0., -0.11, -0.2], [0.31, 0.04, 0.08], GOLD);
+}
+fn saucer(m: &mut Mesh, p: &Pose) {
+    cone(m, p, -0.14, 0., 0.25, 0.59, INK);
+    cone(m, p, 0., 0.12, 0.59, 0.28, 0xbd477e);
+    cone(m, p, 0.12, 0.31, 0.28, 0.14, HOT);
+    for i in 0..6 {
+        slab(
+            m,
+            &p.yaw(i as f32 * TAU / 6.),
+            [0.46, 0., 0.065],
+            [0.1; 3],
+            PAPER,
+        );
+    }
+}
+fn stamp(m: &mut Mesh, p: &Pose) {
+    slab(m, p, [0., 0., -0.23], [0.89, 0.6, 0.31], 0x736277);
+    slab(m, p, [0., 0., -0.39], [0.84, 0.58, 0.08], RED);
+    cone(m, p, -0.1, 0.28, 0.22, 0.14, INK);
+    slab(m, p, [0., 0., 0.34], [0.51, 0.34, 0.23], 0xb79b81);
+}
 pub(super) fn held(m: &mut Mesh, p: &Pose, w: Issue) {
     let center = p.of(Pose::at(0.35, 0., 0.06));
     let tube = p.pitch(1.5707964);
@@ -69,6 +96,36 @@ pub(super) fn held(m: &mut Mesh, p: &Pose, w: Issue) {
             cone(m, &tube, 0.94, 1.04, 0.13, 0.085, PAPER);
         }
         Petition => board(m, &center.pitch(-0.37)),
+        Gold => {
+            // Bart carries a stolen tip jar, including the tip.
+            cone(m, &center, -0.35, 0.21, 0.28, 0.35, COFFEE);
+            cone(m, &center, 0.21, 0.32, 0.39, 0.37, INK);
+            coin(m, &center.of(Pose::at(0., 0., 0.42)).grow(0.72));
+            for side in [-1., 1.] {
+                let label = center.yaw(if side < 0. { 0. } else { 3.1415927 });
+                stages::slogan(m, "TIP", 0.033, PAPER, |x, z| label.point([x, -0.35, z]));
+            }
+        }
+        Staple => {
+            slab(m, &center, [0., 0., -0.1], [1.05, 0.37, 0.13], INK);
+            slab(m, &center, [-0.38, 0., 0.], [0.23, 0.31, 0.26], INK);
+            slab(
+                m,
+                &center.pitch(-0.23),
+                [0., 0., 0.2],
+                [1.15, 0.35, 0.23],
+                RED,
+            );
+            slab(
+                m,
+                &center.pitch(-0.23),
+                [0.1, 0., 0.06],
+                [0.89, 0.25, 0.09],
+                PAPER,
+            );
+        }
+        Saucer => saucer(m, &center),
+        Stamp => stamp(m, &center),
         Bread => {
             // A two-slot field toaster with an evidence stripe.
             slab(m, &center, [0.; 3], [0.77, 0.56, 0.51], INK);
@@ -86,6 +143,10 @@ fn color(w: Issue) -> u32 {
         Shirt => RED,
         Chant => HOT,
         Petition => PAPER,
+        Gold => GOLD,
+        Staple => 0xffc4af,
+        Saucer => 0xef3174,
+        Stamp => RED,
         Bread => GOLD,
     }
 }
@@ -114,6 +175,10 @@ pub(super) fn flight(m: &mut Mesh, b: &Shot, w: Issue, sub: f32) {
                     Shirt => [0.46, 0.11, 0.05],
                     Chant => [0.08, 0.08, 0.45],
                     Petition => [0.33, 0.23, 0.03],
+                    Gold => [0.24, 0.24, 0.055],
+                    Staple => [0.42, 0.05, 0.05],
+                    Saucer => [0.19, 0.19, 0.04],
+                    Stamp => [0.22, 0.23, 0.31],
                     Bread => [0.16; 3],
                 },
                 if j % 3 == 0 { HOT } else { color(w) },
@@ -122,8 +187,21 @@ pub(super) fn flight(m: &mut Mesh, b: &Shot, w: Issue, sub: f32) {
         return;
     }
     let fan = b.style == FAN;
-    let lob = w == Latte && !fan;
-    if lob {
+    let lob = matches!(w, Latte | Stamp) && !fan;
+    if lob && w == Stamp {
+        let a = d * 1.5;
+        let b0 = side * 0.67;
+        let corners = [a + b0, a - b0, (a + b0) * (-1.), b0 - a];
+        for i in 0..4 {
+            m.line(
+                b.end + corners[i],
+                b.end + corners[(i + 1) % 4],
+                b.end_h + 0.06,
+                0.11,
+                HOT,
+            );
+        }
+    } else if lob {
         m.ring(b.end, b.end_h + 0.06, 1., 0.1, HOT, 14);
     } else {
         let edge = if fan { 0.2 } else { 0. };
@@ -152,6 +230,8 @@ pub(super) fn flight(m: &mut Mesh, b: &Shot, w: Issue, sub: f32) {
     let h = floor
         + match w {
             Latte => 1.2 * (1. - u) + 12. * u * (1. - u),
+            Gold => 0.45,
+            Stamp if !fan => 0.46 + 3.9 * ((left - 3.) / 7. * std::f32::consts::PI).sin(),
             Bread => 0.36 + 1.1 * (u * TAU * 1.5).cos().abs(),
             _ => 1.25,
         };
@@ -180,12 +260,21 @@ pub(super) fn flight(m: &mut Mesh, b: &Shot, w: Issue, sub: f32) {
             slab(m, &face, [0.; 3], [0.74, 0.16, 1.02], RED);
             slab(m, &face, [0., 0., 0.32], [1.46, 0.17, 0.39], RED);
             slab(m, &face, [0., 0., 0.5], [0.36, 0.2, 0.13], INK);
-            comrade::fist(m, &face.yaw(-1.5707964), 0.1, 0., 0.57, PAPER);
+            comrade::fist(m, &face.yaw(1.5707964), 0.1, 0., 0.57, PAPER);
         }
         Chant => {
             slab(m, &face, [0.; 3], [1.62, 0.2, 1.], RED);
-            stages::slogan(m, "NO", 0.115, PAPER, |x, z| face.point([x, -0.11, z]));
+            stages::slogan(m, "NO", 0.115, PAPER, |x, z| face.point([x, 0.11, z]));
         }
+        Gold => coin(m, &face.pitch(13. * u).roll(3.1415927)),
+        Stamp => stamp(m, &Pose::stand(q, h, d)),
+        Staple => {
+            slab(m, &face, [0., 0., 0.25], [1.08, 0.17, 0.16], PAPER);
+            for s in [-1., 1.] {
+                slab(m, &face, [0.46 * s, 0., 0.], [0.16, 0.17, 0.62], HOT);
+            }
+        }
+        Saucer => saucer(m, &Pose::stand(q, h, d).yaw(left).roll(0.24)),
         Bread => {
             let p = face.yaw(u * TAU);
             slab(m, &p, [0.; 3], [0.68, 0.24, 0.76], COFFEE);
@@ -199,7 +288,7 @@ pub(super) fn flight(m: &mut Mesh, b: &Shot, w: Issue, sub: f32) {
 fn phone_budget() {
     for &w in arsenal::ALL {
         for style in 0..=SPLAT {
-            for time in 1..=arsenal::LIFE {
+            for time in 1..=arsenal::FAN_LIFE {
                 if style == SPLAT && time > BURST {
                     continue;
                 }
