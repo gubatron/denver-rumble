@@ -1030,11 +1030,20 @@ pub(super) fn lamp(m: &mut Mesh, q: V) {
     });
 }
 pub(super) fn basket(m: &mut Mesh, q: V, h: f32) {
-    ball(m, pt(q, h), 0.27, 0x4b7a3c, 7);
-    for i in 0..9 {
-        let v = V(0.24, 0.).rot(i as f32 * 2.4);
-        let k = [0xd8437a, 0xf2ead8, 0x9a56c8][i % 3];
-        ball(m, pt(q + v, h + 0.12 - i as f32 * 0.035), 0.085, k, 4);
+    m.model(
+        Model::SHRUB,
+        Pose::stand(q, h - 0.15, V(1., 0.).rot(q.0)).grow(0.81),
+        Look::of(0xd8437a),
+    );
+    for i in 0..6 {
+        let v = V(0.21, 0.).rot(i as f32 * 2.4);
+        models::bloom(
+            m,
+            q + v,
+            h + 0.09 - i as f32 * 0.036,
+            0.092,
+            [0xd8437a, 0xf2ead8, 0x9a56c8][i % 3],
+        );
     }
 }
 /// Clipped boxwood with flowers in an iron-railed planter, 1.2 high.
@@ -1042,11 +1051,7 @@ pub(super) fn hedge(m: &mut Mesh, p: V, r: V) {
     let long = r.0 > r.1;
     m.bx(pt(p, 0.32), [r.0 * 2., 0.64, r.1 * 2.], 0x3a2b26);
     m.bx(pt(p, 0.64), [r.0 * 2. + 0.06, 0.1, r.1 * 2. + 0.06], SAND);
-    m.bx(
-        pt(p, 0.92),
-        [r.0 * 2. - 0.16, 0.56, r.1 * 2. - 0.16],
-        LEAVES,
-    );
+    models::hedge(m, p, 0.64, r.0 * 2. - 0.16, 0.56, r.1 * 2. - 0.16, LEAVES);
     let (l, w) = if long { (r.0, r.1) } else { (r.1, r.0) };
     let at = |a: f32, b: f32| p + if long { V(a, b) } else { V(b, a) };
     let n = (l * 4.) as i32;
@@ -1055,7 +1060,7 @@ pub(super) fn hedge(m: &mut Mesh, p: V, r: V) {
             let a = (i as f32 + 0.5) / n as f32 * 2. * l - l;
             let k = [0xe8486e, 0xf6e7c0, 0xf0a030, 0xb868d8][(i + s as i32 + 4) as usize % 4];
             let b = s * w * (0.35 + 0.25 * (a * 5.).sin());
-            ball(m, pt(at(a, b), 1.18), 0.11, k, 4);
+            models::bloom(m, at(a, b), 1.14, 0.136, k);
             if i % 2 == 0 {
                 m.bx(pt(at(a, s * (w + 0.01)), 0.34), [0.07, 0.4, 0.07], GOLD);
             }
@@ -1115,7 +1120,7 @@ pub(super) fn umbrella(m: &mut Mesh, p: V, r: V) {
             (V(s * (r.0 - 0.16), 0.), 0.32, r.1 * 2. - 0.64),
         ] {
             m.bx(pt(p + v, 0.45), [w, 0.78, d], 0x2c2624);
-            m.bx(pt(p + v, 0.95), [w - 0.06, 0.34, d - 0.04], LEAVES);
+            models::hedge(m, p + v, 0.78, w - 0.06, 0.34, d - 0.04, LEAVES);
         }
         for i in 0..7 {
             let a = (i as f32 - 3.) * 0.5;
@@ -1896,8 +1901,8 @@ pub(super) fn square(m: &mut Mesh, z: f32) {
             } else {
                 m.drum(q, 0., 0.42, 0.24, 0x7a4a3a, 10);
                 tube(m, pt(q, 0.4), pt(q, 0.9), 0.04, 0.04, 0x603e26, 5);
-                ball(m, pt(q, 1.05), 0.3, LEAVES, 7);
-                ball(m, pt(q, 1.48), 0.2, LEAVES, 6);
+                super::cheesman::shrub(m, q, 0.78, 1.22, LEAVES);
+                super::cheesman::shrub(m, q, 1.28, 0.84, LEAVES);
             }
         });
     }

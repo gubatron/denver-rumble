@@ -74,12 +74,14 @@ fn smooth(faces: &[[Point; 3]], color: [u8; 4], out: &mut Vec<Vertex>) {
 }
 #[path = "assets/move_parts.rs"]
 mod move_parts;
+#[path = "assets/plants.rs"]
+mod plants;
 #[path = "assets/stage_parts.rs"]
 mod stage_parts;
 fn main() {
     println!("cargo:rerun-if-changed=assets/move_parts.rs");
     let mut groups = BTreeMap::<String, Vec<Vertex>>::new();
-    for name in ["operator", "weapons", "gear", "park", "props"] {
+    for name in ["operator", "weapons", "gear", "props"] {
         let file = format!("assets/{name}.obj");
         println!("cargo:rerun-if-changed={file}");
         let src = fs::read_to_string(file).unwrap();
@@ -121,6 +123,8 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=assets/stage_parts.rs");
     stage_parts::bake(&mut groups);
+    println!("cargo:rerun-if-changed=assets/plants.rs");
+    plants::bake(&mut groups);
     move_parts::bake(&mut groups);
     let mut names = String::from(
         "#[allow(clippy::upper_case_acronyms)]\n#[derive(Clone, Copy, PartialEq, Eq, Debug)]\npub enum Model {",

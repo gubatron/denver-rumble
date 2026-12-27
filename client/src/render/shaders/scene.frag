@@ -96,23 +96,9 @@ Matter lay(int layer,vec2 uv,vec3 side,vec3 up,vec3 n,float deep,bool mixed){
   }
   return m;
 }
-// Overlapping leaves: how light the top one is, how high it lies, and which way it leans.
-vec4 leaves(vec2 p){
-  vec2 i=floor(p),f=fract(p);
-  vec4 top=vec4(0.);
-  float best=-1.;
-  for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){
-    vec2 g=vec2(x,y);
-    float a=hash(i+g),b=hash(i+g+37.),c=hash(i+g+91.);
-    vec2 q=f-g-vec2(a,b),d=vec2(cos(c*6.3),sin(c*6.3));
-    q=vec2(dot(q,d),dot(q,vec2(-d.y,d.x)));
-    float in_leaf=1.-length(q*vec2(1.25,2.5));
-    if(in_leaf>0.&&c>best){
-      best=c;
-      top=vec4(.35+.65*a,.35+.65*c,d*(b-.5)+vec2(-d.y,d.x)*sign(q.y)*.35);
-    }
-  }
-  return top;
+// Geometry supplies the gaps. A common tint across nearby leaves keeps sprays legible.
+float leaves(vec3 p){
+  return noise((p.xz+p.y*vec2(.46,-.74))*4.5);
 }
 // The same for figures, which have no flat sides: seen along the axis they face most.
 Matter wrap(int layer,vec3 o,float times){
@@ -250,18 +236,9 @@ void main(){
   }else if(vKind==WOOD){
     albedo*=mt.c*(.66+.5*broad);rough=mt.rough;
   }else if(vKind==LEAF){
-    // Leaves over dark gaps, in clumps. Far away they melt into one tone.
-    vec4 l=leaves(uv*10.5);
-    float clump=noise(uv*1.6+3.),near=SEEN(8.);
-    float edge=dot(n,EYE);
-    // The outline is made of leaves too, not of a ball.
-    if(edge<.42&&l.y<(.42-edge)*2.1*near)discard;
-    float tone=mix(.5,l.x*smoothstep(.0,.5,l.y),near);
-    albedo*=(.34+1.*tone)*(.55+.85*clump);
-    albedo=mix(albedo,albedo*vec3(1.35,1.1,.55),smoothstep(.5,.9,l.x*clump*1.6)*.5);
-    vec3 side=normalize(cross(n,vec3(.31,.2,.93))),over=cross(n,side);
-    n=normalize(n+(side*l.z+over*l.w)*1.1*near+(clump-.5)*side*.5);
-    rough=.62;sheen=.5;
+    float patchLight=leaves(o);
+    albedo*=mix(vec3(.66,.74,.76),vec3(1.31,1.17,.91),patchLight);
+    rough=.65;sheen=.64;
   }else if(vKind==BRICK){
     albedo*=mt.c*(.62+.55*broad);rough=mt.rough;
     if(axis.y<.5){
@@ -351,7 +328,7 @@ void main(){
     float px2=length(vec2(dFdx(o.x)+dFdx(o.z),dFdy(o.x)+dFdy(o.z)))*.8;
     // Strands thinner than a pixel melt into their average.
     float strand=.5,share=.62;
-    for(float f=48.;f<460.;f*=2.1){
+    for(float f=85.;f<460.;f*=1.9){
       strand+=(noise(vec2(across*f,(o.y+o.x)*f*.07+f))-.5)*share*(1.-smoothstep(.3,.7,px2*f));
       share*=.85;
     }

@@ -254,6 +254,14 @@ fn reeds(m: &mut Mesh, q: V) {
         for j in 0..6 {
             let w = V(0.3, 0.).rot(j as f32 * 1.1);
             let top = pt(q + w * 1.5, 1.1 + 0.2 * (j as f32).sin());
+            models::tuft(
+                m,
+                q + w,
+                0.,
+                top[1] * 0.77,
+                0.27,
+                [0x629740, 0x81974a, 0x91bb58],
+            );
             rod(m, pt(q + w, 0.), top, 0.04, 0.02, 0x629740, 4);
             rod(m, top, plus(top, [0., 0.25, 0.]), 0.06, 0.06, 0x6a4326, 5);
         }

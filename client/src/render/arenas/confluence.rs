@@ -435,22 +435,7 @@ pub(super) fn pebble(m: &mut Mesh, c: V, r: f32, h: f32, k: u32) {
 }
 /// Bluestem and yucca that thrive on the banks.
 pub(super) fn tuft(m: &mut Mesh, c: V, h: f32) {
-    for i in 0..7 {
-        let v = V(1., 0.).rot(i as f32 * 0.9 + c.0 * 3.);
-        let side = V(-v.1, v.0) * 0.07;
-        let k = [0xadcd62, 0x629740, 0xc9b56a][i % 3];
-        let tip = pt(
-            c + v * (0.34 * h),
-            h * (0.75 + 0.25 * hash(i, c.1.abs() as usize)),
-        );
-        m.tri(
-            pt(c + v * 0.06 + side, 0.),
-            pt(c + v * 0.06 - side, 0.),
-            tip,
-            k,
-            1.,
-        );
-    }
+    models::tuft(m, c, 0., h, 0.42 * h, [0xadcd62, 0x629740, 0xc9b56a]);
 }
 pub(super) fn person(m: &mut Mesh, c: Pt, d: V, shirt: u32, seated: bool) {
     m.rigid(c, |m| figure(m, c, d, shirt, seated));

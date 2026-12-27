@@ -31,9 +31,9 @@ void main(){
   bool team=kind>=128;
   if(team)kind-=128;
   if(kind==8){
-    float reach=max(0.,p.z-.4)*.028;
+    float reach=min(.075,max(0.,p.z)*.022);
     float gust=.6+.6*noise(w.xz*.12+time*.35);
-    w.x+=reach*gust*sin(time*1.7+w.x*.8+w.z*.5);
+    w.x+=reach*gust*(sin(time*1.7+w.x*.8+w.z*.5)+.12*sin(time*4.3+dot(p,vec3(7.,9.,4.))));
     w.z+=reach*gust*sin(time*1.3+w.z*.9);
   }
   if(kind==21){

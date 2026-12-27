@@ -1090,8 +1090,8 @@ fn north(m: &mut Mesh) {
                 let q = V(s * x, z) + V(0.3 + 0.7 * dice(j as f32 + x), 0.).rot(j as f32 * 2.4);
                 let k = [0xffa51e, 0xe8407a, 0xffd860][(i + j) % 3];
                 m.rigid(pt(q, 0.), |m| {
-                    m.bx(pt(q, 0.1), [0.3, 0.2, 0.3], LEAF);
-                    ball(m, pt(q, 0.3), 0.15, k);
+                    models::tuft(m, q, 0., 0.31, 0.22, [LEAF, 0x558b44, 0x76a352]);
+                    models::bloom(m, q, 0.28, 0.18, k);
                 });
             }
         }

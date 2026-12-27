@@ -350,8 +350,17 @@ fn reeds(m: &mut Mesh, q: V, i: i32) {
         for j in 0..3 {
             let p = q + V(0.14, 0.).rot(j as f32 * 2.1 + i as f32);
             let h = h * (0.75 + 0.12 * j as f32);
-            m.bx(pt(p, h / 2.), [0.05, h, 0.05], LEAF);
-            m.bx(pt(p, h), [0.09, 0.28, 0.09], 0x6a4e39);
+            let d = (p - q) * 0.52;
+            let top = pt(p + d, h);
+            rod(m, pt(p, 0.), top, 0.026, LEAF);
+            rod(
+                m,
+                pt(p + d * 0.9, h - 0.14),
+                pt(p + d * 1.1, h + 0.14),
+                0.054,
+                0x6a4e39,
+            );
+            models::tuft(m, p, 0., h * 0.78, 0.19, [LEAF, 0x7e993e, 0x86ac4e]);
         }
     });
 }
@@ -914,10 +923,16 @@ fn bed(m: &mut Mesh, q: V, w: f32, d: f32, seed: usize) {
             );
             let ring = i.min(nx - 1 - i).min(j).min(nz - 1 - j) as usize;
             let h = 0.16 + 0.05 * ring as f32 + 0.07 * hash(i * 7 + j);
-            m.drum(p, 0.03, h, 0.2, LEAF, 5);
+            models::rosette(m, p, 0.03, h, 0.29);
             // Narrow borders are all bloom.
             if !edge || nx.min(nz) < 4 {
-                m.drum(p, h + 0.03, 0.08, 0.15, PETALS[(ring + seed) % 6], 6);
+                models::bloom(
+                    m,
+                    p,
+                    h + 0.03,
+                    0.145 + 0.044 * hash(i * 19 + j),
+                    PETALS[(ring + seed) % 6],
+                );
             }
         }
     }
@@ -955,9 +970,9 @@ fn gardens(m: &mut Mesh) {
         for j in 0..16 {
             let a = j as f32 * TAU / 16.;
             let p = q + V(0.75, 0.).rot(a);
-            m.drum(p, 0.02, 0.34, 0.16, LEAF, 5);
+            super::cheesman::shrub(m, p, 0.02, 0.74, LEAF);
         }
-        m.drum(q, 0.02, 0.5, 0.28, 0xe8486a, 8);
+        rose(m, q, 0.02, 0.9, 0xe8486a);
     }
     for (x, z) in [(-7., -9.6), (7., -9.6), (-16.4, 2.8), (16.4, 2.8)] {
         urn(m, c + V(x, z), 0., 1.1);
@@ -1119,22 +1134,7 @@ fn grasmere(m: &mut Mesh) {
 }
 
 fn hedge(m: &mut Mesh, p: V, w: f32, h: f32, d: f32) {
-    m.bx(pt(p, h / 2.), [w, h, d], LEAF);
-    m.bx(pt(p, h - 0.06), [w - 0.12, 0.14, d - 0.12], 0x77aa52);
-    // Leaves break up the clipped faces.
-    for i in 0..((w * h + d * h) * 9.) as i32 {
-        let (u, y) = (hash(i) - 0.5, 0.1 + hash(i + 31) * (h - 0.2));
-        let q = if (i as f32) < w * h * 9. {
-            p + V(u * w, d / 2. + 0.01)
-        } else {
-            p + V(-w / 2. - 0.01, u * d)
-        };
-        m.bx(
-            pt(q, y),
-            [0.09; 3],
-            [0x629740, 0x77aa52, 0xadcd62][i as usize % 3],
-        );
-    }
+    models::hedge(m, p, 0., w, h, d, LEAF);
 }
 fn stones(m: &mut Mesh, p: V, w: f32, h: f32, d: f32) {
     m.bx(pt(p, h * 0.45), [w - 0.1, h * 0.9, d - 0.1], 0xa8906c);
@@ -1172,16 +1172,9 @@ fn trough(m: &mut Mesh, p: V, w: f32, d: f32) {
         );
         let h = 0.18 + 0.24 * hash(i + 5);
         m.rigid(pt(q, 1.1), |m| {
-            m.drum(
-                q,
-                1.05,
-                h,
-                0.13,
-                [LEAF, 0x629740, 0xadcd62][i as usize % 3],
-                5,
-            );
+            models::rosette(m, q, 1.05, h, 0.19);
             if i % 2 == 0 {
-                m.drum(q, 1.05 + h, 0.07, 0.12, PETALS[(i / 9) as usize % 6], 6);
+                models::bloom(m, q, 1.05 + h, 0.14, PETALS[(i / 9) as usize % 6]);
             }
         });
     }
@@ -1230,12 +1223,7 @@ fn elm(m: &mut Mesh, p: V) {
             m.bx(pt(p + V(x, z), 0.52), [0.16, 1.04, 0.16], DARK);
         }
     }
-    let look = Look {
-        cut: true,
-        ..Look::of(0xffffff)
-    };
-    let f = EAST.rot(p.0 + p.1);
-    m.model(Model::TREE, Pose::stand(p, 0., f).grow(2.), look);
+    models::tree(m, p, 2.);
 }
 /// Picnic shelter: stone walls to the waist, posts and a shingled roof.
 fn shelter(m: &mut Mesh, p: V, w: f32, d: f32) {
@@ -1509,8 +1497,8 @@ fn terrace(m: &mut Mesh, p: V, w: f32, d: f32) {
                 -w / 2. + 0.25 + j as f32 / 2.6,
                 z + 0.12 * (j % 2) as f32 - 0.06,
             );
-            m.drum(q, y, 0.14, 0.2, LEAF, 5);
-            m.drum(q, y + 0.14, 0.08, 0.14, PETALS[(i + j as usize / 3) % 6], 6);
+            models::rosette(m, q, y, 0.16, 0.24);
+            models::bloom(m, q, y + 0.14, 0.15, PETALS[(i + j as usize / 3) % 6]);
         }
     }
 }
@@ -2120,8 +2108,8 @@ fn steps(m: &mut Mesh, p: V, w: f32, h: f32, d: f32) {
         let q = p + V(s * (w / 2. - 0.3), e * (d / 2. - 0.3));
         m.rigid(pt(q, h), |m| {
             m.drum(q, h, 0.34, 0.24, 0xb5573a, 9);
-            m.drum(q, h + 0.34, 0.2, 0.3, LEAF, 7);
-            m.drum(q, h + 0.5, 0.12, 0.2, 0xe8486a, 7);
+            models::rosette(m, q, h + 0.34, 0.21, 0.31);
+            models::bloom(m, q, h + 0.52, 0.21, 0xe8486a);
         });
     }
 }

@@ -662,7 +662,7 @@ fn gate(m: &mut Mesh, p: V, r: V) {
 /// Climbing roses over a timber frame.
 fn trellis(m: &mut Mesh, p: V, r: V) {
     let n = (r.1 * 2. / 1.1) as i32;
-    m.bx(pt(p, 1.), [r.0 * 2. - 0.5, 2., r.1 * 2. - 0.3], HEDGE);
+    models::hedge(m, p, 0., r.0 * 2. - 0.5, 2., r.1 * 2. - 0.3, HEDGE);
     for i in 0..=n {
         let z = (i as f32 / n as f32 * 2. - 1.) * (r.1 - 0.08);
         for x in [-r.0 + 0.08, r.0 - 0.08] {
