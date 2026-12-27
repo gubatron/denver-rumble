@@ -11,6 +11,7 @@ pub(super) const ARENA: Arena = Arena {
     signs: &[
         (0., -20.5, 4., 13., 0xffb45c),
         (-18., -18.5, 3., 9., 0xffc078),
+        (-30.6, -22.4, 3.1, 8., 0xffa45c),
         (18., -18.5, 3., 9., 0xffc078),
         (-14., 5.2, 2.8, 8., 0xffb768),
         (14., 5.2, 2.8, 8., 0xffb768),
@@ -1021,6 +1022,225 @@ pub(super) fn wild_gear(m: &mut Mesh, w: f32, d: f32) {
     tent(m);
 }
 
+const SOOT: u32 = 0x17191c;
+const PIPE: V = V(-4.16, 1.94);
+
+/// The firebox sits lower than the cook chamber. The far end draws the smoke.
+fn smoker(m: &mut Mesh) {
+    let mut metal = m.coat();
+    let m = &mut metal;
+    for x in [-3.35, -1.16] {
+        for z in [1.53, 2.35] {
+            m.bx([x, 0.65, z], [0.1, 1.08, 0.1], SOOT);
+        }
+        disc(m, [x, 0.36, 2.44], 0.28, SOOT, 12);
+        disc(m, [x, 0.36, 2.45], 0.1, STEEL, 9);
+    }
+    m.bx([-2.25, 0.51, 1.94], [2.5, 0.08, 0.9], IRON);
+    for (a, b, y, r) in [(-3.74, -0.81, 1.37, 0.61), (-0.91, -0.06, 0.84, 0.4)] {
+        tube(m, [b, y, 1.94], [a, y, 1.94], r, r, SOOT, 16);
+        for x in [a + 0.06, b - 0.06] {
+            tube(
+                m,
+                [x, y, 1.94],
+                [x + 0.068, y, 1.94],
+                r + 0.025,
+                r + 0.025,
+                0x453b36,
+                16,
+            );
+        }
+    }
+    for x in [-2.85, -1.68] {
+        for dx in [-0.48, 0.48] {
+            rod(m, [x + dx, 1.39, 2.56], [x + dx, 1.82, 2.37], 0.022, IRON);
+            rod(m, [x + dx, 1.82, 2.37], [x + dx, 1.97, 2.07], 0.022, IRON);
+        }
+        m.bx([x, 1.41, 2.61], [0.68, 0.07, 0.13], PINE);
+        disc(m, [x, 1.74, 2.47], 0.106, CREAM, 10);
+        rod(m, [x, 1.74, 2.49], [x + 0.034, 1.81, 2.49], 0.015, INK);
+    }
+    m.bx([-2.25, 1.13, 2.72], [2.99, 0.08, 0.48], 0x332c28);
+    for i in 0..4 {
+        panel(
+            m,
+            [-0.72 + i as f32 * 0.14, 0.84, 2.36],
+            0.056,
+            0.16,
+            0xff8531,
+        );
+    }
+    tube(m, [-3.68, 1.61, 1.94], pt(PIPE, 1.61), 0.16, 0.16, SOOT, 10);
+    m.drum(PIPE, 1.55, 1.8, 0.142, SOOT, 12);
+    for y in [1.98, 3.26] {
+        m.drum(PIPE, y, 0.095, 0.18, 0x4c3e34, 12);
+    }
+    m.drum(PIPE, 3.36, 0.01, 0.126, 0x090807, 10);
+}
+/// End grain, bark and the pale faces of fresh splits.
+fn firewood(m: &mut Mesh) {
+    for i in 0..4 {
+        for j in 0..5 - i {
+            let x = -3.78 + (j as f32 + i as f32 * 0.5) * 0.31;
+            let y = 0.25 + i as f32 * 0.255;
+            let z = 3.48 - 0.045 * ((i * 5 + j) % 3) as f32;
+            tube(m, [x, y, 2.89], [x, y, z], 0.154, 0.155, 0x603e26, 6);
+            disc(m, [x, y, z + 0.01], 0.132, [PINE, OAK, 0xbb8851][j % 3], 6);
+            m.tri(
+                [x, y, z + 0.02],
+                [x + 0.13, y, z + 0.02],
+                [x + 0.06, y + 0.11, z + 0.02],
+                CREAM,
+                1.,
+            );
+        }
+    }
+}
+fn picnic(m: &mut Mesh, q: V) {
+    for s in [-1., 1.] {
+        let x = s * 0.77;
+        for t in [-1., 1.] {
+            rod(
+                m,
+                pt(q + V(x, t * 0.55), 0.11),
+                pt(q + V(x, -t * 0.24), 0.86),
+                0.062,
+                0x603e26,
+            );
+        }
+        m.bx(pt(q + V(x, 0.), 0.43), [0.11, 0.12, 1.49], IRON);
+        m.bx(pt(q + V(0., s * 0.67), 0.53), [2.3, 0.1, 0.29], OAK);
+    }
+    for i in -1..=1 {
+        m.bx(
+            pt(q + V(0., i as f32 * 0.26), 0.87),
+            [2.34, 0.1, 0.25],
+            PINE,
+        );
+    }
+    for x in [-0.59, 0.45] {
+        let p = q + V(x, 0.);
+        m.oriented(pt(p, 0.94), [0.69, 0.02, 0.52], 0xe5a58b, V(0.99, x * 0.31));
+        for j in -1..=1 {
+            m.bx(
+                pt(p + V(j as f32 * 0.12, 0.), 0.99),
+                [0.1, 0.08, 0.31],
+                0x673425,
+            );
+        }
+    }
+    m.drum(q, 0.92, 0.27, 0.07, 0x992317, 7);
+    m.drum(q, 1.19, 0.08, 0.033, CREAM, 6);
+}
+fn longhorn(m: &mut Mesh) {
+    let ivory = 0xf1d29a;
+    for s in [-1., 1.] {
+        let p = |x, y| [s * x, y, 0.19];
+        tube(m, p(0.22, 5.85), p(1.14, 5.76), 0.21, 0.135, ivory, 8);
+        tube(m, p(1.14, 5.76), p(1.74, 6.01), 0.136, 0.087, ivory, 8);
+        tube(m, p(1.74, 6.01), p(2.02, 6.49), 0.09, 0.004, ivory, 8);
+        dot(m, p(0.43, 5.57), [0.21, 0.21, 0.19], ivory);
+        dot(m, [s * 0.43, 5.58, 0.34], [0.141, 0.132, 0.11], INK);
+        dot(m, [s * 0.126, 5.11, 0.39], [0.066, 0.12, 0.069], INK);
+    }
+    tube(m, [0., 5., 0.18], [0., 5.87, 0.18], 0.2, 0.48, ivory, 8);
+    dot(m, [0., 5.87, 0.18], [0.5, 0.27, 0.46], ivory);
+}
+
+pub(super) const PIT_DEPTH: f32 = 3.65;
+const BBQ: V = V(-28.2, -23.4 - PIT_DEPTH);
+pub(super) fn barbecue(m: &mut Mesh, w: f32, d: f32) {
+    storefront(m, w, d, 0x975645, SOOT);
+    for i in 0..9 {
+        m.bx(
+            [0., 0.09, APRON + 0.09 + i as f32 * 0.188],
+            [w, 0.04, 0.177],
+            [0x603e26, 0x6a4e39][i % 2],
+        );
+    }
+    // Weathered corrugated fascia and a return along the west wall.
+    let mut metal = m.coat();
+    // Fold one sheet instead of closing every rib with hidden faces.
+    for (n, side) in [(60, false), (24, true)] {
+        let step = if side { 0.21 } else { w / n as f32 };
+        for i in 0..n {
+            let c = [0x83402d, 0x674337, 0x764633, 0x915239, 0x663b2b][i % 5];
+            let p = |u: f32, y: f32| {
+                let x = (i as f32 + u) * step;
+                let relief = if u == 0.5 { 0.084 } else { 0.022 };
+                if side {
+                    [-w / 2. - relief, y, -x]
+                } else {
+                    [x - w / 2., y, 0.13 + relief]
+                }
+            };
+            for (a, b) in [(0., 0.5), (0.5, 1.)] {
+                metal.quad([p(a, 2.95), p(b, 2.95), p(b, 4.37), p(a, 4.37)], c, 1.);
+            }
+            if !side && i % 3 == 0 {
+                let h = 0.12 + 0.063 * (i % 7) as f32;
+                metal.tri(
+                    plus(p(0.5, 4.35), [0., 0., 0.01]),
+                    plus(p(1., 4.35), [0., 0., 0.01]),
+                    plus(p(0.5, 4.35 - h), [0., 0., 0.01]),
+                    0xa8582e,
+                    1.,
+                );
+            }
+        }
+    }
+    drop(metal);
+    m.bx([0., 3.67, 0.29], [8.13, 1.29, 0.17], 0x23191a);
+    lettering(
+        m,
+        [0., 3.67, 0.4],
+        V(1., 0.),
+        "TOAST OAK BBQ",
+        0.097,
+        0xff5028,
+    );
+    for s in [-1., 1.] {
+        panel(m, [0., 3.67 + s * 0.581, 0.4], 7.97, 0.046, 0xff8531);
+        panel(m, [s * 3.97, 3.67, 0.4], 0.043, 1.17, 0xff8531);
+        for i in 0..4 {
+            m.bx(
+                [s * (1.3 + i as f32 * 0.57), 1.46, 0.16],
+                [0.053, 1.83, 0.06],
+                SOOT,
+            );
+        }
+    }
+    longhorn(m);
+    smoker(m);
+    firewood(m);
+    for x in [-3.95, -2.29] {
+        m.bx([x, 0.59, 3.23], [0.064, 0.98, 0.071], IRON);
+    }
+    picnic(m, V(2.37, 1.09));
+    picnic(m, V(2.37, 2.81));
+}
+/// The arena pass draws opaque triangles. Thin the ribbons at both ends.
+pub(super) fn chimney(m: &mut Mesh, q: V, t: f32) {
+    for j in 0..3 {
+        let phase = j as f32 / 3.;
+        let age = (t * 0.31 + phase).fract();
+        let at = |i: usize, s: f32| {
+            let v = i as f32 / 7.;
+            let h = age + v * 0.46;
+            let width = (PI * v).sin() * (0.16 + 0.32 * h) * (1. - age) * (age * 12.).min(1.);
+            let x = -1.48 * h + 0.34 * h * (h * 9. - t * 2.).sin() + s * width;
+            pt(q + PIPE + V(x, phase * 0.08 + h * 0.14), 3.36 + h * 2.44)
+        };
+        for i in 0..7 {
+            m.quad(
+                [at(i, -1.), at(i, 1.), at(i + 1, 1.), at(i + 1, -1.)],
+                0xe3d8ce,
+                0.99 - i as f32 * 0.019,
+            );
+        }
+    }
+}
+
 /// One-storey shop with its front at `z`.
 pub(super) fn low_shop(m: &mut Mesh, x: f32, z: f32, [w, d]: [f32; 2], c: [u32; 2], name: &str) {
     let h = 4.4;
@@ -1030,14 +1250,10 @@ pub(super) fn low_shop(m: &mut Mesh, x: f32, z: f32, [w, d]: [f32; 2], c: [u32; 
     m.bx([x, 3.6, z + 0.12], [w - 0.6, 0.8, 0.2], IRON);
     lettering(m, [x, 3.6, z + 0.28], V(1., 0.), name, 0.09, 0xffd9a0);
 }
-/// Coffee and gelato, set back behind their patios.
+/// East patio, just beyond the playable sidewalk.
 pub(super) fn cafe(m: &mut Mesh, x: f32) {
     let z = -27.2;
-    if x < 0. {
-        low_shop(m, x, z, [11., 10.], [0x3f7f86, CREAM], "COFFEE");
-    } else {
-        low_shop(m, x, z, [11., 10.], [0xe2a23f, MAROON], "GELATO");
-    }
+    low_shop(m, x, z, [11., 10.], [0xe2a23f, MAROON], "GELATO");
     flat(m, [x - 5.4, x + 5.4], [z, -23.4], 0.012, 0xb88d72);
     // Patio behind the line: railing, tables and umbrellas.
     for i in 0..=8 {
@@ -1996,10 +2212,11 @@ pub(super) fn yard_lights(m: &mut Mesh, a: V, b: V, cross: bool) {
     }
 }
 pub(super) fn around(m: &mut Mesh) {
+    cafe(m, 28.2);
+    moved(m, BBQ, false, |m| barbecue(m, 11., 10.));
     auditorium(m, 18.);
     theater(m);
     for s in [-1., 1.] {
-        cafe(m, s * 28.2);
         flats(m, s * 40.4);
         // Narrow courts between the theater and its neighbors.
         for i in 0..3 {
@@ -2142,6 +2359,7 @@ pub(super) fn chasers(m: &mut Mesh, t: f32) {
     }
 }
 fn live(m: &mut Mesh, lights: &mut Vec<Light>, t: f32) {
+    chimney(m, BBQ, t);
     tail(m, CAT, t);
     chasers(m, t);
     for (q, late) in [(V(-22.9, -23.9), 0.), (V(33.9, -23.9), 2.)] {
@@ -2163,7 +2381,12 @@ fn tennyson_budget() {
         let m = super::build(s.level, scene, &s.plan().0, hill);
         let mut live = Mesh::default();
         (scene.live)(&mut live, &mut vec![], 1.);
-        let baseline = if hill { 498_540 } else { 217_680 };
+        let (baseline, animated) = if hill {
+            (498_540, 4002)
+        } else {
+            (217_680, 3660)
+        };
+        assert!(live.0.len() / 6 <= animated * 5 / 4);
         assert!(m.0.len() / 6 <= baseline * 5 / 4);
         println!("{hill}: static {} live {}", m.0.len() / 6, live.0.len() / 6);
     }

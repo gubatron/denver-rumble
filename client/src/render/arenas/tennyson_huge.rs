@@ -7,6 +7,7 @@ pub(super) const SCENE: Scene = Scene {
     signs: &[
         (0., -17.5, 4., 13., 0xffb45c),
         (-19.5, -18.3, 3., 9., 0xffc078),
+        (-33.4, -22., 3.1, 8., 0xffa45c),
         (19.5, -18.3, 3., 9., 0xffc078),
         (-14., 8.2, 2.8, 8., 0xffb768),
         (14., 8.2, 2.8, 8., 0xffb768),
@@ -28,6 +29,7 @@ pub(super) const SCENE: Scene = Scene {
 const WALK: u32 = 0x7f786e;
 const LAWN: u32 = 0x77aa52;
 const SOIL: u32 = 0x6b4b36;
+const HUGE_BBQ: V = V(-31., -23. - PIT_DEPTH);
 const HUGE_CAT: V = V(-19.5, -20. - APRON);
 /// The street grid is the small arena's, three units further south.
 const SHIFT: V = V(0., 3.);
@@ -826,6 +828,14 @@ fn build(m: &mut Mesh, layout: &[Cover]) {
             25 if r.0 > 3.5 => glasshouse(m, p, r),
             25 if r.0 > 3. => food_truck(m, p, r),
             25 => art_tent(m, p, r, i),
+            26 if p.0 == HUGE_BBQ.0 && p.1 < 0. => {
+                let inset = V(0., PIT_DEPTH / 2.);
+                see_through(m, p - inset, r - inset, HUGE_BBQ.1, |m| {
+                    moved(m, HUGE_BBQ, false, |m| {
+                        barbecue(m, 2. * r.0, 2. * r.1 - PIT_DEPTH)
+                    })
+                });
+            }
             27 if p.1 < 0. => {
                 let glass = V(p.0, p.1 + r.1 - APRON);
                 let inset = V(0., APRON / 2.);
@@ -860,6 +870,7 @@ fn stage_house(m: &mut Mesh, p: V, r: V) {
     m.bx(pt(p + V(-3., 0.4), 3.15), [2.4, 0.08, 1.2], GLASS);
 }
 fn live(m: &mut Mesh, lights: &mut Vec<Light>, t: f32) {
+    chimney(m, HUGE_BBQ, t);
     tail(m, HUGE_CAT, t);
     moved(m, SHIFT, false, |m| chasers(m, t));
     for (q, late) in [
@@ -879,8 +890,7 @@ fn building(m: &mut Mesh, p: V, r: V, k: u8, i: usize) {
     match k {
         26 if r.0 > 4. => {
             let (c, name) = match (west, north) {
-                (true, true) => ([0x3f7f86, CREAM], "COFFEE"),
-                (false, true) => ([0xe2a23f, MAROON], "GELATO"),
+                (_, true) => ([0xe2a23f, MAROON], "GELATO"),
                 (true, false) => ([0xa85440, CREAM], "PIZZA"),
                 (false, false) => ([0x5b6f8c, CREAM], "VINTAGE"),
             };
