@@ -976,8 +976,8 @@ impl Render {
         );
     }
     /// Sculpts a little ahead, while there is nothing better to do.
-    pub fn rehearse(&mut self) {
-        self.gpu.rehearse();
+    pub fn rehearse(&mut self, seconds: f32) {
+        self.gpu.rehearse(seconds);
     }
     #[cfg(feature = "atelier")]
     pub fn resculpt(&mut self, src: &str) {

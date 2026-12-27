@@ -1,4 +1,5 @@
 use super::*;
+use crate::now;
 use clay::Atelier;
 use models::Instance;
 use std::collections::HashMap;
@@ -276,37 +277,69 @@ impl Crowd {
         }
     }
 }
-/// The sculpted parts, made when somebody first wears them.
+/// The sculpted parts. Work on them is spread over many frames, a few milliseconds
+/// in each, because a head takes longer than a frame lasts.
 struct Cast {
     atelier: Atelier,
     parts: Vec<Option<(WebGlBuffer, i32)>>,
+    /// What is on the workbench, and its number.
+    work: Option<(usize, clay::Work)>,
+    /// The close-up part that somebody is waiting for.
+    wanted: Option<usize>,
 }
+/// Parts for the arena come first, then those for close-ups.
+const FINE: usize = heroes::CLAYS / 2;
 impl Cast {
     fn new() -> Self {
         Self {
             atelier: Atelier::new(heroes::CLAY),
             parts: vec![None; heroes::CLAYS],
+            work: None,
+            wanted: None,
         }
     }
-    fn sculpt(&mut self, g: &Gl, n: usize) {
-        let (hero, part, detail) = heroes::unclay(n);
-        #[cfg(feature = "atelier")]
-        let start = js_sys::Date::now();
-        let mesh = self.atelier.part(hero, part, detail);
-        #[cfg(feature = "atelier")]
-        web_sys::console::log_1(
-            &format!("{hero} {part} x{detail} {} ms", js_sys::Date::now() - start).into(),
-        );
-        let buffer = g.create_buffer().unwrap();
-        g.bind_buffer(Gl::ARRAY_BUFFER, Some(&buffer));
-        g.buffer_data_with_u8_array(Gl::ARRAY_BUFFER, &mesh, Gl::STATIC_DRAW);
-        self.parts[n] = Some((buffer, mesh.len() as i32 / VERTEX));
+    fn begin(&mut self, n: usize) {
+        if self.work.as_ref().is_none_or(|w| w.0 != n) {
+            let (hero, part, detail) = heroes::unclay(n);
+            self.work = Some((n, self.atelier.begin(hero, part, detail)));
+        }
     }
-    /// Makes whatever these figures wear for the first time. The close-up version
-    /// comes one part at a time, and the other stands in for what is missing.
+    /// One slice of the part on the workbench. False when there is none.
+    fn step(&mut self, g: &Gl) -> bool {
+        let Some((n, work)) = &mut self.work else {
+            return false;
+        };
+        if let Some(mesh) = work.step() {
+            let buffer = g.create_buffer().unwrap();
+            g.bind_buffer(Gl::ARRAY_BUFFER, Some(&buffer));
+            g.buffer_data_with_u8_array(Gl::ARRAY_BUFFER, &mesh, Gl::STATIC_DRAW);
+            self.parts[*n] = Some((buffer, mesh.len() as i32 / VERTEX));
+            self.work = None;
+        }
+        true
+    }
+    /// Works for this many seconds on what is needed next.
+    fn rehearse(&mut self, g: &Gl, seconds: f32) {
+        let end = now() + seconds;
+        while now() < end {
+            if self.work.is_none() {
+                // Everything for the arena first. The finer ones wait until somebody looks.
+                let next = (0..FINE).find(|&n| self.parts[n].is_none());
+                let Some(n) = next.or(self.wanted.take()) else {
+                    if arenas::airport::rehearse() || stages::airport::rehearse() {
+                        continue;
+                    }
+                    return;
+                };
+                self.begin(n);
+            }
+            self.step(g);
+        }
+    }
+    /// Makes sure that these figures can be drawn. A part for the arena that is still
+    /// missing has to be finished now. For a close-up one, the other stands in.
     fn ready(&mut self, g: &Gl, instances: &mut [Instance]) {
-        const FINE: usize = heroes::CLAYS / 2;
-        let mut patient = true;
+        self.wanted = None;
         let mut wearer = None;
         for i in instances.iter_mut().filter(|i| i.clay > 0) {
             let mut n = i.clay as usize - 1;
@@ -314,14 +347,15 @@ impl Cast {
             if n >= FINE && heroes::unclay(n).1 == 0 {
                 wearer = Some(heroes::unclay(n).0);
             }
-            if self.parts[n].is_none() && (n < FINE || std::mem::take(&mut patient)) {
-                self.sculpt(g, n);
-            }
-            if self.parts[n].is_none() {
+            if n >= FINE && self.parts[n].is_none() {
+                self.wanted.get_or_insert(n);
                 n -= FINE;
                 i.clay = n as u16 + 1;
-                if self.parts[n].is_none() {
-                    self.sculpt(g, n);
+            }
+            if self.parts[n].is_none() {
+                self.begin(n);
+                while self.parts[n].is_none() {
+                    self.step(g);
                 }
             }
         }
@@ -504,12 +538,9 @@ impl Gpu {
             g,
         }
     }
-    /// Sculpts one part that nobody has worn yet.
-    pub fn rehearse(&mut self) {
-        // The finer ones wait until somebody looks.
-        if let Some(n) = (0..heroes::CLAYS / 2).find(|&n| self.cast.parts[n].is_none()) {
-            self.cast.sculpt(&self.g, n);
-        }
+    /// Sculpts for this many seconds, so that nobody has to wait for it later.
+    pub fn rehearse(&mut self, seconds: f32) {
+        self.cast.rehearse(&self.g, seconds);
     }
     #[cfg(feature = "atelier")]
     pub fn resculpt(&mut self, src: &str) {

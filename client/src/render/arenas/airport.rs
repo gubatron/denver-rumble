@@ -137,27 +137,49 @@ const MUSCLES: &[Muscle] = &[
 ];
 /// Distance to the hide, negative inside.
 fn hide(p: Pt) -> f32 {
+    stretch(p, MUSCLES)
+}
+/// Distance to a single muscle.
+fn sinew(p: Pt, &(a, b, ra, rb, _): &Muscle) -> f32 {
+    let (ab, ap) = (less(b, a), less(p, a));
+    let t = (dot3(ap, ab) / dot3(ab, ab)).clamp(0., 1.);
+    let q = less(ap, ab.map(|v| v * t));
+    dot3(q, q).sqrt() - (ra + (rb - ra) * t)
+}
+/// Distance to the hide over these muscles only.
+fn stretch<'a>(p: Pt, muscles: impl IntoIterator<Item = &'a Muscle>) -> f32 {
     let mut d = 9f32;
-    for &(a, b, ra, rb, k) in MUSCLES {
-        let (ab, ap) = (less(b, a), less(p, a));
-        let t = (dot3(ap, ab) / dot3(ab, ab)).clamp(0., 1.);
-        let q = less(ap, ab.map(|v| v * t));
-        let e = dot3(q, q).sqrt() - (ra + (rb - ra) * t);
+    for muscle in muscles {
+        let (e, k) = (sinew(p, muscle), muscle.4);
         let h = (k - (d - e).abs()).max(0.) / k;
         d = d.min(e) - h * h * k * 0.25;
     }
     d
 }
-fn outward(p: Pt) -> Pt {
-    let e = 0.02;
-    let g: Pt = std::array::from_fn(|i| {
-        let (mut a, mut b) = (p, p);
-        a[i] += e;
-        b[i] -= e;
-        hide(a) - hide(b)
-    });
-    let l = dot3(g, g).sqrt().max(1e-5);
-    g.map(|v| v / l)
+/// Distance to the hide over these muscles, and which way is out.
+fn slope(p: Pt, muscles: &[Muscle]) -> (f32, Pt) {
+    let (mut d, mut n) = (9f32, [0.; 3]);
+    for &(a, b, ra, rb, k) in muscles {
+        let (ab, ap) = (less(b, a), less(p, a));
+        let long = 1. / dot3(ab, ab);
+        let t = dot3(ap, ab) * long;
+        let on = t.clamp(0., 1.);
+        let q = less(ap, ab.map(|v| v * on));
+        let l = dot3(q, q).sqrt();
+        let e = l - (ra + (rb - ra) * on);
+        if e >= d + k {
+            continue;
+        }
+        // A tapering muscle leans towards its thin end.
+        let lean = if t == on { (rb - ra) * long } else { 0. };
+        let g: Pt = std::array::from_fn(|i| q[i] / l.max(1e-6) - ab[i] * lean);
+        let h = (k - (d - e).abs()).max(0.) / k;
+        let part = if d < e { h * 0.5 } else { 1. - h * 0.5 };
+        n = mix(n, g, part);
+        d = d.min(e) - h * h * k * 0.25;
+    }
+    let l = dot3(n, n).sqrt().max(1e-5);
+    (d, n.map(|v| v / l))
 }
 /// Where a line from the side meets the hide.
 fn touch(x: f32, y: f32, side: f32) -> Option<Pt> {
@@ -184,57 +206,127 @@ fn mount(q: V, y: f32, f: V, p: Pt) -> Pt {
         y + p[1] * GRAND,
     )
 }
-/// Skin the muscles with one quad for every grid edge that crosses the surface.
-fn skin(m: &mut Mesh, at: &dyn Fn(Pt) -> Pt) {
-    const STEP: f32 = 0.105;
-    const N: [usize; 3] = [66, 97, 32];
-    let corner = |i: usize, j: usize, k: usize| {
-        [
-            -2.3 + i as f32 * STEP,
-            0.15 + j as f32 * STEP,
-            -1.68 + k as f32 * STEP,
-        ]
-    };
-    let id = |i: usize, j: usize, k: usize| (i * N[1] + j) * N[2] + k;
-    let mut field = vec![0.; N[0] * N[1] * N[2]];
-    for i in 0..N[0] {
-        for j in 0..N[1] {
-            for k in 0..N[2] {
-                field[id(i, j, k)] = hide(corner(i, j, k));
+const STEP: f32 = 0.105;
+const N: [usize; 3] = [66, 97, 32];
+/// Cells along each side of a block that shares one list of muscles.
+const B: usize = 4;
+fn corner(i: usize, j: usize, k: usize) -> Pt {
+    [
+        -2.3 + i as f32 * STEP,
+        0.15 + j as f32 * STEP,
+        -1.68 + k as f32 * STEP,
+    ]
+}
+fn id(i: usize, j: usize, k: usize) -> usize {
+    (i * N[1] + j) * N[2] + k
+}
+fn block(i: usize, j: usize, k: usize) -> usize {
+    id(i / B * B, j / B * B, k / B * B) / B
+}
+/// The skin over the muscles, one quad for every grid edge that crosses the surface.
+/// It takes longer than a frame lasts, so it is made slice by slice before anyone
+/// gets to the airport.
+#[derive(Default)]
+struct Skin {
+    done: usize,
+    field: Vec<f32>,
+    /// Each block of cells only looks at the muscles that can reach it. The hide is
+    /// where it would be with all of them.
+    near: Vec<Vec<Muscle>>,
+    points: Vec<Option<Pt>>,
+    /// Corners and shade.
+    quads: Vec<([Pt; 4], f32)>,
+}
+thread_local! {
+    static SKIN: std::cell::RefCell<Skin> = std::cell::RefCell::default();
+}
+/// One slice of the horse. False when it is finished.
+pub(in crate::render) fn rehearse() -> bool {
+    SKIN.with_borrow_mut(Skin::step)
+}
+impl Skin {
+    fn step(&mut self) -> bool {
+        let n = self.done;
+        let blocks = N[0].div_ceil(B);
+        if n == 0 {
+            self.field = vec![1.; N[0] * N[1] * N[2]];
+            self.near = vec![vec![]; self.field.len().div_ceil(B)];
+            self.points = vec![None; self.field.len()];
+        }
+        if n < blocks {
+            self.measure(n * B);
+        } else if n < blocks + N[0] - 1 {
+            self.settle(n - blocks);
+        } else if n < blocks + 2 * N[0] - 3 {
+            self.join(n + 2 - blocks - N[0]);
+        } else {
+            (self.field, self.near, self.points) = Default::default();
+            return false;
+        }
+        self.done += 1;
+        true
+    }
+    fn measure(&mut self, bi: usize) {
+        let reach = 1.35 * (B as f32 * 0.87 * STEP + 0.12);
+        for bj in (0..N[1]).step_by(B) {
+            for bk in (0..N[2]).step_by(B) {
+                let mid = corner(bi, bj, bk).map(|v| v + B as f32 * 0.5 * STEP);
+                let least = MUSCLES.iter().map(|m| sinew(mid, m)).fold(9., f32::min);
+                if least > reach + 0.2 {
+                    continue;
+                }
+                let list: Vec<_> = MUSCLES
+                    .iter()
+                    .filter(|m| sinew(mid, m) < least + 2. * reach + m.4)
+                    .copied()
+                    .collect();
+                for i in bi..(bi + B).min(N[0]) {
+                    for j in bj..(bj + B).min(N[1]) {
+                        for k in bk..(bk + B).min(N[2]) {
+                            // Deep inside only the sign counts.
+                            self.field[id(i, j, k)] = if least < -reach {
+                                -1.
+                            } else {
+                                stretch(corner(i, j, k), &list)
+                            };
+                        }
+                    }
+                }
+                self.near[block(bi, bj, bk)] = list;
             }
         }
     }
-    // One point per cell the surface passes through, pulled onto the surface.
-    let mut points = vec![None; field.len()];
-    for i in 0..N[0] - 1 {
+    /// One point per cell the surface passes through, pulled onto the surface.
+    fn settle(&mut self, i: usize) {
         for j in 0..N[1] - 1 {
             for k in 0..N[2] - 1 {
                 let inside = (0..8)
-                    .filter(|b| field[id(i + (b & 1), j + (b >> 1 & 1), k + (b >> 2))] < 0.)
+                    .filter(|b| self.field[id(i + (b & 1), j + (b >> 1 & 1), k + (b >> 2))] < 0.)
                     .count();
                 if inside == 0 || inside == 8 {
                     continue;
                 }
                 let mut p = corner(i, j, k).map(|v| v + STEP / 2.);
                 for _ in 0..2 {
-                    let (d, n) = (hide(p), outward(p));
+                    let (d, n) = slope(p, &self.near[block(i, j, k)]);
                     p = std::array::from_fn(|a| p[a] - n[a] * d);
                 }
-                points[id(i, j, k)] = Some(p);
+                self.points[id(i, j, k)] = Some(p);
             }
         }
     }
-    let axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-    for i in 1..N[0] - 1 {
+    fn join(&mut self, i: usize) {
+        let axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
         for j in 1..N[1] - 1 {
             for k in 1..N[2] - 1 {
                 for a in 0..3 {
                     let [d, u, v] = [axes[a], axes[(a + 1) % 3], axes[(a + 2) % 3]];
-                    if (field[id(i, j, k)] < 0.) == (field[id(i + d[0], j + d[1], k + d[2])] < 0.) {
+                    let beyond = self.field[id(i + d[0], j + d[1], k + d[2])];
+                    if (self.field[id(i, j, k)] < 0.) == (beyond < 0.) {
                         continue;
                     }
                     let cell = |s: usize, t: usize| {
-                        points[id(
+                        self.points[id(
                             i - s * u[0] - t * v[0],
                             j - s * u[1] - t * v[1],
                             k - s * u[2] - t * v[2],
@@ -246,16 +338,24 @@ fn skin(m: &mut Mesh, at: &dyn Fn(Pt) -> Pt) {
                         continue;
                     };
                     let mid = mix(a, c, 0.5);
-                    let n = outward(mid);
+                    let (_, n) = slope(mid, &self.near[block(i, j, k)]);
                     // Dark airbrushing where muscles meet, brighter on their crowns.
                     let open = hide(std::array::from_fn(|i| mid[i] + n[i] * 0.34)) / 0.34;
                     let low = (mid[1] / 2.2).clamp(0.55, 1.);
                     let s = (0.22 + 0.9 * open.clamp(0., 1.)) * (0.6 + 0.4 * low);
-                    m.quad([a, b, c, e].map(at), 0x2456dc, s);
+                    self.quads.push(([a, b, c, e], s));
                 }
             }
         }
     }
+}
+fn skin(m: &mut Mesh, at: &dyn Fn(Pt) -> Pt) {
+    SKIN.with_borrow_mut(|skin| {
+        while skin.step() {}
+        for &(q, s) in &skin.quads {
+            m.quad(q.map(at), 0x2456dc, s);
+        }
+    });
 }
 /// Smooth tapered strand through points.
 fn strand(m: &mut Mesh, p: &[Pt], r: f32, k: u32, n: usize) {

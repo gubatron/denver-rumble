@@ -199,32 +199,52 @@ impl Piece {
         }
         c
     }
-    /// Appends triangles. More `detail` means smaller ones.
-    fn mesh(&self, detail: f32, out: &mut Vec<u8>) {
-        const B: usize = 4;
-        let cell = self.cell / detail;
+    /// The piece as it can be shown with cells of this size.
+    fn suited(&self, cell: f32) -> Self {
+        let mut p = self.clone();
         // Grooves that are finer than the mesh would only make it lumpy.
-        if self.combs.iter().any(|c| c.1 * cell > 1.6) {
-            let mut plain = self.clone();
-            plain.combs.retain(|c| c.1 * cell <= 1.6);
-            return plain.mesh(detail, out);
-        }
+        p.combs.retain(|c| c.1 * cell <= 1.6);
         // Nothing may be thinner than the mesh, or it falls to pieces.
         let least = cell * 0.62;
-        if self
-            .shapes
-            .iter()
-            .any(|s| s.op == Op::Add && s.thin() < least * 0.999)
-        {
-            let mut thick = self.clone();
-            for s in thick.shapes.iter_mut().filter(|s| s.op == Op::Add) {
+        for s in p.shapes.iter_mut().filter(|s| s.op == Op::Add) {
+            if s.thin() < least * 0.999 {
                 s.grow += (least - s.thin()).max(0.);
             }
-            return thick.mesh(detail, out);
         }
-        let deep: f32 = self.combs.iter().map(|c| c.2.abs()).sum();
+        p
+    }
+}
+/// Cells along each side of a block that shares one list of shapes.
+const B: usize = 4;
+/// Puts the vertices and triangles of one piece together, one layer at a time.
+struct Casting {
+    piece: Piece,
+    cell: f32,
+    deep: f32,
+    low: Pt,
+    blocks: [usize; 3],
+    n: [usize; 3],
+    field: Vec<f32>,
+    /// Which shapes matter in each block. Most of the space holds none.
+    lists: Vec<Vec<u16>>,
+    near: Vec<f32>,
+    index: HashMap<u32, u32>,
+    points: Vec<[u8; VERTEX]>,
+    spots: Vec<Pt>,
+    active: Vec<[usize; 3]>,
+    /// Layers finished so far, over all three stages.
+    done: usize,
+}
+/// Cells whose triangles are made in one go.
+const BATCH: usize = 2048;
+impl Casting {
+    /// More `detail` means smaller triangles. None if there is nothing to see.
+    fn new(piece: &Piece, detail: f32) -> Option<Self> {
+        let cell = piece.cell / detail;
+        let piece = piece.suited(cell);
+        let deep: f32 = piece.combs.iter().map(|c| c.2.abs()).sum();
         let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
-        for s in self.shapes.iter().filter(|s| s.op == Op::Add) {
+        for s in piece.shapes.iter().filter(|s| s.op == Op::Add) {
             // Long shapes get a snug box, so that thin hair does not fill space.
             let ends = match (s.form, s.turn) {
                 (Form::Cap(b, r1, r2), None) => {
@@ -240,128 +260,166 @@ impl Piece {
             }
         }
         if low[0] > high[0] {
-            return;
+            return None;
         }
         let low = low.map(|x| x - deep - cell * 1.5);
         let blocks: [usize; 3] = std::array::from_fn(|i| {
             ((high[i] + deep + cell * 1.5 - low[i]) / cell / B as f32).ceil() as usize
         });
         let n = blocks.map(|b| b * B);
-        let at = |x: usize, y: usize, z: usize| (z * n[1] + y) * n[0] + x;
-        let place =
-            |x: f32, y: f32, z: f32| [low[0] + x * cell, low[1] + y * cell, low[2] + z * cell];
-        let mut field = vec![1f32; n[0] * n[1] * n[2]];
-        // Which shapes matter in each block. Most of the space holds none.
-        let mut lists: Vec<Vec<u16>> = vec![vec![]; blocks[0] * blocks[1] * blocks[2]];
-        let block = |x: usize, y: usize, z: usize| (z / B * blocks[1] + y / B) * blocks[0] + x / B;
-        let r = (B as f32 * 0.5 + 1.) * cell * 1.74 * 1.35 + deep;
-        let mut near = vec![0f32; self.shapes.len()];
-        for bz in 0..blocks[2] {
-            for by in 0..blocks[1] {
-                for bx in 0..blocks[0] {
-                    let mid = |b: usize| (b * B) as f32 + (B - 1) as f32 * 0.5;
-                    let c = place(mid(bx), mid(by), mid(bz));
-                    let mut least = f32::MAX;
-                    for (s, d) in self.shapes.iter().zip(&mut near) {
-                        *d = s.far(c);
-                        if s.op == Op::Add {
-                            least = least.min(*d - s.soft * 0.25);
-                        }
-                    }
-                    if least > r {
-                        continue;
-                    }
-                    let list: Vec<u16> = (0..self.shapes.len())
-                        .filter(|&i| {
-                            let (s, d) = (&self.shapes[i], near[i]);
-                            match s.op {
-                                Op::Add => d < least + 2. * r + s.soft,
-                                Op::Cut => d < r + s.soft,
-                                Op::Keep => d > -r - s.soft,
-                            }
-                        })
-                        .map(|i| i as u16)
-                        .collect();
-                    for z in bz * B..bz * B + B {
-                        for y in by * B..by * B + B {
-                            for x in bx * B..bx * B + B {
-                                field[at(x, y, z)] =
-                                    self.field(place(x as f32, y as f32, z as f32), &list);
-                            }
-                        }
-                    }
-                    lists[block(bx * B, by * B, bz * B)] = list;
+        Some(Self {
+            near: vec![0.; piece.shapes.len()],
+            piece,
+            cell,
+            deep,
+            low,
+            blocks,
+            n,
+            field: vec![1.; n[0] * n[1] * n[2]],
+            lists: vec![vec![]; blocks[0] * blocks[1] * blocks[2]],
+            index: HashMap::new(),
+            points: vec![],
+            spots: vec![],
+            active: vec![],
+            done: 0,
+        })
+    }
+    fn at(&self, x: usize, y: usize, z: usize) -> usize {
+        (z * self.n[1] + y) * self.n[0] + x
+    }
+    fn place(&self, x: f32, y: f32, z: f32) -> Pt {
+        let (low, cell) = (self.low, self.cell);
+        [low[0] + x * cell, low[1] + y * cell, low[2] + z * cell]
+    }
+    fn block(&self, x: usize, y: usize, z: usize) -> usize {
+        (z / B * self.blocks[1] + y / B) * self.blocks[0] + x / B
+    }
+    /// One more slice of the work. True when the piece is finished.
+    fn step(&mut self, out: &mut Vec<u8>) -> bool {
+        // A layer of blocks is a lot of work, so take it row by row.
+        let rows = self.blocks[2] * self.blocks[1];
+        let layers = self.n[2] - 1;
+        let n = self.done;
+        self.done += 1;
+        if n < rows {
+            self.fill(n % self.blocks[1], n / self.blocks[1]);
+        } else if n < rows + layers {
+            self.settle(n - rows);
+        } else {
+            let from = (n - rows - layers) * BATCH;
+            self.join(from, out);
+            return from + BATCH >= self.active.len();
+        }
+        false
+    }
+    /// Measures the distance to the surface in one row of blocks.
+    fn fill(&mut self, by: usize, bz: usize) {
+        let r = (B as f32 * 0.5 + 1.) * self.cell * 1.74 * 1.35 + self.deep;
+        for bx in 0..self.blocks[0] {
+            let mid = |b: usize| (b * B) as f32 + (B - 1) as f32 * 0.5;
+            let c = self.place(mid(bx), mid(by), mid(bz));
+            let mut least = f32::MAX;
+            for (s, d) in self.piece.shapes.iter().zip(&mut self.near) {
+                *d = s.far(c);
+                if s.op == Op::Add {
+                    least = least.min(*d - s.soft * 0.25);
                 }
             }
-        }
-        // One vertex in every cell that the surface passes through.
-        let mut index = HashMap::<u32, u32>::new();
-        let mut points: Vec<[u8; VERTEX]> = vec![];
-        let mut spots: Vec<Pt> = vec![];
-        let mut active = vec![];
-        for z in 0..n[2] - 1 {
-            for y in 0..n[1] - 1 {
-                for x in 0..n[0] - 1 {
-                    let corner: [f32; 8] = std::array::from_fn(|i| {
-                        field[at(x + (i & 1), y + (i >> 1 & 1), z + (i >> 2))]
-                    });
-                    let inside = corner.iter().filter(|&&v| v < 0.).count();
-                    if inside == 0 || inside == 8 {
-                        continue;
+            if least > r {
+                continue;
+            }
+            let list: Vec<u16> = (0..self.near.len())
+                .filter(|&i| {
+                    let (s, d) = (&self.piece.shapes[i], self.near[i]);
+                    match s.op {
+                        Op::Add => d < least + 2. * r + s.soft,
+                        Op::Cut => d < r + s.soft,
+                        Op::Keep => d > -r - s.soft,
                     }
-                    let (mut sum, mut hits) = ([0f32; 3], 0.);
-                    for i in 0..8usize {
-                        for axis in 0..3 {
-                            let j = i | 1 << axis;
-                            if j == i || (corner[i] < 0.) == (corner[j] < 0.) {
-                                continue;
-                            }
-                            let mut q = [(i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2) as f32];
-                            q[axis] = corner[i] / (corner[i] - corner[j]);
-                            sum = add(sum, q, 1.);
-                            hits += 1.;
-                        }
+                })
+                .map(|i| i as u16)
+                .collect();
+            for z in bz * B..bz * B + B {
+                for y in by * B..by * B + B {
+                    for x in bx * B..bx * B + B {
+                        let at = self.at(x, y, z);
+                        let p = self.place(x as f32, y as f32, z as f32);
+                        self.field[at] = self.piece.field(p, &list);
                     }
-                    let mut p = place(
-                        x as f32 + sum[0] / hits,
-                        y as f32 + sum[1] / hits,
-                        z as f32 + sum[2] / hits,
-                    );
-                    let list = &lists[block(x, y, z)];
-                    // The slope from four samples, then a step onto the surface itself.
-                    let h = cell * 0.3;
-                    let mut slope = [0f32; 3];
-                    let mut mean = 0.;
-                    for k in [[1., -1., -1.], [-1., -1., 1.], [-1., 1., -1.], [1., 1., 1.]] {
-                        let v = self.field(add(p, k, h), list);
-                        slope = add(slope, k, v);
-                        mean += v * 0.25;
-                    }
-                    let steep = len(slope).max(1e-9);
-                    let normal = slope.map(|v| v / steep);
-                    let push = (mean / (steep / (4. * h)).max(0.3)).clamp(-cell * 0.5, cell * 0.5);
-                    p = add(p, normal, -push);
-                    let c = self.tint(p);
-                    let mut v = [0u8; VERTEX];
-                    for i in 0..3 {
-                        v[i * 4..i * 4 + 4].copy_from_slice(&p[i].to_le_bytes());
-                        v[12 + i] = (normal[i] * 127.).round() as i8 as u8;
-                        v[16 + i] = (c[i] * 255.).round().clamp(0., 255.) as u8;
-                    }
-                    v[19] = self.kind;
-                    index.insert(at(x, y, z) as u32, points.len() as u32);
-                    points.push(v);
-                    spots.push(p);
-                    active.push([x, y, z]);
                 }
             }
+            let at = self.block(bx * B, by * B, bz * B);
+            self.lists[at] = list;
         }
-        // A quad around every edge of the grid that crosses the surface.
-        for &[x, y, z] in &active {
+    }
+    /// One vertex in every cell of a layer that the surface passes through.
+    fn settle(&mut self, z: usize) {
+        let cell = self.cell;
+        for y in 0..self.n[1] - 1 {
+            for x in 0..self.n[0] - 1 {
+                let corner: [f32; 8] = std::array::from_fn(|i| {
+                    self.field[self.at(x + (i & 1), y + (i >> 1 & 1), z + (i >> 2))]
+                });
+                let inside = corner.iter().filter(|&&v| v < 0.).count();
+                if inside == 0 || inside == 8 {
+                    continue;
+                }
+                let (mut sum, mut hits) = ([0f32; 3], 0.);
+                for i in 0..8usize {
+                    for axis in 0..3 {
+                        let j = i | 1 << axis;
+                        if j == i || (corner[i] < 0.) == (corner[j] < 0.) {
+                            continue;
+                        }
+                        let mut q = [(i & 1) as f32, (i >> 1 & 1) as f32, (i >> 2) as f32];
+                        q[axis] = corner[i] / (corner[i] - corner[j]);
+                        sum = add(sum, q, 1.);
+                        hits += 1.;
+                    }
+                }
+                let mut p = self.place(
+                    x as f32 + sum[0] / hits,
+                    y as f32 + sum[1] / hits,
+                    z as f32 + sum[2] / hits,
+                );
+                let list = &self.lists[self.block(x, y, z)];
+                // The slope from four samples, then a step onto the surface itself.
+                let h = cell * 0.3;
+                let mut slope = [0f32; 3];
+                let mut mean = 0.;
+                for k in [[1., -1., -1.], [-1., -1., 1.], [-1., 1., -1.], [1., 1., 1.]] {
+                    let v = self.piece.field(add(p, k, h), list);
+                    slope = add(slope, k, v);
+                    mean += v * 0.25;
+                }
+                let steep = len(slope).max(1e-9);
+                let normal = slope.map(|v| v / steep);
+                let push = (mean / (steep / (4. * h)).max(0.3)).clamp(-cell * 0.5, cell * 0.5);
+                p = add(p, normal, -push);
+                let c = self.piece.tint(p);
+                let mut v = [0u8; VERTEX];
+                for i in 0..3 {
+                    v[i * 4..i * 4 + 4].copy_from_slice(&p[i].to_le_bytes());
+                    v[12 + i] = (normal[i] * 127.).round() as i8 as u8;
+                    v[16 + i] = (c[i] * 255.).round().clamp(0., 255.) as u8;
+                }
+                v[19] = self.piece.kind;
+                self.index
+                    .insert(self.at(x, y, z) as u32, self.points.len() as u32);
+                self.points.push(v);
+                self.spots.push(p);
+                self.active.push([x, y, z]);
+            }
+        }
+    }
+    /// A quad around every edge of the grid that crosses the surface.
+    fn join(&self, from: usize, out: &mut Vec<u8>) {
+        for &[x, y, z] in self.active.iter().skip(from).take(BATCH) {
             for axis in 0..3 {
                 let mut far = [x, y, z];
                 far[axis] += 1;
-                let (a, b) = (field[at(x, y, z)], field[at(far[0], far[1], far[2])]);
+                let a = self.field[self.at(x, y, z)];
+                let b = self.field[self.at(far[0], far[1], far[2])];
                 let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
                 if (a < 0.) == (b < 0.) || [x, y, z][u] == 0 || [x, y, z][v] == 0 {
                     continue;
@@ -370,24 +428,49 @@ impl Piece {
                     let mut c = [x, y, z];
                     c[u] -= du;
                     c[v] -= dv;
-                    index.get(&(at(c[0], c[1], c[2]) as u32)).copied()
+                    self.index.get(&(self.at(c[0], c[1], c[2]) as u32)).copied()
                 };
                 let (Some(p), Some(q), Some(r), Some(s)) =
                     (back(0, 0), back(1, 0), back(1, 1), back(0, 1))
                 else {
                     continue;
                 };
-                let gap = |a: u32, b: u32| len(sub(spots[a as usize], spots[b as usize]));
+                let gap = |a: u32, b: u32| len(sub(self.spots[a as usize], self.spots[b as usize]));
                 let order = if gap(p, r) < gap(q, s) {
                     [p, q, r, p, r, s]
                 } else {
                     [p, q, s, q, r, s]
                 };
                 for i in order {
-                    out.extend(points[i as usize]);
+                    out.extend(self.points[i as usize]);
                 }
             }
         }
+    }
+}
+/// A part on the workbench. It can be put down after every slice and taken up
+/// again in a later frame.
+pub(super) struct Work {
+    pieces: Vec<Piece>,
+    detail: f32,
+    casting: Option<Casting>,
+    out: Vec<u8>,
+}
+impl Work {
+    /// One more slice. The finished triangles, in the layout of the baked models.
+    pub fn step(&mut self) -> Option<Vec<u8>> {
+        if self.casting.is_none() {
+            let Some(piece) = self.pieces.pop() else {
+                return Some(std::mem::take(&mut self.out));
+            };
+            self.casting = Casting::new(&piece, self.detail);
+        }
+        if let Some(c) = &mut self.casting
+            && c.step(&mut self.out)
+        {
+            self.casting = None;
+        }
+        None
     }
 }
 /// Where an eye sits, and how big it is.
@@ -660,15 +743,27 @@ impl Atelier {
         }
         out
     }
-    /// Triangles of one part, in the layout of the baked models.
+    /// Starts on one part.
+    pub fn begin(&self, hero: usize, part: usize, detail: f32) -> Work {
+        let all = self.pieces.get(&(hero, part)).into_iter().flatten();
+        let mut pieces: Vec<_> = all.filter(|p| !p.fine || detail > 1.).cloned().collect();
+        pieces.reverse();
+        Work {
+            pieces,
+            detail,
+            casting: None,
+            out: vec![],
+        }
+    }
+    /// The whole part at once.
+    #[cfg(test)]
     pub fn part(&self, hero: usize, part: usize, detail: f32) -> Vec<u8> {
-        let mut out = vec![];
-        for piece in self.pieces.get(&(hero, part)).into_iter().flatten() {
-            if !piece.fine || detail > 1. {
-                piece.mesh(detail, &mut out);
+        let mut work = self.begin(hero, part, detail);
+        loop {
+            if let Some(mesh) = work.step() {
+                return mesh;
             }
         }
-        out
     }
 }
 /// Locks of hair all around an ellipsoid: center, radii, how many, how long, then

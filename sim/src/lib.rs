@@ -162,7 +162,8 @@ fn short<S: serde::Serializer>(x: &f32, s: S) -> Result<S::Ok, S::Error> {
 }
 impl V {
     pub fn len(self) -> f32 {
-        self.0.hypot(self.1)
+        // Browsers have an instruction for the root, but not for hypot.
+        (self.0 * self.0 + self.1 * self.1).sqrt()
     }
     pub fn unit(self) -> V {
         self * (1. / self.len().max(0.001))

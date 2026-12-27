@@ -939,11 +939,25 @@ pub(super) fn plant(m: &mut Mesh, all: &Paving, layout: &[Cover], half: V, n: us
         }
         run -= l;
     }
+    // Nothing here depends on paving more than a unit away, so look only at what is
+    // close to each square of ground.
+    const SQUARE: f32 = 4.;
+    let count = |r: f32| (2. * r / SQUARE) as usize + 1;
+    let wide = count(half.0);
+    let beds: Vec<Paving> = (0..wide * count(half.1))
+        .map(|i| {
+            let at = V((i % wide) as f32 + 0.5, (i / wide) as f32 + 0.5) * SQUARE - half;
+            let close = |w: &&_| outside(at, w) < 1. + SQUARE * 0.71;
+            all.iter().filter(close).copied().collect()
+        })
+        .collect();
     for i in 0..n {
         // Even scatter without clumps.
         let at = |k: f64| (i as f64 * k).fract() as f32 * 2. - 1.;
         let q = V(at(0.754_877_67) * half.0, at(0.569_840_29) * half.1);
-        let gap = all.iter().map(|w| outside(q, w)).fold(9., f32::min);
+        let bed = (q + half) * (1. / SQUARE);
+        let bed = &beds[bed.1 as usize * wide + bed.0 as usize];
+        let gap = bed.iter().map(|w| outside(q, w)).fold(9., f32::min);
         let wall = |&Cover(p, r, _): &Cover| {
             let d = q - p;
             (d.0.abs() - r.0).max(d.1.abs() - r.1)

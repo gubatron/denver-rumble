@@ -1,5 +1,5 @@
 use super::*;
-mod airport;
+pub(super) mod airport;
 mod airport_huge;
 mod art_museum;
 mod art_museum_huge;

@@ -1,7 +1,7 @@
 // What the campaign adds to each arena: enemies, props and the look of attacks.
 use super::models::{Act, Kit};
 use super::*;
-mod airport;
+pub(super) mod airport;
 mod art_museum;
 mod capitol;
 mod casa_bonita;

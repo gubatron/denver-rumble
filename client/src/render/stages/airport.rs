@@ -264,112 +264,132 @@ impl Spot {
         mix(b, a, self.3)
     }
 }
+/// Carving the horse takes longer than a frame lasts, so it is done slice by slice
+/// before anyone gets here.
+#[derive(Default)]
 struct Skin {
+    done: usize,
+    field: Vec<f32>,
+    /// The point in each cell, if the hide passes through it.
+    cells: Vec<usize>,
     points: Vec<Spot>,
     /// Corners in `points`, and how light each patch is.
     quads: Vec<([usize; 4], f32)>,
     veins: Vec<[Spot; 2]>,
 }
 thread_local! {
-    /// Carving the horse takes a moment, so it happens once, in the waiting room.
-    static SKIN: Skin = Skin::carve();
+    static SKIN: std::cell::RefCell<Skin> = std::cell::RefCell::default();
+}
+/// One slice of the horse. False when it is finished.
+pub(in crate::render) fn rehearse() -> bool {
+    SKIN.with_borrow_mut(Skin::step)
+}
+const STEP: f32 = 0.18;
+const N: [usize; 3] = [40, 58, 20];
+fn corner(i: usize, j: usize, k: usize) -> Pt {
+    [
+        -2.3 + i as f32 * STEP,
+        0.1 + j as f32 * STEP,
+        -1.68 + k as f32 * STEP,
+    ]
+}
+fn id(i: usize, j: usize, k: usize) -> usize {
+    (i * N[1] + j) * N[2] + k
 }
 impl Skin {
-    /// One quad for every grid edge that crosses the hide.
-    fn carve() -> Self {
-        const STEP: f32 = 0.18;
-        const N: [usize; 3] = [40, 58, 20];
-        let corner = |i: usize, j: usize, k: usize| {
-            [
-                -2.3 + i as f32 * STEP,
-                0.1 + j as f32 * STEP,
-                -1.68 + k as f32 * STEP,
-            ]
-        };
-        let id = |i: usize, j: usize, k: usize| (i * N[1] + j) * N[2] + k;
-        let mut field = vec![0.; N[0] * N[1] * N[2]];
-        for i in 0..N[0] {
-            for j in 0..N[1] {
-                for k in 0..N[2] {
-                    field[id(i, j, k)] = hide(corner(i, j, k));
+    fn step(&mut self) -> bool {
+        const SETTLE: usize = N[0];
+        const JOIN: usize = SETTLE + N[0] - 1;
+        const VEIN: usize = JOIN + N[0] - 2;
+        const END: usize = VEIN + 2 * VEINS.len();
+        match self.done {
+            i @ ..SETTLE => {
+                for j in 0..N[1] {
+                    for k in 0..N[2] {
+                        self.field.push(hide(corner(i, j, k)));
+                    }
                 }
             }
+            n @ SETTLE..JOIN => self.settle(n - SETTLE),
+            n @ JOIN..VEIN => self.join(n - JOIN + 1),
+            n @ VEIN..END => {
+                let side = [-1., 1.][(n - VEIN) % 2];
+                self.bleed(VEINS[(n - VEIN) / 2], side);
+            }
+            _ => {
+                (self.field, self.cells) = Default::default();
+                return false;
+            }
         }
-        let mut points = vec![];
-        let mut cells = vec![usize::MAX; field.len()];
-        for i in 0..N[0] - 1 {
-            for j in 0..N[1] - 1 {
-                for k in 0..N[2] - 1 {
-                    let inside = (0..8)
-                        .filter(|b| field[id(i + (b & 1), j + (b >> 1 & 1), k + (b >> 2))] < 0.)
-                        .count();
-                    if inside == 0 || inside == 8 {
+        self.done += 1;
+        true
+    }
+    /// One point in every cell that the hide passes through.
+    fn settle(&mut self, i: usize) {
+        self.cells.resize(self.field.len(), usize::MAX);
+        for j in 0..N[1] - 1 {
+            for k in 0..N[2] - 1 {
+                let inside = (0..8)
+                    .filter(|b| self.field[id(i + (b & 1), j + (b >> 1 & 1), k + (b >> 2))] < 0.)
+                    .count();
+                if inside == 0 || inside == 8 {
+                    continue;
+                }
+                let mut p = corner(i, j, k).map(|v| v + STEP / 2.);
+                for _ in 0..2 {
+                    let (d, n) = (hide(p), outward(p));
+                    p = std::array::from_fn(|a| p[a] - n[a] * d);
+                }
+                self.cells[id(i, j, k)] = self.points.len();
+                self.points.push(Spot::new(p));
+            }
+        }
+    }
+    /// One quad for every grid edge that crosses the hide.
+    fn join(&mut self, i: usize) {
+        let axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+        for j in 1..N[1] - 1 {
+            for k in 1..N[2] - 1 {
+                for a in 0..3 {
+                    let [d, u, v] = [axes[a], axes[(a + 1) % 3], axes[(a + 2) % 3]];
+                    let next = self.field[id(i + d[0], j + d[1], k + d[2])];
+                    if (self.field[id(i, j, k)] < 0.) == (next < 0.) {
                         continue;
                     }
-                    let mut p = corner(i, j, k).map(|v| v + STEP / 2.);
-                    for _ in 0..2 {
-                        let (d, n) = (hide(p), outward(p));
-                        p = std::array::from_fn(|a| p[a] - n[a] * d);
+                    let cell = |s: usize, t: usize| {
+                        self.cells[id(
+                            i - s * u[0] - t * v[0],
+                            j - s * u[1] - t * v[1],
+                            k - s * u[2] - t * v[2],
+                        )]
+                    };
+                    let q = [cell(0, 0), cell(1, 0), cell(1, 1), cell(0, 1)];
+                    if q.contains(&usize::MAX) {
+                        continue;
                     }
-                    cells[id(i, j, k)] = points.len();
-                    points.push(Spot::new(p));
+                    // Dark airbrushing where muscles meet, brighter on their crowns.
+                    let mid = mix(self.points[q[0]].0, self.points[q[2]].0, 0.5);
+                    let n = outward(mid);
+                    let open = hide(std::array::from_fn(|i| mid[i] + n[i] * 0.34)) / 0.34;
+                    self.quads.push((q, 0.2 + 0.88 * open.clamp(0., 1.)));
                 }
             }
         }
-        let mut quads = vec![];
-        let axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-        for i in 1..N[0] - 1 {
-            for j in 1..N[1] - 1 {
-                for k in 1..N[2] - 1 {
-                    for a in 0..3 {
-                        let [d, u, v] = [axes[a], axes[(a + 1) % 3], axes[(a + 2) % 3]];
-                        let next = field[id(i + d[0], j + d[1], k + d[2])];
-                        if (field[id(i, j, k)] < 0.) == (next < 0.) {
-                            continue;
-                        }
-                        let cell = |s: usize, t: usize| {
-                            cells[id(
-                                i - s * u[0] - t * v[0],
-                                j - s * u[1] - t * v[1],
-                                k - s * u[2] - t * v[2],
-                            )]
-                        };
-                        let q = [cell(0, 0), cell(1, 0), cell(1, 1), cell(0, 1)];
-                        if q.contains(&usize::MAX) {
-                            continue;
-                        }
-                        // Dark airbrushing where muscles meet, brighter on their crowns.
-                        let mid = mix(points[q[0]].0, points[q[2]].0, 0.5);
-                        let n = outward(mid);
-                        let open = hide(std::array::from_fn(|i| mid[i] + n[i] * 0.34)) / 0.34;
-                        quads.push((q, 0.2 + 0.88 * open.clamp(0., 1.)));
+    }
+    fn bleed(&mut self, line: &[(f32, f32)], side: f32) {
+        let mut last: Option<Pt> = None;
+        for w in line.windows(2) {
+            for i in 0..4 {
+                let t = i as f32 / 4.;
+                let x = w[0].0 + (w[1].0 - w[0].0) * t + 0.05 * (t * 6.3).sin();
+                let p = touch(x, w[0].1 + (w[1].1 - w[0].1) * t, side);
+                if let (Some(a), Some(b)) = (last, p) {
+                    if dot(less(a, b), less(a, b)) < 0.3 {
+                        self.veins.push([Spot::new(a), Spot::new(b)]);
                     }
                 }
+                last = p;
             }
-        }
-        let mut veins = vec![];
-        for line in VEINS {
-            for side in [-1., 1.] {
-                let mut last: Option<Pt> = None;
-                for w in line.windows(2) {
-                    for i in 0..4 {
-                        let t = i as f32 / 4.;
-                        let x = w[0].0 + (w[1].0 - w[0].0) * t + 0.05 * (t * 6.3).sin();
-                        let p = touch(x, w[0].1 + (w[1].1 - w[0].1) * t, side);
-                        if let (Some(a), Some(b)) = (last, p) {
-                            if dot(less(a, b), less(a, b)) < 0.3 {
-                                veins.push([Spot::new(a), Spot::new(b)]);
-                            }
-                        }
-                        last = p;
-                    }
-                }
-            }
-        }
-        Self {
-            points,
-            quads,
-            veins,
         }
     }
 }
@@ -567,7 +587,8 @@ fn horse(m: &mut Mesh, puffs: &mut Mesh, p: &Player, act: &Act) {
     };
     let paint = |k: u32| if white { 0xffffff } else { k };
     let coat = paint(HIDE);
-    SKIN.with(|skin| {
+    SKIN.with_borrow_mut(|skin| {
+        while skin.step() {}
         let points: Vec<Pt> = skin.points.iter().map(|s| place.at(s.at(&pose))).collect();
         for &(q, light) in &skin.quads {
             m.quad(q.map(|i| points[i]), coat, light);
@@ -1095,7 +1116,7 @@ fn lost(m: &mut Mesh, puffs: &mut Mesh, p: &Player, t: f32) {
 fn scene(m: &mut Mesh, puffs: &mut Mesh, s: &State, t: f32) {
     let Some(c) = &s.coop else { return };
     // Carve the horse before anybody has to dodge.
-    SKIN.with(|_| ());
+    rehearse();
     let age = s.tick.saturating_sub(c.since) as f32 / HZ as f32;
     match c.phase {
         Phase::Boss => {

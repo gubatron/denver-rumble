@@ -1874,9 +1874,13 @@ impl Client {
             canvas.set_height((h * k) as u32);
         }
         // Sculpt what somebody may wear later, before it has to be there at once.
-        if self.id == 0 || self.frames.is_multiple_of(4) {
-            r.rehearse();
-        }
+        r.rehearse(if self.id != 0 {
+            0.002
+        } else if self.pick.open {
+            0.006
+        } else {
+            0.01
+        });
         // Starting the sound takes a while, so do that before anybody plays.
         if self.id == 0 && self.frames >= 20 {
             self.tune_up();
