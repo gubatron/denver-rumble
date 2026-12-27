@@ -406,7 +406,11 @@ impl Cast {
                 wearer = Some(heroes::unclay(n).0);
             }
             if n >= FINE && self.parts[n].is_none() {
-                self.wanted.get_or_insert(n);
+                // The face comes first, everybody looks at that.
+                let late = |n: usize| (1..8).contains(&heroes::unclay(n).1);
+                if self.wanted.is_none_or(|w| late(w) && !late(n)) {
+                    self.wanted = Some(n);
+                }
                 n -= FINE;
                 i.clay = n as u16 + 1;
             }

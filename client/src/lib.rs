@@ -1877,7 +1877,7 @@ impl Client {
         r.rehearse(if self.id != 0 {
             0.002
         } else if self.pick.open {
-            0.006
+            0.009
         } else {
             0.01
         });
