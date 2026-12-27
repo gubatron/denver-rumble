@@ -653,6 +653,143 @@ impl Game {
             }
         }
     }
+    /// Bundle five automatic rounds into one dodgeable throw. Reload still
+    /// overlaps the last cooldown, so take six points off each bundle.
+    pub(super) fn launch(&mut self, i: usize, w: arsenal::Issue) {
+        use arsenal::*;
+        let spread = self.rng() - 0.5;
+        let a = &mut self.s.players[i];
+        let k = a.slot as usize;
+        let fan = k == 3;
+        a.ammo[k] -= if fan { 1 } else { 5 };
+        a.cooldown = if fan { 27 } else { LIFE };
+        a.safe = 0;
+        start_reload(a);
+        let mut range: f32 = if fan { 10. } else { 28. };
+        if w == Issue::Latte && !fan {
+            range = range.min((a.input.aim - a.p).len());
+        }
+        let d = a.dir.rot(if fan { 0. } else { spread * 0.053 });
+        let h = surface(&self.walls, a.input.aim);
+        range = ray(&self.walls, a.p, d, range, a.height, h);
+        self.s.shots.push(Shot {
+            p: a.p,
+            end: a.p + d * range,
+            start_h: a.height,
+            end_h: h,
+            owner: a.id,
+            team: a.team,
+            time: LIFE,
+            kind: w as u8,
+            style: if fan { FAN } else { 0 },
+            power: 34,
+            ..Default::default()
+        });
+    }
+    /// Sweep the same section the client draws. The art may arc over a
+    /// barricade but even the edge of a splash has to pass the bullet test.
+    pub(super) fn advance_issues(&mut self) {
+        use arsenal::*;
+        for n in 0..self.s.shots.len() {
+            let b = self.s.shots[n];
+            let Some(w) = issue(b.kind) else { continue };
+            if b.style == SPLAT {
+                if w == Issue::Latte {
+                    for p in &mut self.s.players {
+                        let v = p.p - b.end;
+                        if p.team != b.team
+                            && p.dead == 0
+                            && p.power == 0
+                            && p.safe == 0
+                            && v.len() < 1.15
+                            && (p.height - b.end_h).abs() < 0.6
+                            && ray(&self.walls, b.end, v.unit(), v.len(), b.end_h, p.height)
+                                >= v.len()
+                        {
+                            p.slow = p.slow.max(6);
+                        }
+                    }
+                }
+                continue;
+            }
+            if b.time >= 10 || b.time < BURST {
+                continue;
+            }
+            let fan = b.style == FAN;
+            let lob = w == Issue::Latte && !fan;
+            if lob && b.time > BURST {
+                continue;
+            }
+            let lane = b.end - b.p;
+            let len = lane.len();
+            let dir = lane.unit();
+            let from = w.progress(b.time as f32 + 1.) * len;
+            let to = w.progress(b.time as f32) * len;
+            let mut best = f32::INFINITY;
+            let mut hit = None;
+            for (i, p) in self.s.players.iter().enumerate() {
+                if !p.opponent(b.owner, b.team, self.s.hill) {
+                    continue;
+                }
+                let v = p.p - b.p;
+                let along = v.dot(dir);
+                let side = (v - dir * along).len();
+                if lob {
+                    if (p.p - b.end).len() > 1. || (p.height - b.end_h).abs() > 1.3 {
+                        continue;
+                    }
+                } else if along < from.min(to)
+                    || along > from.max(to)
+                    || (along - from).abs() >= best
+                {
+                    continue;
+                }
+                let amount = if fan {
+                    // A single fan on the wire. Count the old spread's eight
+                    // evenly spaced sectors covered by this silhouette.
+                    let hits = (0..8)
+                        .filter(|j| {
+                            let d = dir.rot((*j as f32 - 3.5) * 0.0525);
+                            (v - d * v.dot(d)).len() < 0.67
+                        })
+                        .count() as i32;
+                    hits * (pellet_damage(v.len().hypot(p.height - b.start_h)) / 2)
+                } else {
+                    let width = if w == Issue::Chant {
+                        0.666 + along * 0.002
+                    } else {
+                        0.67
+                    };
+                    if !lob && side >= width {
+                        continue;
+                    }
+                    b.power
+                };
+                if amount == 0
+                    || ray(&self.walls, b.p, v.unit(), v.len(), b.start_h, p.height) < v.len()
+                {
+                    continue;
+                }
+                best = (along - from).abs();
+                hit = Some((i, amount, p.p, p.height));
+            }
+            if let Some((i, amount, q, h)) = hit {
+                self.damage(i, b.owner, b.team, amount, false, dir, w as u8);
+                let shot = &mut self.s.shots[n];
+                shot.end = q;
+                shot.end_h = h;
+                shot.style = SPLAT;
+                shot.time = BURST;
+            } else if b.time == BURST {
+                let shot = &mut self.s.shots[n];
+                shot.style = SPLAT;
+                if w == Issue::Petition {
+                    shot.end = b.p;
+                    shot.end_h = b.start_h;
+                }
+            }
+        }
+    }
     /// Enemies that hit instead of shooting.
     fn chop(&mut self) {
         for i in 0..self.s.players.len() {
@@ -681,6 +818,117 @@ mod tests {
         let mut g = Game::campaign("BEAR");
         let ids = (0..n).map(|_| g.enlist("Ace").unwrap()).collect();
         (g, ids)
+    }
+    /// Keep the old campaign bot as a control, including its aim wobble,
+    /// pauses, magazine changes and the close-range shotgun preference.
+    fn firing_line(
+        role: Role,
+        id: u32,
+        distance: f32,
+        ticks: u32,
+        force: Option<u8>,
+    ) -> (i32, f32) {
+        let (mut g, _) = squad(1);
+        g.walls.clear();
+        g.s.drops.clear();
+        g.seq = id - 1;
+        let i = g.send_in(role, "Foe", V(0., 0.), 0.);
+        let victim = &mut g.s.players[0];
+        victim.p = V(distance, 0.);
+        victim.safe = 0;
+        victim.armor = 1_000_000;
+        let mut range = 0f32;
+        for tick in 1..=ticks {
+            g.s.tick = tick;
+            g.s.shots.retain_mut(|b| {
+                b.time -= 1;
+                b.time > 0
+            });
+            g.advance_issues();
+            let mut cmd = g.ai(i);
+            if let Some(slot) = force {
+                cmd.slot = slot;
+                cmd.aim = V(32., 0.);
+                cmd.fire = true;
+            }
+            cmd.mv = V(0., 0.);
+            g.s.players[i].input = cmd;
+            g.update(i);
+            if role != Role::Soldier {
+                assert!(g.s.shots.len() <= 1);
+            }
+            for b in &g.s.shots {
+                range = range.max((b.end - b.p).len());
+            }
+        }
+        (1_000_000 - g.s.players[0].armor, range)
+    }
+    fn ranged() -> impl Iterator<Item = (Role, u32)> {
+        [Role::Comrade, Role::Elite(Level::CityPark)]
+            .into_iter()
+            .flat_map(|role| (4..8).map(move |id| (role, id)))
+    }
+    #[test]
+    fn campaign_weapon_balance() {
+        for (role, id) in ranged() {
+            for d in [4., 12., 18.] {
+                let (old, _) = firing_line(Role::Soldier, id, d, 18000, None);
+                let (new, _) = firing_line(role, id, d, 18000, None);
+                assert!(
+                    old > 0 && (new - old).abs() * 100 <= old * 15,
+                    "{role:?} id {id} at {d}: {new}/{old}"
+                );
+            }
+            // AI stops initiating fire at 19. Force the trigger to measure the
+            // full reach, including late hits and throws that miss.
+            for (slot, limit) in [(2, 28.), (3, 10.)] {
+                if slot == 3 && id % 4 != 0 {
+                    continue;
+                }
+                let (old, reach) = firing_line(Role::Soldier, id, limit - 0.1, 900, Some(slot));
+                let (new, range) = firing_line(role, id, limit - 0.1, 900, Some(slot));
+                assert!(
+                    old > 0 && new > 0 && (range - reach).abs() <= reach * 0.15,
+                    "{role:?} {id} {slot} {range}/{reach}"
+                );
+                assert_eq!(firing_line(role, id, limit * 1.16, 900, Some(slot)).0, 0);
+            }
+        }
+    }
+    #[test]
+    fn warnings_lock_aim_and_cover_stops_even_a_lob() {
+        for (role, id) in ranged() {
+            for wall in [false, true] {
+                let (mut g, _) = squad(1);
+                g.walls.clear();
+                if wall {
+                    g.walls.push(Cover(V(3., 0.), V(1., 3.), 1));
+                }
+                g.seq = id - 1;
+                let i = g.send_in(role, "Foe", V(0., 0.), 0.);
+                let p = &mut g.s.players[0];
+                p.p = V(6., 0.);
+                p.safe = 0;
+                p.armor = 100;
+                let p = &mut g.s.players[i];
+                p.dir = V(1., 0.);
+                p.input.aim = V(6., 0.);
+                p.slot = 2;
+                g.fire(i);
+                assert_eq!(
+                    arsenal::issue(g.s.shots[0].kind),
+                    arsenal::carried(role, id)
+                );
+                if !wall {
+                    g.s.players[0].p.1 = 2.;
+                }
+                for t in (1..arsenal::LIFE).rev() {
+                    g.s.shots[0].time = t;
+                    g.advance_issues();
+                    assert_eq!((g.s.players[0].armor, g.s.players[0].slow), (100, 0));
+                }
+            }
+        }
     }
     /// Every place in the campaign with the stage it belongs to, second parts included.
     fn places() -> impl Iterator<Item = (usize, Level)> {

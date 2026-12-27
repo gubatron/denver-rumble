@@ -1,4 +1,15 @@
 use super::*;
+#[path = "arsenal.rs"]
+mod props;
+
+/// The operator supplies the pose shared by the two hands.
+pub(super) fn issued(m: &mut Mesh, held: &Pose, p: &Player) -> bool {
+    let Some(w) = arsenal::carried(p.role, p.id) else {
+        return false;
+    };
+    props::held(m, held, w);
+    true
+}
 
 /// Draws one shot: solid parts into `m`, fire and sparks into `puffs`.
 pub(super) fn shot(
@@ -9,6 +20,9 @@ pub(super) fn shot(
     sub_tick: f32,
     t: f32,
 ) {
+    if let Some(w) = arsenal::issue(b.kind) {
+        return props::flight(m, b, w, sub_tick);
+    }
     let k = tone(b.team);
     match b.kind {
         2 | 3 => gunfire(m, puffs, b),

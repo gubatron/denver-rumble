@@ -479,6 +479,36 @@ fn slosh(rate: f32) -> Vec<f32> {
 fn pitch(at: f64) -> f32 {
     0.92 + 0.16 * (at * 7.31).fract() as f32
 }
+/// Short distant props, mixed through the same five-source limit as rifle fire.
+fn prop(w: arsenal::Issue, rate: f32) -> Vec<f32> {
+    use arsenal::Issue::*;
+    let mut seed = 73u32;
+    let mut phase = 0f32;
+    let mut air = 0.;
+    let mut samples = vec![0.; (rate * 0.21) as usize];
+    for (i, s) in samples.iter_mut().enumerate() {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = seed as f32 / 2147483648. - 1.;
+        air += 0.14 * (noise - air);
+        let t = i as f32 / rate;
+        let u = t / 0.21;
+        let (hz, tone, hiss) = match w {
+            Latte => (330. + 700. * (u * 3.).fract(), 0.38, 1.),
+            Shirt => (75. + 240. * (-36. * t).exp(), 0.88, 1.2),
+            Chant => (440. - 160. * u, 0.82, 0.13),
+            Petition => (910. - 670. * u, 0.23, 1.35),
+            Bread => (1200. + (u * 22.).sin() * 104., 0.51, 0.34),
+        };
+        phase += std::f32::consts::TAU * hz / rate;
+        let note = match w {
+            Chant => (phase.sin() * 3.).tanh(),
+            Bread => phase.sin() * (89. * t).cos(),
+            _ => phase.sin(),
+        };
+        *s = 0.19 * (note * tone + air * hiss) * (t * 420.).min(1.) * (1. - u).powi(2);
+    }
+    samples
+}
 impl Bank {
     pub fn new(ctx: &AudioContext) -> Option<Self> {
         let rate = ctx.sample_rate();
@@ -492,6 +522,7 @@ impl Bank {
             samples: (2..=10)
                 .map(|k| waveform(k, rate))
                 .chain((0..=MOVES.len()).map(|n| moves::theme(n, rate)))
+                .chain(arsenal::ALL.iter().map(|&w| prop(w, rate)))
                 .map(store)
                 .collect::<Option<_>>()?,
             cues: Cue::ALL
@@ -560,6 +591,7 @@ impl Bank {
                     continue;
                 }
                 let duration = match shot.kind {
+                    k if arsenal::issue(k).is_some() => arsenal::LIFE,
                     2..=3 => 3,
                     FLAME | SAW => 6,
                     4 => ((shot.p - shot.end).len() * 1.4) as u32 + 2,
@@ -592,6 +624,9 @@ impl Bank {
                 };
                 src.set_buffer(Some(
                     &self.samples[match shot.kind {
+                        k if arsenal::issue(k).is_some() => {
+                            10 + MOVES.len() + usize::from(k - arsenal::Issue::Latte as u8)
+                        }
                         _ if landed => 9 + MOVES.len(),
                         _ if raid => 6,
                         LOB | STRIKE | BEAM => 3,
@@ -614,6 +649,7 @@ impl Bank {
                     .set_value(((delta.0 * 0.8 + delta.1 * 0.6) / 14.).clamp(-0.85, 0.85));
                 let volume = match shot.kind {
                     // A move is a warning to everybody, but a stream of words adds up.
+                    k if arsenal::issue(k).is_some() => 0.32,
                     k if k > MOVE && k != FACT => 0.7,
                     _ if local => 0.63,
                     _ => 0.32,

@@ -687,11 +687,7 @@ fn mallard(m: &mut Mesh, p: &Player, hurt: bool, t: f32) {
     slab(m, hat, [-0.3, 0.3, 0.45], [0.04, 0.04, 0.7], c(STEEL));
     m.glow(|m| slab(m, hat, [-0.3, 0.3, 0.84], [0.12, 0.12, 0.12], 0xff2a2a));
     if p.dead == 0 {
-        m.model(
-            Model::MG,
-            q.of(Pose::at(0.45, 0., 1.13)).grow(1.25),
-            Look::of(RED),
-        );
+        effects::issued(m, &q.of(Pose::at(0.45, 0., 1.13)).grow(1.25), p);
     } else {
         dizzy(m, p.p - p.dir * 2., 1.5, 0.7, t);
     }

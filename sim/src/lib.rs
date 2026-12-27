@@ -1,3 +1,4 @@
+pub mod arsenal;
 pub mod wire;
 use serde::{Deserialize, Serialize};
 mod arenas;

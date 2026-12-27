@@ -574,6 +574,7 @@ impl Game {
         let mut earned = false;
         let v = &mut self.s.players[i];
         let fate = signature(v.hit_weapon);
+        let issued = arsenal::issue(v.hit_weapon);
         v.act = 0;
         let spot = v.p;
         v.streak = 0;
@@ -657,6 +658,10 @@ impl Game {
         if let Some(m) = fate {
             line.push_str("  ·  ");
             line.push_str(m.fate);
+        }
+        if let Some(w) = issued {
+            line.push_str("  ·  ");
+            line.push_str(w.name());
         }
         self.news(line);
         if earned {
@@ -988,6 +993,11 @@ impl Game {
         }
         if a.ammo[k] == 0 {
             return;
+        }
+        if a.bot && self.s.coop.is_some() {
+            if let Some(w) = arsenal::carried(a.role, a.id) {
+                return self.launch(i, w);
+            }
         }
         if a.slot != CHAINSAW {
             a.ammo[k] -= 1;
@@ -1698,6 +1708,7 @@ impl Game {
                 self.blast(shot)
             }
         }
+        self.advance_issues();
         self.smoulder();
         let n = self.s.players.len();
         for j in 0..n {
