@@ -32,7 +32,7 @@ pub const MOVES: [Move; super::HEROES.len()] = [
     },
     Move {
         name: "LOBSTER HIERARCHY",
-        hint: "Giant lobsters charge, shoulders back. Everyone else is lower in the order.",
+        hint: "Giant lobsters charge in every direction, shoulders back. Everyone else ranks lower.",
         fate: "outranked by lobsters",
     },
     Move {

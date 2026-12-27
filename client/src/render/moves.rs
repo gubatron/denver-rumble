@@ -934,7 +934,7 @@ fn every_tick_is_visible_finite_and_fits_three_casts() {
         (BRAIN, 10, 55, 1.55),
         (KETTLEBELL, 1, 90, 8.65),
         (FACT, 10, 20, 1.15),
-        (LOBSTER, 9, 55, 1.45),
+        (LOBSTER, 8, 55, 1.45),
         (AFUERA, 1, 70, 3.),
     ] {
         let mut peak = 0;

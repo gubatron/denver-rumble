@@ -124,7 +124,7 @@ Press **Q** or tap the move beside **FLY** when it glows. The meter starts half 
 | Glad Sad | Brain Parasites | Sends ten brains with teeth hunting for heads. Each eats two. The deadliest of the six. |
 | Joe Brogan | Three-Hour Kettlebell | Swings a giant kettlebell around him. |
 | Ben Sharpiro | Facts Don't Care | Fires a stream of high-speed facts. |
-| Jordan Lobsterson | Lobster Hierarchy | Sends three rows of giant lobsters charging ahead. |
+| Jordan Lobsterson | Lobster Hierarchy | Sends eight giant lobsters charging in every direction. Each bends toward the nearest enemy ahead of it and grabs the first one it reaches. |
 | El León | ¡Afuera! | Throws a giant chainsaw that cuts on the way back, too. |
 
 ### Touch controls

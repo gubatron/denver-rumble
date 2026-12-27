@@ -9,6 +9,11 @@ const WORD_RANGE: f32 = 20.;
 const WORD: f32 = 1.15;
 const CONE: f32 = 0.30;
 const CLAW: f32 = 1.45;
+/// Lobsters leave in every direction and crawl `SCENT` far. Each bends this much per tick
+/// towards the nearest enemy ahead of it, and holds on to the first one it reaches.
+const CLAWS: usize = 8;
+const BEND: f32 = 0.06;
+const SCENT: f32 = 14.;
 const BLADE: f32 = 3.;
 const REACH: f32 = 26.;
 const STREAM: u32 = 3 * HZ;
@@ -89,6 +94,8 @@ pub(super) struct Cast {
     hit: Vec<u32>,
     targets: [u32; BRAINS],
     eaten: [u8; BRAINS],
+    /// Where each lobster is heading.
+    ways: [V; CLAWS],
     // Cache each target's roster slot, checking its ID in case someone left.
     slots: [usize; BRAINS],
 }
@@ -102,7 +109,7 @@ impl Game {
             BRAIN => (SPREAD + HUNT, 1.15, BRAINS),
             KETTLEBELL => (3 * HZ, BELL, 1),
             FACT => (STREAM + FLIGHT_TIME - 2, WORD, 0),
-            LOBSTER => (55, CLAW, 9),
+            LOBSTER => (55, CLAW, CLAWS),
             AFUERA => (70, BLADE, 1),
             _ => return,
         };
@@ -140,8 +147,7 @@ impl Game {
                     b.after = WRECKAGE;
                 }
                 LOBSTER => {
-                    b.p = a.p - a.dir * (1. + 3. * (style / 3) as f32)
-                        + V(-a.dir.1, a.dir.0) * ((style % 3) as f32 - 1.) * CLAW * 1.9;
+                    b.p = a.p + a.dir.rot(TAU * style as f32 / CLAWS as f32) * CLAW;
                     b.end = b.p;
                 }
                 _ => {}
@@ -156,6 +162,7 @@ impl Game {
             hit: Vec::new(),
             targets: [0; BRAINS],
             eaten: [0; BRAINS],
+            ways: std::array::from_fn(|i| a.dir.rot(TAU * i as f32 / CLAWS as f32)),
             slots: [0; BRAINS],
         });
         let line = format!("{}: {}", a.name, MOVES[a.hero as usize - 1].name);
@@ -181,8 +188,12 @@ impl Game {
             .filter(|p| p.opponent(a.id, a.team, self.s.hill));
         let need = foes.clone().take(2).count();
         let targets = foes.filter(|p| p.safe == 0 && p.power == 0);
-        if matches!(kind, BRAIN | KETTLEBELL) {
-            let range = if kind == BRAIN { SEEK } else { BELL };
+        if matches!(kind, BRAIN | KETTLEBELL | LOBSTER) {
+            let range = match kind {
+                BRAIN => SEEK,
+                LOBSTER => SCENT,
+                _ => BELL,
+            };
             return targets
                 .filter(|p| square(p.p - a.p) <= range * range)
                 .nth(need.saturating_sub(1))
@@ -216,7 +227,6 @@ impl Game {
                             && square(v) <= WORD_RANGE * WORD_RANGE
                             && z <= x * CONE.tan() + WORD
                     }
-                    LOBSTER => (-7. ..=REACH).contains(&x) && z <= 2.9 * CLAW,
                     AFUERA => {
                         let f = (x / REACH).clamp(0., 1.);
                         let side = 2. * BOW * f * (1. - f * f).sqrt();
@@ -295,8 +305,25 @@ impl Cast {
             }
             LOBSTER => {
                 for claw in &mut self.pieces {
+                    let way = &mut self.ways[claw.style as usize];
                     claw.p = claw.end;
-                    claw.end = claw.p + self.dir * ((REACH + 4.) / b.span as f32);
+                    let prey =
+                        g.s.players
+                            .iter()
+                            .filter(|p| {
+                                let d = p.p - claw.p;
+                                square(d) <= SCENT * SCENT
+                                    && d.dot(*way) > 0.6 * d.len()
+                                    && vulnerable(p, b.owner, b.team, g.s.hill)
+                                    && !self.hit.contains(&p.id)
+                            })
+                            .min_by(|p, q| square(p.p - claw.p).total_cmp(&square(q.p - claw.p)));
+                    if let Some(p) = prey {
+                        let d = (p.p - claw.p).unit();
+                        let off = (way.0 * d.1 - way.1 * d.0).atan2(way.dot(d));
+                        *way = way.rot(off.clamp(-BEND, BEND));
+                    }
+                    claw.end = claw.p + *way * (SCENT / b.span as f32);
                 }
             }
             _ => {}
@@ -323,7 +350,7 @@ impl Cast {
     fn collide(&mut self, g: &mut Game) {
         let b = self.base;
         let center = |piece: &Shot| if b.kind == ROCKET { piece.end } else { piece.p };
-        // Bound the whole group first, especially the nine lobsters.
+        // Bound the whole group first, especially the lobsters.
         let mut lo = V(f32::INFINITY, f32::INFINITY);
         let mut hi = V(f32::NEG_INFINITY, f32::NEG_INFINITY);
         for piece in &self.pieces {
@@ -343,10 +370,15 @@ impl Cast {
                 continue;
             }
 
-            if let Some(piece) = self.pieces.iter().find(|piece| {
+            let claws = b.kind == LOBSTER;
+            if let Some(piece) = self.pieces.iter_mut().find(|piece| {
                 let at = center(piece);
-                square(at - p.p) <= b.size * b.size
+                square(at - p.p) <= b.size * b.size && !(claws && piece.time == 1)
             }) {
+                // A lobster that has hold of somebody does not let go for the next one.
+                if claws {
+                    piece.time = 1;
+                }
                 self.hit.push(p.id);
                 let impact = p.p - center(piece);
                 g.damage(i, b.owner, b.team, TOUGH_DAMAGE, false, impact, b.kind);
@@ -774,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    fn saw_bends_back_to_a_moving_home_and_lobsters_keep_their_lane() {
+    fn saw_bends_back_to_a_moving_home() {
         let mut g = duel(AFUERA);
         tap(&mut g);
         let span = g.s.players[0].act;
@@ -785,16 +817,24 @@ mod tests {
             assert_eq!(g.s.shots[0].p, prev);
         }
         assert!((g.s.shots[0].end - g.s.players[0].p).len() < 0.001);
-        let mut g = duel(LOBSTER);
-        tap(&mut g);
-        assert_eq!(g.s.shots.len(), 9);
-        let first = g.s.shots.clone();
-        g.s.players[0].p = V(3., -5.);
-        g.tick();
-        for (a, b) in first.iter().zip(&g.s.shots) {
-            assert!(a.p.0 < 0. && b.p.0 > a.p.0);
-            assert_eq!(a.p.1, b.p.1);
-            assert_eq!(a.end, b.p);
+    }
+
+    #[test]
+    fn lobsters_reach_enemies_on_every_side() {
+        for n in 0..24 {
+            // Between two lobsters or in front of one, near or far, the claws find them.
+            let mut g = duel(LOBSTER);
+            let at = V(4. + (n % 3) as f32 * 5., 0.).rot(TAU * n as f32 / 24. + 0.1);
+            g.s.players[1].p = at;
+            tap(&mut g);
+            assert_eq!(g.s.shots.len(), CLAWS);
+            let away = g.s.shots.iter().fold(V(0., 0.), |v, b| v + (b.end - b.p));
+            assert!(away.len() < 0.2, "they leave in all directions");
+            for _ in 0..55 {
+                g.s.players[1].p = at;
+                g.tick();
+            }
+            assert_eq!(g.s.players[0].kills, 1, "{at:?}");
         }
     }
 
