@@ -28,6 +28,7 @@ pub(super) const SCENE: Scene = Scene {
 const WALK: u32 = 0x7f786e;
 const LAWN: u32 = 0x77aa52;
 const SOIL: u32 = 0x6b4b36;
+const HUGE_CAT: V = V(-19.5, -20. - APRON);
 /// The street grid is the small arena's, three units further south.
 const SHIFT: V = V(0., 3.);
 
@@ -825,6 +826,14 @@ fn build(m: &mut Mesh, layout: &[Cover]) {
             25 if r.0 > 3.5 => glasshouse(m, p, r),
             25 if r.0 > 3. => food_truck(m, p, r),
             25 => art_tent(m, p, r, i),
+            27 if p.0 == HUGE_CAT.0 && p.1 < 0. => {
+                let inset = V(0., APRON / 2.);
+                see_through(m, p - inset, r - inset, HUGE_CAT.1, |m| {
+                    moved(m, HUGE_CAT, false, |m| {
+                        cat_cafe(m, 2. * r.0, 2. * r.1 - APRON)
+                    })
+                });
+            }
             26.. if p.0 != 0. => {
                 // Round tanks fade whole. Everything else keeps its front.
                 let round = !west && p.0 as i32 == 26;
@@ -849,6 +858,7 @@ fn stage_house(m: &mut Mesh, p: V, r: V) {
     m.bx(pt(p + V(-3., 0.4), 3.15), [2.4, 0.08, 1.2], GLASS);
 }
 fn live(m: &mut Mesh, lights: &mut Vec<Light>, t: f32) {
+    tail(m, HUGE_CAT, t);
     moved(m, SHIFT, false, |m| chasers(m, t));
     for (q, late) in [
         (V(-23.4, -21.6), 0.),

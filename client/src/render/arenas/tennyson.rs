@@ -1,5 +1,6 @@
 use super::denver::lettering;
 use super::*;
+use super::{larimer::tube, zoo::dot};
 use std::f32::consts::{PI, TAU};
 pub(super) const ARENA: Arena = Arena {
     area: "Berkeley, Denver",
@@ -671,6 +672,198 @@ pub(super) fn block(m: &mut Mesh, p: V, r: V, deep: f32, name: &str) {
         usize::from(!left),
     );
 }
+/// Local z = 0 is the glass. The apron ends at the collision boundary.
+pub(super) const APRON: f32 = 1.95;
+pub(super) const CAT: V = V(-18., -20. - APRON);
+const INK: u32 = 0x211c25;
+const TEAL: u32 = 0x164042;
+
+fn storefront(m: &mut Mesh, w: f32, d: f32, wall: u32, trim: u32) {
+    m.bx([0., 2.25, -d / 2.], [w, 4.5, d], wall);
+    roof(m, 0., -d / 2., w, d, 4.5, trim);
+    for (y, h, z, c) in [
+        (0.26, 0.52, 0.12, trim),
+        (2.96, 0.14, 0.22, INK),
+        (4.28, 0.18, 0.18, trim),
+        (4.48, 0.12, 0.32, wall),
+    ] {
+        m.bx([0., y, z / 2.], [w, h, z], c);
+    }
+    for s in [-1., 1.] {
+        let x = s * 2.15;
+        m.bx([x, 1.69, 0.06], [2.86, 2.48, 0.14], trim);
+        // Amber transom, darker display recess and reflected strip of sky.
+        m.glow(|m| {
+            panel(m, [x, 1.64, 0.135], 2.65, 2.13, 0xa95629);
+            panel(m, [x, 2.53, 0.14], 2.65, 0.32, 0xffbb62);
+        });
+        for u in [-1., 0., 1.] {
+            panel(m, [x + u * 0.82, 2.53, 0.15], 0.055, 0.34, trim);
+        }
+        m.bx([x, 2.33, 0.19], [2.7, 0.09, 0.12], trim);
+        m.bx([x, 0.53, 0.24], [2.9, 0.13, 0.48], wall);
+        m.bx([s * 0.72, 1.48, 0.13], [0.13, 2.96, 0.28], trim);
+        for y in [0.22, 2.84] {
+            m.bx([s * 0.72, y, 0.15], [0.23, 0.2, 0.34], wall);
+        }
+    }
+    m.bx([0., 1.42, 0.08], [1.32, 2.84, 0.22], trim);
+    panel(m, [0., 1.77, 0.2], 1., 1.66, GLASS);
+    m.bx([0.5, 1.23, 0.25], [0.05, 0.42, 0.09], GOLD);
+    m.bx([0., 0.04, APRON / 2.], [w, 0.08, APRON], 0x634638);
+    for i in 0..10 {
+        m.bx(
+            [0., 0.09, 0.1 + i as f32 * 0.194],
+            [w, 0.04, 0.18],
+            [0x916045, 0x855436, 0x885941][i % 3],
+        );
+    }
+}
+
+fn ears(m: &mut Mesh, at: Pt, r: f32, fur: u32) {
+    for s in [-1., 1.] {
+        let p = |x: f32, y: f32, z: f32| plus(at, [s * x * r, y * r, z * r]);
+        m.tri(p(0.1, 0.55, 0.), p(1., 0.2, 0.), p(0.94, 1.48, 0.), fur, 1.);
+        m.tri(
+            p(0.45, 0.65, 0.03),
+            p(0.86, 0.5, 0.03),
+            p(0.84, 1.19, 0.03),
+            0xd97a66,
+            1.,
+        );
+    }
+}
+fn sleeper(m: &mut Mesh, at: Pt, fur: u32) {
+    let p = |x, y, z| plus(at, [x, y, z]);
+    dot(m, p(0.1, 0.2, 0.), [0.48, 0.24, 0.22], fur);
+    dot(m, p(-0.26, 0.25, 0.095), [0.24, 0.22, 0.2], fur);
+    ears(m, p(-0.26, 0.25, 0.16), 0.235, fur);
+    for s in [-1., 1.] {
+        panel(
+            m,
+            p(-0.26 + s * 0.102, 0.25, 0.29),
+            0.118,
+            0.028,
+            if fur == INK { LIT } else { INK },
+        );
+        dot(
+            m,
+            p(-0.26 + s * 0.105, 0.063, 0.22),
+            [0.105, 0.065, 0.1],
+            CREAM,
+        );
+    }
+    for x in [0., 0.14, 0.28] {
+        rod(m, p(x, 0.425, 0.), p(x + 0.04, 0.32, 0.18), 0.032, MAROON);
+    }
+    tube(
+        m,
+        p(0.47, 0.17, 0.09),
+        p(0.04, 0.08, 0.23),
+        0.084,
+        0.055,
+        fur,
+        6,
+    );
+}
+pub(super) fn cat_cafe(m: &mut Mesh, w: f32, d: f32) {
+    storefront(m, w, d, 0xb77152, TEAL);
+    for i in 0..3 {
+        let x = if i == 1 { 0.18 } else { -0.16 };
+        let y = 1.22 + i as f32 * 0.48;
+        disc(m, [x, y, 0.22], 0.095, LIT, 8);
+        for j in -1..=1 {
+            disc(
+                m,
+                [x + j as f32 * 0.106, y + 0.17 - 0.04 * (j * j) as f32, 0.22],
+                0.045,
+                LIT,
+                6,
+            );
+        }
+    }
+    m.bx([0., 3.61, 0.16], [7.91, 1.18, 0.33], TEAL);
+    for y in [3.09, 4.13] {
+        panel(m, [0., y, 0.34], 7.72, 0.04, GOLD);
+    }
+    lettering(
+        m,
+        [0.54, 3.6, 0.35],
+        V(1., 0.),
+        "THE CAT CAFE",
+        0.088,
+        0xffd495,
+    );
+    // Enamel shop cat, pink nose and whiskers.
+    disc(m, [-3.18, 3.83, 0.38], 0.77, GOLD, 20);
+    disc(m, [-3.18, 3.83, 0.39], 0.72, INK, 20);
+    ears(m, [-3.18, 3.83, 0.4], 0.73, INK);
+    disc(m, [-3.18, 3.7, 0.42], 0.085, 0xf19187, 6);
+    for s in [-1., 1.] {
+        disc(m, [-3.18 + s * 0.29, 3.95, 0.41], 0.115, LIT, 9);
+        panel(m, [-3.18 + s * 0.29, 3.95, 0.42], 0.038, 0.19, INK);
+        for y in [-0.1, 0.1] {
+            rod(
+                m,
+                [-3.18 + s * 0.25, 3.63, 0.43],
+                [-3.18 + s * 0.89, 3.63 + y, 0.43],
+                0.021,
+                CREAM,
+            );
+        }
+    }
+    m.bx([-2.14, 1.43, 0.32], [2.65, 0.09, 0.39], OAK);
+    sleeper(m, [-2.7, 1.48, 0.32], INK);
+    sleeper(m, [-1.56, 0.61, 0.34], 0xe58534);
+    for i in 0..15 {
+        m.drum(V(2.22, 0.31), 0.6 + i as f32 * 0.077, 0.072, 0.103, PINE, 7);
+    }
+    for (x, y, c) in [(1.67, 1.04, 0x697389), (2.63, 1.72, CREAM)] {
+        m.bx([x, y, 0.34], [1.32, 0.12, 0.45], 0x673825);
+        sleeper(m, [x, y + 0.06, 0.32], c);
+    }
+    // Two little bistro tables behind a low rail.
+    for s in [-1., 1.] {
+        let q = V(s * 2.25, 1.14);
+        m.drum(q, 0.11, 0.72, 0.067, IRON, 7);
+        m.drum(q, 0.8, 0.09, 0.51, PINE, 12);
+        m.drum(q, 0.89, 0.17, 0.1, CREAM, 8);
+        for x in [1.06, 1.58, 2.1, 2.62, 3.14, 3.66] {
+            m.bx([s * x, 0.5, 1.87], [0.05, 0.8, 0.05], TEAL);
+        }
+        m.bx([s * 2.36, 0.9, 1.87], [2.71, 0.065, 0.09], TEAL);
+    }
+    m.bx([-3.29, 0.81, 1.81], [1.34, 1.43, 0.15], PINE);
+    panel(m, [-3.29, 0.82, 1.898], 1.21, 1.31, 0x162728);
+    for (y, text) in [(1.11, "PURR"), (0.57, "OVER")] {
+        lettering(m, [-3.29, y, 1.91], V(1., 0.), text, 0.044, CREAM);
+    }
+    sleeper(m, [2.51, 4.94, -0.06], 0xf39742);
+}
+pub(super) fn tail(m: &mut Mesh, q: V, t: f32) {
+    let mut a = pt(q + V(2.95, 0.04), 5.09);
+    for i in 0..8 {
+        let u = (i + 1) as f32 / 8.;
+        let b = pt(
+            q + V(
+                2.95 + 0.46 * u * (t * 2.7 - u).sin(),
+                0.05 + 0.44 * (u * 4.).min(1.),
+            ),
+            5.09 - 0.84 * u * u,
+        );
+        tube(
+            m,
+            a,
+            b,
+            0.072,
+            0.069,
+            [0xeb8232, 0xa2401c, 0xffac55][i % 3],
+            6,
+        );
+        a = b;
+    }
+}
+
 /// One-storey shop with its front at `z`.
 pub(super) fn low_shop(m: &mut Mesh, x: f32, z: f32, [w, d]: [f32; 2], c: [u32; 2], name: &str) {
     let h = 4.4;
@@ -1732,7 +1925,8 @@ fn build(m: &mut Mesh, layout: &[Cover]) {
             25 if r.0 > 4. => corner(m, p, r, if p.0 < 0. { "TAPROOM" } else { "GALLERY" }),
             25 if r.0 > 3. => food_truck(m, p, r),
             25 => art_tent(m, p, r, i),
-            27 => block(m, p, r, 13., if p.0 < 0. { "BOOKS" } else { "RECORDS" }),
+            27 if p.0 < 0. => moved(m, CAT, false, |m| cat_cafe(m, 8., 13. - APRON)),
+            27 => block(m, p, r, 13., "RECORDS"),
             _ => {}
         }
     }
@@ -1789,10 +1983,29 @@ pub(super) fn chasers(m: &mut Mesh, t: f32) {
     }
 }
 fn live(m: &mut Mesh, lights: &mut Vec<Light>, t: f32) {
+    tail(m, CAT, t);
     chasers(m, t);
     for (q, late) in [(V(-22.9, -23.9), 0.), (V(33.9, -23.9), 2.)] {
         m.rigid(pt(q, 0.), |m| dog(m, q, t + late));
     }
     let pulse = 12. + 2.5 * (t * 2.2).sin();
     lights.push(light::light(V(0., F + 4.), 7., 13., 0xff8a3a, pulse));
+}
+
+#[test]
+fn tennyson_budget() {
+    for hill in [false, true] {
+        let s = State {
+            level: Level::Tennyson,
+            hill,
+            ..Default::default()
+        };
+        let scene = scene(s.level, hill).unwrap();
+        let m = super::build(s.level, scene, &s.plan().0, hill);
+        let mut live = Mesh::default();
+        (scene.live)(&mut live, &mut vec![], 1.);
+        let baseline = if hill { 498_540 } else { 217_680 };
+        assert!(m.0.len() / 6 <= baseline * 5 / 4);
+        println!("{hill}: static {} live {}", m.0.len() / 6, live.0.len() / 6);
+    }
 }
