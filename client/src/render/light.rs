@@ -46,7 +46,15 @@ impl Env {
             sky: [sky[0] * 0.92, sky[1], sky[2] * 1.08],
             ground: fade(self.ground, 0.7, 0.5),
             lamps: (self.lamps * 1.45).max(0.9),
-            tints: [[0.90, 0.98, 1.10].map(|x: f32| x * 0.98), [1.05, 1.0, 0.92]],
+            // Cold shadows and warm lights everywhere, each arena in its own way.
+            tints: {
+                let [low, high] = self.tints;
+                let mix = |a: Pt, b: Pt| [a[0] * b[0], a[1] * b[1], a[2] * b[2]];
+                [
+                    mix([0.94, 0.985, 1.04], low),
+                    mix([1.015, 1.0, 0.965], high),
+                ]
+            },
             haze: 1.,
             ..self
         }

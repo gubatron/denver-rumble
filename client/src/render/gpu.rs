@@ -3,10 +3,20 @@ use crate::now;
 use clay::Atelier;
 use models::Instance;
 use std::collections::HashMap;
-use web_sys::{WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer, WebGlTexture};
+use web_sys::{WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer, WebGlSampler, WebGlTexture};
 
-// One frame: sun shadows, the lit scene into a multisampled HDR target, ambient
-// occlusion, particles, lens blur, bloom, then a filmic grade to the canvas.
+// One frame: sun shadows, the scene upside down for wet ground and water, the lit scene
+// into a multisampled HDR target, ambient occlusion, mist and shafts of light, particles,
+// lens blur, bloom, then motion blur and a filmic grade to the canvas.
+/// Width of the painted sky and its levels, from polished to rough, then matt. See sky.frag.
+const SKY: i32 = 512;
+const SKY_LEVELS: i32 = 6;
+/// Levels of the mirrored picture. Damp ground reads the blurry ones.
+const MIRROR_LEVELS: i32 = 5;
+/// Units where these stay bound: distances to the sun, the sky, the mirrored picture.
+const RAW: u32 = 3;
+const AROUND: u32 = 4;
+const REFLECTED: u32 = 5;
 const SHADOW: i32 = 2048;
 const BLOOM: usize = 5;
 /// Bytes per baked model vertex and floats per instance.
@@ -86,11 +96,19 @@ impl Target {
     }
 }
 fn texture(g: &Gl, format: u32, w: i32, h: i32, filter: u32) -> WebGlTexture {
+    leveled(g, format, w, h, filter, 1)
+}
+fn leveled(g: &Gl, format: u32, w: i32, h: i32, filter: u32, levels: i32) -> WebGlTexture {
     let t = g.create_texture().unwrap();
     g.bind_texture(Gl::TEXTURE_2D, Some(&t));
-    g.tex_storage_2d(Gl::TEXTURE_2D, 1, format, w, h);
+    g.tex_storage_2d(Gl::TEXTURE_2D, levels, format, w, h);
+    let small = if levels > 1 {
+        Gl::LINEAR_MIPMAP_LINEAR
+    } else {
+        filter
+    };
     for (k, v) in [
-        (Gl::TEXTURE_MIN_FILTER, filter),
+        (Gl::TEXTURE_MIN_FILTER, small),
         (Gl::TEXTURE_MAG_FILTER, filter),
         (Gl::TEXTURE_WRAP_S, Gl::CLAMP_TO_EDGE),
         (Gl::TEXTURE_WRAP_T, Gl::CLAMP_TO_EDGE),
@@ -170,8 +188,11 @@ struct Screen {
     depth: WebGlTexture,
     occlusion: Target,
     fog: Target,
-    /// Reflections in puddles and lakes.
-    wet: Target,
+    /// The scene upside down, for puddles and lakes, and its depth.
+    mirror: Target,
+    mirror_depth: WebGlRenderbuffer,
+    /// How far fighters move while the shutter is open.
+    moves: Target,
     /// Fighters in flat color, to draw outlines from.
     mask: Target,
     soft: Target,
@@ -209,6 +230,26 @@ impl Screen {
         attach(g, Gl::DEPTH_ATTACHMENT, &depth);
         let mask = Target::new(g, Gl::RGBA8, w, h);
         attach(g, Gl::DEPTH_ATTACHMENT, &depth);
+        let (mw, mh) = ((w * 2 / 5).max(16), (h * 2 / 5).max(16));
+        let image = leveled(g, hdr, mw, mh, Gl::LINEAR, MIRROR_LEVELS);
+        let frame = g.create_framebuffer().unwrap();
+        g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&frame));
+        attach(g, Gl::COLOR_ATTACHMENT0, &image);
+        let mirror_depth = g.create_renderbuffer().unwrap();
+        g.bind_renderbuffer(Gl::RENDERBUFFER, Some(&mirror_depth));
+        g.renderbuffer_storage(Gl::RENDERBUFFER, Gl::DEPTH_COMPONENT24, mw, mh);
+        g.framebuffer_renderbuffer(
+            Gl::FRAMEBUFFER,
+            Gl::DEPTH_ATTACHMENT,
+            Gl::RENDERBUFFER,
+            Some(&mirror_depth),
+        );
+        let mirror = Target {
+            frame,
+            image,
+            w: mw,
+            h: mh,
+        };
         Self {
             size: (w, h),
             full,
@@ -219,7 +260,9 @@ impl Screen {
             depth,
             occlusion: Target::new(g, Gl::RGBA8, w / 2, h / 2),
             fog: Target::new(g, hdr, w / 4, h / 4),
-            wet: Target::new(g, hdr, w / 2, h / 2),
+            mirror,
+            mirror_depth,
+            moves: Target::new(g, hdr, w / 8, h / 8),
             mask,
             soft: Target::new(g, hdr, w / 2, h / 2),
             bloom: (1..=BLOOM)
@@ -232,7 +275,8 @@ impl Screen {
             &self.scene,
             &self.occlusion,
             &self.fog,
-            &self.wet,
+            &self.mirror,
+            &self.moves,
             &self.mask,
             &self.soft,
         ]
@@ -244,7 +288,7 @@ impl Screen {
         g.delete_framebuffer(Some(&self.multi));
         g.delete_framebuffer(Some(&self.resolve));
         g.delete_texture(Some(&self.depth));
-        for b in &self.buffers {
+        for b in self.buffers.iter().chain([&self.mirror_depth]) {
             g.delete_renderbuffer(Some(b));
         }
     }
@@ -464,6 +508,12 @@ pub(super) struct View<'a> {
     pub deep: f32,
     /// Waves on open water: x, z, radius and strength. At most 24.
     pub rings: &'a [[f32; 4]],
+    /// Whether anything here can mirror the scene.
+    pub mirror: bool,
+    /// How far the camera moves while the shutter is open, or none without motion blur.
+    pub pan: Option<V>,
+    /// Squares over moving fighters, colored with the way they go meanwhile.
+    pub moves: &'a Mesh,
     /// A single figure up close: sharp everywhere, with finer shadows.
     pub studio: bool,
 }
@@ -472,6 +522,7 @@ pub(super) struct Gpu {
     g: Gl,
     hdr: u32,
     scene: [Program; 2],
+    mirrors: [Program; 2],
     casters: [Program; 2],
     masks: [Program; 2],
     outline: Program,
@@ -480,8 +531,9 @@ pub(super) struct Gpu {
     shade: Program,
     fog: Program,
     veil: Program,
-    wet: Program,
-    sheen: Program,
+    sky: Program,
+    filter: Program,
+    moving: Program,
     focus: Program,
     down: Program,
     up: Program,
@@ -489,6 +541,12 @@ pub(super) struct Gpu {
     empty: WebGlVertexArrayObject,
     sun: WebGlFramebuffer,
     sun_map: WebGlTexture,
+    /// Reads distances from the sun's map, which otherwise only answers yes or no.
+    raw: WebGlSampler,
+    /// The sky as painted and as surfaces see it, and the hour it was painted for.
+    heavens: [WebGlTexture; 2],
+    painted: Option<[Pt; 4]>,
+    moved: Batch,
     base: Batch,
     props: Crowd,
     dyns: Batch,
@@ -499,6 +557,8 @@ pub(super) struct Gpu {
     screen: Option<Screen>,
     /// False drops anti-aliasing, occlusion and the lens on slow machines.
     pub full: bool,
+    /// Mirrored scenes and shadows that soften with distance.
+    pub rich: bool,
     scratch: Vec<f32>,
 }
 impl Gpu {
@@ -515,10 +575,12 @@ impl Gpu {
             Gl::RGBA8
         };
         let common = shader!("common.glsl");
-        let scene = |vertex| {
+        let scene = |vertex, head: &str| {
             Program::new(
                 &g,
-                "#define TAPS 10\n#define GLOW_LEVEL 1.7\n#define GLOW_WINDOWS 1.1\n",
+                &format!(
+                    "{head}#define SEEK 6\n#define TAPS 9\n#define GLOW_LEVEL 1.7\n#define GLOW_WINDOWS 1.1\n"
+                ),
                 &[common, vertex],
                 &[common, shader!("scene.frag")],
             )
@@ -554,9 +616,29 @@ impl Gpu {
         attach(&g, Gl::DEPTH_ATTACHMENT, &sun_map);
         g.depth_func(Gl::LEQUAL);
         matter(&g);
+        let raw = g.create_sampler().unwrap();
+        for k in [Gl::TEXTURE_MIN_FILTER, Gl::TEXTURE_MAG_FILTER] {
+            g.sampler_parameteri(&raw, k, Gl::NEAREST as i32);
+        }
+        for k in [Gl::TEXTURE_WRAP_S, Gl::TEXTURE_WRAP_T] {
+            g.sampler_parameteri(&raw, k, Gl::CLAMP_TO_EDGE as i32);
+        }
+        let heavens = [0, 1].map(|_| {
+            let t = leveled(&g, hdr, SKY, SKY / 2, Gl::LINEAR, SKY_LEVELS);
+            // East and west of the picture meet.
+            g.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_WRAP_S, Gl::REPEAT as i32);
+            t
+        });
         Self {
             hdr,
-            scene: [scene(shader!("world.vert")), scene(shader!("model.vert"))],
+            scene: [
+                scene(shader!("world.vert"), ""),
+                scene(shader!("model.vert"), ""),
+            ],
+            mirrors: [
+                scene(shader!("world.vert"), "#define MIRROR\n"),
+                scene(shader!("model.vert"), "#define MIRROR\n"),
+            ],
             casters: [
                 casters(shader!("world.vert")),
                 casters(shader!("model.vert")),
@@ -565,11 +647,16 @@ impl Gpu {
             outline: screen(shader!("outline.frag")),
             puff: Program::new(
                 &g,
-                "",
+                "precision highp sampler2DShadow;\n",
                 &[common, shader!("puff.vert")],
                 &[common, shader!("puff.frag")],
             ),
-            occlusion: screen(shader!("occlusion.frag")),
+            occlusion: Program::new(
+                &g,
+                "precision highp sampler2DShadow;\n",
+                &[shader!("screen.vert")],
+                &[common, shader!("occlusion.frag")],
+            ),
             shade: screen(shader!("shade.frag")),
             fog: Program::new(
                 &g,
@@ -578,8 +665,19 @@ impl Gpu {
                 &[common, shader!("fog.frag")],
             ),
             veil: screen(shader!("veil.frag")),
-            wet: screen(shader!("wet.frag")),
-            sheen: screen(shader!("sheen.frag")),
+            sky: Program::new(
+                &g,
+                "",
+                &[shader!("screen.vert")],
+                &[common, shader!("sky.frag")],
+            ),
+            filter: screen(shader!("filter.frag")),
+            moving: Program::new(
+                &g,
+                "",
+                &[common, shader!("move.vert")],
+                &[shader!("move.frag")],
+            ),
             focus: screen(shader!("focus.frag")),
             down: screen(shader!("down.frag")),
             up: screen(shader!("up.frag")),
@@ -587,6 +685,10 @@ impl Gpu {
             empty: g.create_vertex_array().unwrap(),
             sun,
             sun_map,
+            raw,
+            heavens,
+            painted: None,
+            moved: Batch::new(&g),
             base: Batch::new(&g),
             props: Crowd::new(&g, &models),
             dyns: Batch::new(&g),
@@ -596,6 +698,7 @@ impl Gpu {
             blood: Batch::new(&g),
             screen: None,
             full: true,
+            rich: true,
             scratch: vec![],
             cast: Cast::new(),
             g,
@@ -662,7 +765,15 @@ impl Gpu {
         g.uniform1f(p.at("wet"), e.wet);
         g.uniform1f(p.at("night"), (e.lamps * 0.45).min(1.));
         g.uniform_matrix4fv_with_f32_array(p.at("sunView"), false, sun);
-        g.uniform1f(p.at("shadowTexel"), 1. / SHADOW as f32);
+        let (reach, deep) = sun_reach(v);
+        g.uniform2f(p.at("sunSpan"), reach, deep);
+        g.uniform1i(p.at("shadowRaw"), RAW as i32);
+        g.uniform1i(p.at("around"), AROUND as i32);
+        g.uniform1i(p.at("reflected"), REFLECTED as i32);
+        let rich = self.full && self.rich;
+        g.uniform1f(p.at("rich"), f32::from(u8::from(rich || v.studio)));
+        let mirrored = rich && v.mirror && !v.studio;
+        g.uniform1f(p.at("mirrored"), f32::from(u8::from(mirrored)));
         g.uniform1f(p.at("bias"), if v.studio { 0.3 } else { 1. });
         g.uniform1i(p.at("shadowMap"), 0);
         g.uniform1i(p.at("tones"), TONES as i32);
@@ -676,6 +787,43 @@ impl Gpu {
     fn fill(&self) {
         self.g.bind_vertex_array(Some(&self.empty));
         self.g.draw_arrays(Gl::TRIANGLES, 0, 3);
+    }
+    /// Paints the sky for this hour and blurs it for every roughness. Once per arena.
+    fn paint_sky(&mut self, v: &View, sun: &[f32; 16]) {
+        let e = v.env;
+        let hour = [e.sun, e.sun_color, e.sky, e.ground];
+        if self.painted == Some(hour) {
+            return;
+        }
+        self.painted = Some(hour);
+        let g = &self.g;
+        g.disable(Gl::DEPTH_TEST);
+        g.disable(Gl::BLEND);
+        let frame = g.create_framebuffer().unwrap();
+        g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&frame));
+        attach(g, Gl::COLOR_ATTACHMENT0, &self.heavens[0]);
+        g.viewport(0, 0, SKY, SKY / 2);
+        self.lit(&self.sky, v, sun);
+        self.fill();
+        let p = &self.filter;
+        g.use_program(Some(&p.0));
+        self.image(p, 0, "image", &self.heavens[0]);
+        g.generate_mipmap(Gl::TEXTURE_2D);
+        for level in 0..SKY_LEVELS {
+            g.framebuffer_texture_2d(
+                Gl::FRAMEBUFFER,
+                Gl::COLOR_ATTACHMENT0,
+                Gl::TEXTURE_2D,
+                Some(&self.heavens[1]),
+                level,
+            );
+            g.viewport(0, 0, SKY >> level, (SKY / 2) >> level);
+            let matt = level == SKY_LEVELS - 1;
+            let rough = level as f32 / (SKY_LEVELS - 2) as f32;
+            g.uniform1f(p.at("rough"), if matt { -1. } else { rough });
+            self.fill();
+        }
+        g.delete_framebuffer(Some(&frame));
     }
     /// Draws the dynamic mesh and its models. Particles come separately.
     pub fn frame(&mut self, v: &View, m: &mut Mesh, puffs: &Mesh, marks: &mut Mesh, pools: &Pools) {
@@ -697,7 +845,13 @@ impl Gpu {
         self.puffs.send(&g, puffs);
         self.traced.0.send(&g, marks);
         self.traced.1.send(&g, &mut marks.1, &mut self.scratch);
+        if v.pan.is_some() {
+            self.moved.send(&g, v.moves);
+        }
         let sun = sun_view(v);
+        self.paint_sky(v, &sun);
+        g.active_texture(Gl::TEXTURE0 + AROUND);
+        g.bind_texture(Gl::TEXTURE_2D, Some(&self.heavens[1]));
         let s = self.screen.as_ref().unwrap();
         g.enable(Gl::DEPTH_TEST);
         g.disable(Gl::BLEND);
@@ -720,6 +874,29 @@ impl Gpu {
         }
         self.crowd.draw(&g, &self.cast);
 
+        g.bind_sampler(RAW, Some(&self.raw));
+        g.active_texture(Gl::TEXTURE0 + RAW);
+        g.bind_texture(Gl::TEXTURE_2D, Some(&self.sun_map));
+        g.active_texture(Gl::TEXTURE0);
+        g.bind_texture(Gl::TEXTURE_2D, Some(&self.sun_map));
+        if self.full && self.rich && v.mirror && !v.studio {
+            s.mirror.bind(&g);
+            g.clear_color(0., 0., 0., 0.);
+            g.clear(Gl::COLOR_BUFFER_BIT | Gl::DEPTH_BUFFER_BIT);
+            self.lit(&self.mirrors[1], v, &sun);
+            g.uniform1f(self.mirrors[1].at("cutaway"), 0.);
+            self.props.draw(&g, &self.cast);
+            self.crowd.draw(&g, &self.cast);
+            self.lit(&self.mirrors[0], v, &sun);
+            g.uniform1f(self.mirrors[0].at("cutaway"), 0.);
+            self.base.draw(&g);
+            self.dyns.draw(&g);
+            g.active_texture(Gl::TEXTURE0 + REFLECTED);
+            g.bind_texture(Gl::TEXTURE_2D, Some(&s.mirror.image));
+            g.generate_mipmap(Gl::TEXTURE_2D);
+            g.active_texture(Gl::TEXTURE0);
+        }
+
         g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&s.multi));
         g.viewport(0, 0, w, h);
         let [r, gr, b] = v.env.backdrop;
@@ -732,11 +909,8 @@ impl Gpu {
         }
         self.crowd.draw(&g, &self.cast);
         self.lit(&self.scene[0], v, &sun);
-        let gloss = self.scene[0].at("gloss");
         if !v.studio {
-            g.uniform1f(gloss, 1.);
             self.base.draw(&g);
-            g.uniform1f(gloss, 0.);
         }
         g.enable(Gl::BLEND);
         g.blend_func(Gl::SRC_ALPHA, Gl::ONE_MINUS_SRC_ALPHA);
@@ -766,10 +940,11 @@ impl Gpu {
         if self.full {
             s.occlusion.bind(&g);
             let p = &self.occlusion;
-            g.use_program(Some(&p.0));
-            g.uniform4f(p.at("cam"), 0., 0., 2. / v.span.0, 2. / v.span.1);
+            self.lit(p, v, &sun);
+            g.active_texture(Gl::TEXTURE0);
+            g.bind_texture(Gl::TEXTURE_2D, Some(&self.sun_map));
             g.uniform1f(p.at("size"), if v.studio { 0.3 } else { 1. });
-            self.image(p, 0, "depth", &s.depth);
+            self.image(p, 1, "depth", &s.depth);
             self.fill();
             s.scene.bind(&g);
             g.enable(Gl::BLEND);
@@ -779,23 +954,6 @@ impl Gpu {
             self.image(p, 0, "depth", &s.depth);
             self.image(p, 1, "occlusion", &s.occlusion.image);
             self.fill();
-            if !v.studio {
-                s.wet.bind(&g);
-                g.disable(Gl::BLEND);
-                let p = &self.wet;
-                g.use_program(Some(&p.0));
-                g.uniform4f(p.at("cam"), 0., 0., 2. / v.span.0, 2. / v.span.1);
-                g.uniform1f(p.at("time"), v.time % 3600.);
-                self.image(p, 0, "image", &s.scene.image);
-                self.image(p, 1, "depth", &s.depth);
-                self.fill();
-                s.scene.bind(&g);
-                g.enable(Gl::BLEND);
-                g.blend_func(Gl::ONE, Gl::ONE_MINUS_SRC_ALPHA);
-                g.use_program(Some(&self.sheen.0));
-                self.image(&self.sheen, 0, "image", &s.wet.image);
-                self.fill();
-            }
         }
         // Outline the fighters. The mask only keeps what the scenery leaves in sight,
         // and smoke still covers the result.
@@ -841,7 +999,9 @@ impl Gpu {
             g.enable(Gl::BLEND);
             g.blend_func(Gl::ONE, Gl::ONE_MINUS_SRC_ALPHA);
             self.lit(&self.puff, v, &sun);
-            self.image(&self.puff, 0, "depth", &s.depth);
+            g.active_texture(Gl::TEXTURE0);
+            g.bind_texture(Gl::TEXTURE_2D, Some(&self.sun_map));
+            self.image(&self.puff, 1, "depth", &s.depth);
             self.puffs.draw(&g);
         }
         g.disable(Gl::BLEND);
@@ -885,6 +1045,14 @@ impl Gpu {
         }
         g.disable(Gl::BLEND);
 
+        let pan = v.pan.filter(|_| self.full && !v.studio);
+        if pan.is_some() {
+            s.moves.bind(&g);
+            g.clear_color(0., 0., 0., 0.);
+            g.clear(Gl::COLOR_BUFFER_BIT);
+            self.lit(&self.moving, v, &sun);
+            self.moved.draw(&g);
+        }
         g.bind_framebuffer(Gl::FRAMEBUFFER, None);
         g.viewport(0, 0, w, h);
         let p = &self.grade;
@@ -892,6 +1060,11 @@ impl Gpu {
         self.image(p, 0, "image", &s.scene.image);
         self.image(p, 1, "bloom", &s.bloom[0].image);
         self.image(p, 2, "blurred", &s.soft.image);
+        self.image(p, 8, "mask", &s.mask.image);
+        self.image(p, 9, "moves", &s.moves.image);
+        let way = screen(pan.unwrap_or(V(0., 0.)), 0.);
+        g.uniform2f(p.at("pan"), -way.0 / v.span.0, way.1 / v.span.1);
+        g.uniform1f(p.at("shutter"), f32::from(u8::from(pan.is_some())));
         g.uniform1f(p.at("exposure"), v.env.exposure);
         g.uniform1f(p.at("time"), v.time % 60.);
         for (name, c) in [
@@ -902,6 +1075,11 @@ impl Gpu {
         }
         self.fill();
     }
+}
+/// Half the width and half the depth of what the sun's map covers.
+fn sun_reach(v: &View) -> (f32, f32) {
+    let reach = (v.span.0 * 0.5).hypot(v.span.1 * 0.5 / S) + if v.studio { 0.6 } else { 5. };
+    (reach, 90. + reach)
 }
 /// Orthographic view from the sun around everything on screen, moved in whole
 /// shadow texels so edges do not crawl as the camera pans.
@@ -916,8 +1094,7 @@ fn sun_view(v: &View) -> [f32; 16] {
         l[2] * r[0] - l[0] * r[2],
         l[0] * r[1] - l[1] * r[0],
     ];
-    let reach = (v.span.0 * 0.5).hypot(v.span.1 * 0.5 / S) + if v.studio { 0.6 } else { 5. };
-    let deep = 90. + reach;
+    let (reach, deep) = sun_reach(v);
     let texel = 2. * reach / SHADOW as f32;
     let along = |a: Pt| v.cam.0 * a[0] + v.cam.1 * a[2];
     let snap = |a: Pt| (along(a) / texel).round() * texel / reach;
@@ -958,6 +1135,9 @@ fn sun_view_keeps_the_screen_inside_the_shadow_map() {
             focus: 0.,
             deep: 0.,
             rings: &[],
+            mirror: false,
+            pan: None,
+            moves: &Mesh::default(),
             studio: false,
         };
         let m = sun_view(&v);

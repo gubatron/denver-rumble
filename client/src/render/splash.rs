@@ -184,6 +184,9 @@ impl Burst {
     }
 }
 impl Water {
+    pub(super) fn any(&self) -> bool {
+        !self.map.cells.is_empty()
+    }
     pub(super) fn new(s: &State, mesh: &Mesh, walls: &[Cover]) -> Self {
         Self {
             map: Surface::new(s, mesh, walls),

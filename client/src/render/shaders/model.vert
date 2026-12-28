@@ -4,6 +4,8 @@ uniform mat4 sunView;
 #elif defined(MASK)
 // A little closer than the same fighter in the scene, so they never fight for depth.
 #define PLACE(q) (project(q)-vec4(0.,0.,.0008,0.))
+#elif defined(MIRROR)
+#define PLACE(q) project((q)*vec3(1.,-1.,1.))
 #else
 #define PLACE(q) project(q)
 #endif

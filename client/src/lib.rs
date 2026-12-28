@@ -926,6 +926,8 @@ struct Client {
     kick_start: f32,
     kick_duration: f32,
     no_shake: bool,
+    /// Motion blur. Off from the start for whoever asked their system for less motion.
+    no_blur: bool,
     prev_hp: i32,
     /// Streak and star time in the last snapshot, to announce changes once.
     prev_streak: u32,
@@ -1319,6 +1321,7 @@ impl Client {
             ("setMusic", "Music", !self.quiet && !self.muted),
             ("setSound", "Sound", !self.muted),
             ("setShake", "Shake", !self.no_shake),
+            ("setBlur", "Blur", !self.no_blur),
         ] {
             html(id, &format!("{name} {}", if on { "on" } else { "off" }));
             el(id).set_class_name(if on { "" } else { "off" });
@@ -1882,6 +1885,8 @@ impl Client {
         if self.pace.frame(dt) == pace::Verdict::Simplify {
             r.simplify();
         }
+        // Phones have a battery to think of.
+        r.rich(self.pace.rich() && !self.touch.on);
         self.scale = max_scale * self.pace.scale();
         if self.wh.0 != w || self.wh.1 != h || self.scale != old {
             self.wh = V(w, h);
@@ -2003,6 +2008,7 @@ impl Client {
                 self.kick = 0.;
             }
         }
+        r.blur = !self.no_blur;
         r.frame(
             &s,
             view,
@@ -3297,6 +3303,11 @@ pub fn start() -> Result<(), JsValue> {
     {
         a.borrow_mut().fingers(true);
     }
+    a.borrow_mut().no_blur = win()
+        .match_media("(prefers-reduced-motion: reduce)")
+        .ok()
+        .flatten()
+        .is_some_and(|m| m.matches());
     bind(&el("speech"), "animationend", |_| html("speech", ""));
     // Runs before the page reacts to the same press.
     for id in [
@@ -3341,13 +3352,14 @@ pub fn start() -> Result<(), JsValue> {
         let _ = win().location().set_hash("");
         let _ = win().location().reload();
     });
-    for id in ["setMusic", "setSound", "setShake"] {
+    for id in ["setMusic", "setSound", "setShake", "setBlur"] {
         let b = a.clone();
         bind(&el(id), "click", move |_| {
             let mut a = b.borrow_mut();
             match id {
                 "setMusic" => a.quiet = !a.quiet,
                 "setSound" => a.muted = !a.muted,
+                "setBlur" => a.no_blur = !a.no_blur,
                 _ => a.no_shake = !a.no_shake,
             }
             a.settings();

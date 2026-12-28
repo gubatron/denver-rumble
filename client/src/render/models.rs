@@ -302,6 +302,9 @@ pub(super) struct Gait {
     seen: f32,
 }
 impl Gait {
+    pub fn speed(&self) -> V {
+        self.speed
+    }
     pub fn follow(&mut self, p: &Player, t: f32) {
         let dt = t - self.seen;
         if self.id != p.id || !(0. ..0.5).contains(&dt) || (p.p - self.at).len() > 3. {

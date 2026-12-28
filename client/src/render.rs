@@ -43,6 +43,14 @@ fn reach(p: &Player, cam: V, focus: f32) -> f32 {
         .max((away + wide + f.tall * 1.6 * S).abs())
 }
 #[test]
+fn motion_blur_follows_steps_but_not_jumps() {
+    let way = travel(V(0.2, 0.), 1. / 60.);
+    assert!((way.0 - 0.2).abs() < 1e-5);
+    // Half the frames, twice the step, the same blur.
+    assert!((travel(V(0.4, 0.), 1. / 30.).0 - way.0).abs() < 1e-5);
+    assert_eq!(travel(V(30., 0.), 1. / 60.).len(), 0.);
+}
+#[test]
 fn the_lens_reaches_all_of_a_boss() {
     let boss = Player {
         role: Role::Boss(Level::Underground),
@@ -544,6 +552,20 @@ pub struct Render {
     puffs: Mesh,
     /// Every living fighter again, in the color of the outline.
     marks: Mesh,
+    /// Where everybody is and which way they go, for motion blur.
+    moves: Mesh,
+    /// Where the camera was and when.
+    eye: (V, f32),
+    /// The player can turn motion blur off.
+    pub blur: bool,
+}
+/// Seconds that the shutter stays open.
+const SHUTTER: f32 = 1. / 60.;
+/// How far something moves while the shutter is open. Jumps to another place, such as a
+/// new life, are no movement.
+fn travel(step: V, dt: f32) -> V {
+    let way = step * (SHUTTER / dt.max(0.004));
+    if way.len() > 0.7 { V(0., 0.) } else { way }
 }
 impl Mesh {
     /// Copies what `from` gained since `start`, in the one color that the outline
@@ -647,7 +669,14 @@ impl Render {
             m: Mesh::default(),
             puffs: Mesh::default(),
             marks: Mesh::default(),
+            moves: Mesh::default(),
+            eye: (V(0., 0.), 0.),
+            blur: true,
         }
+    }
+    /// Mirrors and soft shadows cost the most, see [`crate::pace`].
+    pub fn rich(&mut self, on: bool) {
+        self.gpu.rich = on;
     }
     /// Give up some detail on a machine that cannot keep pace.
     pub fn simplify(&mut self) {
@@ -691,6 +720,7 @@ impl Render {
         puffs.clear();
         let marks = &mut self.marks;
         marks.clear();
+        self.moves.clear();
         let visible = |p: V, pad: f32| {
             let q = screen(p - cam, 0.);
             q.0.abs() < span.0 * 0.5 + pad && q.1.abs() < span.1 * 0.5 + pad
@@ -772,6 +802,15 @@ impl Render {
                 continue;
             }
             if visible(p.p, 3. + p.height) {
+                let way = gait.speed() * SHUTTER;
+                if p.dead == 0 && way.len() > 0.01 {
+                    let start = self.moves.0.len();
+                    let tall = p.role.figure().tall;
+                    puff(&mut self.moves, p.p, p.height + tall * 0.5, tall * 0.8, 1.);
+                    for v in self.moves.0[start..].chunks_exact_mut(6) {
+                        v[3..].copy_from_slice(&[way.0, 0., way.1]);
+                    }
+                }
                 let age = (s.tick as f32 + sub_tick - p.hurt as f32) / HZ as f32;
                 let hurt = if p.hurt > 0 {
                     (1. - age / FLASH).clamp(0., 1.)
@@ -912,7 +951,7 @@ impl Render {
                 effects::chimney(puffs, q, top, t);
             }
         }
-        effects::motes(puffs, cam, span, t);
+        effects::motes(puffs, cam, span, t, arenas::leafy(s.level));
         let mut glows = light::fight(s, sub_tick, t);
         // You carry a little light of your own.
         if let Some(p) = s.players.iter().find(|p| p.id == id && p.dead == 0) {
@@ -934,6 +973,8 @@ impl Render {
             .fold(0., f32::max);
         let ease = 1. - (-(t - self.deep.1).clamp(0., 0.1) * 6.).exp();
         self.deep = (self.deep.0 + (deep - self.deep.0) * ease, t);
+        let pan = travel(cam - self.eye.0, t - self.eye.1);
+        self.eye = (cam, t);
         let view = View {
             cam,
             span,
@@ -950,6 +991,9 @@ impl Render {
             focus,
             deep: self.deep.0,
             rings: &self.water.rings,
+            mirror: self.env.wet > 0. || self.water.any(),
+            pan: self.blur.then_some(pan),
+            moves: &self.moves,
             studio: false,
         };
         self.gpu.frame(&view, m, puffs, marks, &self.pools);
@@ -991,6 +1035,8 @@ mod wreck;
 const BLOODY: f32 = 8.;
 const FIERY: f32 = 16.;
 const SPARK: f32 = 24.;
+const LEAFY: f32 = 48.;
+const DUST: f32 = 56.;
 fn particle(m: &mut Mesh, center: V, y: f32, r: f32, strength: f32, kind: f32) {
     let start = m.0.len();
     puff(m, center, y, r, strength);

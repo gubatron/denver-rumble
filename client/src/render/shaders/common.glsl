@@ -1,5 +1,10 @@
 // Shared by every pass that lights something. World space is x, height, z.
+#ifdef MIRROR
+// The world in a puddle is seen from under the ground.
+const vec3 EYE=vec3(-.3936,-.755,.5248);
+#else
 const vec3 EYE=vec3(-.3936,.755,.5248);
+#endif
 const vec3 RIGHT=vec3(.8,0.,.6);
 const vec3 UP=vec3(.453,.656,-.604);
 const float PI=3.14159265;

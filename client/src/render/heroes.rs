@@ -297,6 +297,7 @@ fn feet(star: &Star, span: V) -> Pt {
 }
 /// Puts the figure on its stage and returns the camera and the light.
 pub(super) fn pose(m: &mut Mesh, star: &Star, wh: V, t: f32) -> (View<'static>, Env) {
+    static STILL: std::sync::OnceLock<Mesh> = std::sync::OnceLock::new();
     static NONE: std::sync::OnceLock<Env> = std::sync::OnceLock::new();
     // Height of what fills the room, and of its middle over the feet.
     let mix = |a: f32, b: f32| a + (b - a) * star.close;
@@ -365,6 +366,9 @@ pub(super) fn pose(m: &mut Mesh, star: &Star, wh: V, t: f32) -> (View<'static>, 
         focus: 0.,
         deep: 0.,
         rings: &[],
+        mirror: false,
+        pan: None,
+        moves: STILL.get_or_init(Mesh::default),
         studio: true,
     };
     (view, env)

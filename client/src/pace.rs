@@ -11,6 +11,8 @@ const LOOK: f32 = 1.2;
 #[derive(PartialEq, Debug)]
 pub enum Verdict {
     Keep,
+    /// Costly light on or off: see [`Pace::rich`].
+    Ease,
     Resize,
     /// The lowest resolution is not enough: drop effects.
     Simplify,
@@ -21,6 +23,9 @@ pub struct Pace {
     late: u32,
     strikes: u32,
     step: usize,
+    /// Whether wet ground mirrors the scene and shadows soften with distance. This goes
+    /// first, because a sharp picture matters more.
+    rich: bool,
     /// Seconds without trouble, and how many it takes to try a higher resolution.
     calm: f32,
     patience: f32,
@@ -33,6 +38,7 @@ impl Default for Pace {
             late: 0,
             strikes: 0,
             step: 0,
+            rich: true,
             calm: 0.,
             patience: 10.,
         }
@@ -41,6 +47,9 @@ impl Default for Pace {
 impl Pace {
     pub fn scale(&self) -> f32 {
         STEPS[self.step]
+    }
+    pub fn rich(&self) -> bool {
+        self.rich
     }
     pub fn frame(&mut self, dt: f32) -> Verdict {
         // Loading or a hidden tab says nothing about how fast this machine draws.
@@ -65,6 +74,11 @@ impl Pace {
                 self.calm = 0.;
                 return Verdict::Resize;
             }
+            if !self.rich && self.calm > self.patience {
+                self.rich = true;
+                self.calm = 0.;
+                return Verdict::Ease;
+            }
             return Verdict::Keep;
         }
         // Other programs cause short trouble too. Only trouble that lasts counts.
@@ -76,7 +90,10 @@ impl Pace {
         // This resolution did not hold, so wait longer before the next attempt.
         self.patience = (self.patience * 2.).min(320.);
         self.calm = 0.;
-        if self.step + 1 < STEPS.len() {
+        if self.rich {
+            self.rich = false;
+            Verdict::Ease
+        } else if self.step + 1 < STEPS.len() {
             self.step += 1;
             Verdict::Resize
         } else if late > 0.3 {
@@ -108,9 +125,23 @@ mod tests {
     #[test]
     fn a_slower_machine_settles_and_rarely_tries_again() {
         let mut p = Pace::default();
-        assert_eq!(run(&mut p, 0.021, 10.), 1);
-        assert_eq!(p.scale(), STEPS[1]);
+        assert_eq!(run(&mut p, 0.021, 10.), 2);
+        assert_eq!((p.rich(), p.scale()), (false, STEPS[1]));
         assert!(run(&mut p, 0.021, 300.) <= 8);
+    }
+    #[test]
+    fn costly_light_goes_before_the_picture_gets_coarser_and_comes_back() {
+        let mut p = Pace::default();
+        let slow = |p: &Pace| if p.rich() { 0.021_f32 } else { 0.015 };
+        for _ in 0..200 {
+            let dt = (slow(&p) * 60.).ceil() / 60.;
+            p.frame(dt);
+        }
+        assert_eq!((p.rich(), p.scale()), (false, 1.));
+        for _ in 0..60 * 60 {
+            p.frame(1. / 60.);
+        }
+        assert!(p.rich());
     }
     #[test]
     fn a_hopeless_machine_drops_effects() {

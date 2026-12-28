@@ -1,4 +1,5 @@
-// Mist that lies low over the ground, lit by the sun, the lamps and the fight. The
+// Mist that lies low over the ground and dust that hangs above it, lit by the sun, the
+// lamps and the fight. Shadows cut the light into shafts, and lamps get a cone. The
 // camera is orthographic, so every ray runs along EYE. Color holds the light on the
 // way, alpha what is left of the scene behind it.
 in vec2 uv;
@@ -7,8 +8,8 @@ uniform mat4 sunView;
 uniform highp sampler2DShadow shadowMap;
 uniform float haze;
 out vec4 outColor;
-const float TOP=5.;
-const int STEPS=10;
+const float TOP=7.5;
+const int STEPS=12;
 void main(){
   vec2 s=(uv*2.-1.)/cam.zw;
   float d=(texture(depth,uv).r*2.-1.)/-.009;
@@ -18,17 +19,17 @@ void main(){
   float low=max(p.y,-1.),span=max(TOP-low,0.)/EYE.y/float(STEPS);
   vec3 sum=vec3(0.);
   float left=1.;
-  vec3 ambient=mix(groundColor,skyColor,.7)*.24;
+  vec3 ambient=mix(groundColor,skyColor,.7)*.15;
   for(int i=0;i<STEPS;i++){
     vec3 q=p+EYE*span*(float(i)+spin);
     float swirl=fbm(q.xz*.13+vec2(time*.035,-time*.022)+q.y*.18);
-    float dense=haze*(.004+.19*exp(-max(q.y,0.)*1.25)*smoothstep(.36,.72,swirl));
+    float dense=haze*(.0045*exp(-max(q.y,0.)*.16)*(.6+.8*swirl)+.13*exp(-max(q.y,0.)*1.25)*smoothstep(.36,.72,swirl));
     vec3 m=(sunView*vec4(q,1.)).xyz*.5+.5;
-    vec3 light=ambient+sunColor*.05*texture(shadowMap,vec3(m.xy,m.z-.001));
+    vec3 light=ambient+sunColor*.13*texture(shadowMap,vec3(m.xy,m.z-.001));
     for(int j=0;j<lightCount;j++){
       vec3 l=lightAt[j].xyz-q;
       float d2=dot(l,l),r=lightAt[j].w;
-      if(d2<r*r){float k=1.-d2/(r*r);light+=lightColor[j]*k*k/(d2+4.)*.07;}
+      if(d2<r*r){float k=1.-d2/(r*r);light+=lightColor[j]*k*k/(d2+3.)*.055;}
     }
     float cut=exp(-dense*span*2.2);
     sum+=left*(1.-cut)*light;

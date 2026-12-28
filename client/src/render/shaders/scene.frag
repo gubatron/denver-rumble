@@ -6,7 +6,14 @@ uniform vec2 zone;
 uniform float cutaway,wet,night;
 uniform mat4 sunView;
 uniform highp sampler2DShadow shadowMap;
-uniform float shadowTexel,bias,gloss;
+uniform sampler2D shadowRaw; // the same map, to read distances from
+uniform vec2 sunSpan;        // half its width and half its depth, in units of the world
+uniform float bias,rich;
+uniform sampler2D around;    // the sky, blurrier in every level. See sky.frag.
+#ifndef MIRROR
+uniform sampler2D reflected; // the scene upside down, as level ground mirrors it
+uniform float mirrored;
+#endif
 uniform highp sampler2DArray tones,forms; // see matter.frag
 uniform int ringCount;
 uniform vec4 rings[24]; // x, z, radius, strength
@@ -14,32 +21,55 @@ out vec4 outColor;
 // Surface kinds. Mesh::tri and build.rs use the same numbers.
 const int PAINT=1,GLOW=2,POLYMER=3,CLOTH=4,METAL=5,VISOR=6,WOOD=7,LEAF=8,STONE=9,BRICK=10,
           GRASS=11,ROCK=12,ASPHALT=13,WINDOW=14,BLOOD=15,WATER=16,SKIN=17,HAIR=18,EYEBALL=19,WET=20,CAPE=21,GLOSS=22,LACQUER=23;
-vec3 sky(vec3 d,float rough){
-  float h=d.y;
-  vec3 c=mix(groundColor,skyColor*1.25,smoothstep(-.25,.35,h));
-  // A bright horizon and broken cloud give polished surfaces something to reflect.
-  c+=mix(sunColor,skyColor,.45)*.22*exp(-abs(h-.06)*7.);
-  vec2 q=d.xz/(abs(h)+.35);
-  c*=mix(1.,.55+.95*smoothstep(.3,.75,noise(q*2.6+4.)),(1.-rough)*.75);
-  return c;
+vec3 sky(vec3 d,float level){
+  return textureLod(around,vec2(atan(d.z,d.x+1e-5)/(2.*PI)+.5,acos(clamp(d.y,-1.,1.))/PI),level).rgb;
 }
-float sunlight(vec3 pos,vec3 n){
+const float MATT=5.; // the level that holds light for matt surfaces
+// `flat_` is the surface without its relief. It says how a wide filter has to lean.
+float sunlight(vec3 pos,vec3 n,vec3 flat_){
   float facing=dot(n,sunDir);
   if(facing<=0.)return 0.;
   vec4 s=sunView*vec4(pos+n*(.035+.05*(1.-facing))*bias,1.);
   vec3 q=s.xyz*.5+.5;
-  if(any(greaterThan(abs(s.xyz),vec3(1.))))return 1.;
-  float a=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*6.2831853;
-  float lit=0.;
-  for(int i=0;i<TAPS;i++){
-    float r=sqrt((float(i)+.5)/float(TAPS))*2.4*shadowTexel;
-    float t=float(i)*2.3999632+a;
-    lit+=texture(shadowMap,vec3(q.xy+r*vec2(cos(t),sin(t)),q.z-.0006));
+  float lit=1.;
+  if(all(lessThan(abs(s.xyz),vec3(1.)))){
+#ifdef MIRROR
+    lit=texture(shadowMap,vec3(q.xy,q.z-.0006));
+#else
+    // Shadows are sharp where they begin and melt with distance from what throws them.
+    float turn=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*6.2831853;
+    vec2 lean=vec2(dot(vec3(sunView[0][0],sunView[1][0],sunView[2][0]),flat_),dot(vec3(sunView[0][1],sunView[1][1],sunView[2][1]),flat_))
+      *sunSpan.x*sunSpan.x/sunSpan.y/max(dot(flat_,sunDir),.3);
+    float widest=.6*bias/(2.*sunSpan.x),sum=0.,hits=0.;
+    float wide=.05*bias/(2.*sunSpan.x);
+    if(rich>0.)for(int i=0;i<SEEK;i++){
+      float t=float(i)*2.3999632+turn;
+      vec2 o=sqrt((float(i)+.5)/float(SEEK))*widest*vec2(cos(t),sin(t));
+      float z=textureLod(shadowRaw,q.xy+o,0.).r;
+      if(z<q.z+dot(o,lean)-.0005){sum+=z;hits++;}
+    }
+    if(hits>0.||rich==0.){
+      if(hits>0.)wide=clamp(max(q.z-sum/hits,0.)*2.*sunSpan.y*.045,.03,.6*bias)/(2.*sunSpan.x);
+      lit=0.;
+      for(int i=0;i<TAPS;i++){
+        float t=float(i)*2.3999632+turn;
+        vec2 o=sqrt((float(i)+.5)/float(TAPS))*wide*vec2(cos(t),sin(t));
+        lit+=texture(shadowMap,vec3(q.xy+o,q.z+dot(o,lean)-.0005));
+      }
+      lit/=float(TAPS);
+    }
+#endif
   }
-  lit/=float(TAPS);
   // Slow cloud shadows drift over the arena.
   float cloud=smoothstep(.42,.72,fbm(pos.xz*.022+time*.012));
   return lit*(1.-.38*cloud);
+}
+// How much sunlight comes out here after going in on the other side: the shadow map knows
+// how thick the thing is.
+float through(vec3 pos,vec3 n,float dense){
+  vec3 q=(sunView*vec4(pos-n*.02,1.)).xyz*.5+.5;
+  float thick=max(q.z-textureLod(shadowRaw,q.xy,0.).r,0.)*2.*sunSpan.y;
+  return exp(-thick*dense);
 }
 vec3 specular(vec3 l,vec3 n,float rough,vec3 f0){
   vec3 h=normalize(l+EYE);
@@ -63,7 +93,7 @@ vec3 carve(vec3 n,float h){
 }
 // The painted materials, by layer.
 const int CONCRETE=0,TAR=1,CLIFF=2,WALL=3,TURF=4,TIMBER=5,WEAVE=6,HIDE=7,PLATE=8,EARTH=9;
-struct Matter{vec3 c;float rough,open,h,shade;vec2 slope;};
+struct Matter{vec3 c;float rough,open,h,shade;vec2 slope;vec2 qx,qy;};
 // `side` and `up` are the two directions of `uv` in the world, `n` is what they lie on.
 // `deep` is how far the relief sinks in, and `mixed` hides that the square repeats.
 Matter lay(int layer,vec2 uv,vec3 side,vec3 up,vec3 n,float deep,bool mixed){
@@ -77,6 +107,7 @@ Matter lay(int layer,vec2 uv,vec3 side,vec3 up,vec3 n,float deep,bool mixed){
     q+=lean*(h-.5);
   }
   vec4 t=textureGrad(tones,vec3(q,l),dx,dy),f=textureGrad(forms,vec3(q,l),dx,dy);
+#ifndef MIRROR
   if(mixed){
     // A second copy, turned and a little larger, takes over in patches.
     vec2 r=vec2(-q.y,q.x)*.83+.37,rx=vec2(-dx.y,dx.x)*.83,ry=vec2(-dy.y,dy.x)*.83;
@@ -85,6 +116,7 @@ Matter lay(int layer,vec2 uv,vec3 side,vec3 up,vec3 n,float deep,bool mixed){
     float k=smoothstep(.42,.58,noise(uv*.23+l*7.)+.35*(f2.b-f.b));
     t=mix(t,t2,k);f=mix(f,f2,k);
   }
+#endif
   Matter m;
   m.c=t.rgb*2.;m.rough=t.a;m.open=f.a;m.h=f.b;m.slope=(f.xy-.5)*2.5;
   // The relief throws small shadows of its own.
@@ -103,16 +135,27 @@ float leaves(vec3 p){
 // The same for figures, which have no flat sides: seen along the axis they face most.
 Matter wrap(int layer,vec3 o,float times){
   vec3 f=abs(cross(dFdx(o),dFdy(o)));
-  vec2 q=f.y>f.x&&f.y>f.z?o.xz:f.x>f.z?o.zy:o.xy;
+  bool top=f.y>f.x&&f.y>f.z,end=f.x>f.z;
+  vec2 q=top?o.xz:end?o.zy:o.xy;
+  vec3 ox=dFdx(o),oy=dFdy(o);
   Matter m;
+  m.qx=top?ox.xz:end?ox.zy:ox.xy;m.qy=top?oy.xz:end?oy.zy:oy.xy;
   vec3 at=vec3(q*times*.25+.13,float(layer));
   vec4 t=texture(tones,at),g=texture(forms,at);
   m.c=t.rgb*2.;m.rough=t.a;m.open=g.a;m.h=g.b;m.shade=1.;m.slope=(g.xy-.5)*2.5;
   return m;
 }
+// Leans a normal by the painted relief of a material that was wrapped around a figure.
+vec3 press(vec3 n,Matter m,float k){
+  vec3 sx=dFdx(vPos),sy=dFdy(vPos),a=cross(sy,n),b=cross(n,sx);
+  vec3 t=a*m.qx.x+b*m.qy.x,u=a*m.qx.y+b*m.qy.y;
+  float big=max(dot(t,t),dot(u,u));
+  if(big<1e-20)return n;
+  return normalize(n-(t*m.slope.x+u*m.slope.y)/sqrt(big)*sign(dot(sx,a))*k*smoothstep(.05,.4,dot(n,EYE)));
+}
 // Plates that have seen a war: matt paint, ground down to steel where they turn, with dirt
 // that stayed in the hollows.
-void armor(vec3 o,vec3 n,inout vec3 albedo,inout float rough,inout float metal,inout float tall,inout float open){
+void armor(vec3 o,inout vec3 n,inout vec3 albedo,inout float rough,inout float metal,inout float tall,inout float open){
   Matter m=wrap(PLATE,o,1.9),d=wrap(CONCRETE,o.yzx,2.6);
   float turn=length(fwidth(n))/(length(fwidth(vPos))+1e-4);
   float bare=smoothstep(6.,26.,turn*(.3+1.5*d.h));
@@ -123,9 +166,10 @@ void armor(vec3 o,vec3 n,inout vec3 albedo,inout float rough,inout float metal,i
   albedo=mix(albedo,vec3(.16,.13,.095)*d.c,dust*.42);
   albedo=mix(albedo,vec3(.34,.33,.32)*m.c,bare*.85);
   rough=mix(mix(.46,.8,dust),clamp(m.rough,.28,.6),bare);
-  metal=.9*bare;tall=.10*d.h/2.6+.05*m.h;open=d.open;
+  metal=.9*bare;tall=.02*d.h/2.6;open=d.open;
+  n=press(press(n,d,.55),m,.35*bare);
 }
-void main(){
+void paint(){
   if(vCut.z>0. && cutaway>0.){
     // Screen-door cutaway keeps depth correct through stacked roads and vehicles.
     float d=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
@@ -136,7 +180,7 @@ void main(){
   vec3 face=cross(dFdx(vPos),dFdy(vPos));
   vec3 n=dot(vNormal,vNormal)>.01?normalize(vNormal):normalize(face+vec3(0.,1e-12,0.));
   if(dot(n,EYE)<0.)n=dot(vNormal,vNormal)>.01?normalize(n-EYE*dot(n,EYE)*1.02):-n;
-  vec3 axis=abs(n);
+  vec3 axis=abs(n),flat_=n;
   vec3 o=vLocal;
   vec2 uv=axis.y>.6?o.xz:axis.x>axis.z?o.zy:o.xy;
   bool figure=dot(vNormal,vNormal)>.01;
@@ -162,8 +206,13 @@ void main(){
   int layer=vKind==0||vKind==STONE?CONCRETE:vKind==ASPHALT?TAR:vKind==BRICK&&axis.y<.6?WALL:vKind==BRICK?CONCRETE:vKind==GRASS?TURF:vKind==ROCK?(axis.y>.8?EARTH:CLIFF):vKind==WOOD?TIMBER:-1;
   if(layer>=0){
     vec2 at=uv;vec3 a=side,b=over;
+#ifdef MIRROR
+    const float relief=0.;
+#else
+    const float relief=1.;
+#endif
     float deep=figure?0.:layer==CLIFF?.24:layer==WALL?.10:layer==TURF?.2:layer==EARTH?.13:layer==TAR?.05:layer==CONCRETE?.035:.03;
-    mt=lay(layer,at,a,b,n,deep/fine,layer!=WALL&&layer!=TIMBER);
+    mt=lay(layer,at,a,b,n,relief*deep/fine,layer!=WALL&&layer!=TIMBER);
     float k=layer==CLIFF?1.1:layer==TURF?.8:1.;
     if(!figure)n=normalize(n-(a*mt.slope.x+b*mt.slope.y)*k*max(dot(n,EYE),.0));
     open=mt.open;shade=mt.shade;grain=mt.h;
@@ -217,20 +266,16 @@ void main(){
     mt=wrap(WEAVE,o,6.);
     float lump=fbm(o.xz*5.+o.y*vec2(4.,-3.)),fold=smoothstep(0.,.12,abs(noise(o.xz*6.+o.y*vec2(3.1,-2.3)+lump)-.5));
     albedo*=mt.c*(.55+.6*lump)*mix(.55,1.05,fold);
-    tall=.016*fold+.012*lump+.22*mt.h/6.*.29;
+    tall=.016*fold+.012*lump;
+    n=press(n,mt,.7);
     rough=mt.rough;sheen=.35;open=mt.open*mix(.6,1.,fold);
   }else if(vKind==METAL){
     mt=wrap(PLATE,o,figure?1.6:.6);
     float rust=smoothstep(.62,.9,mt.rough);
     // The painted square is nearly white where the metal is clean.
     albedo=mix(albedo*mt.c,mt.c*vec3(.30,.27,.25),rust);
-    rough=mt.rough;metal=1.-.85*rust;tall=.4*mt.h/1.6*.29;open=mt.open;
-  }else if(vKind==METAL){
-    float brushed=noise(vec2(o.x+o.z,o.y)*vec2(6.,90.));
-    float pit=noise(o.xz*31.+o.y*27.),rust=smoothstep(.52,.8,noise(o.xz*6.+o.y*8.)*.7+pit*.3);
-    tall=.007*pit;
-    albedo=mix(albedo*(.7+.4*brushed),vec3(.13,.055,.025),rust*.6);
-    rough=mix(.24+.22*brushed,.75,rust);metal=1.-.7*rust;
+    rough=mt.rough;metal=1.-.85*rust;open=mt.open;
+    n=press(n,mt,.6);
   }else if(vKind==VISOR){
     rough=.06;metal=.0;albedo*=.6;
   }else if(vKind==WOOD){
@@ -317,13 +362,13 @@ void main(){
     albedo*=(.88+.16*pores.c.r)*(.90+.16*spots);
     // Dirt and sweat.
     albedo*=mix(.91,1.03,smoothstep(.28,.6,fbm(o.xz*5.+o.y*6.)));
-    tall=.022*pores.h/9.+.0011*spots;open=.8+.2*pores.open;
+    n=press(n,pores,.22);tall=.0011*spots;open=.8+.2*pores.open;
     rough=.60-.10*spots+.10*pores.h;
   }else if(vKind==HAIR){
     // Strands run down the sides and back over the top, in locks that wander a little.
-    vec3 flat_=abs(cross(dFdx(o),dFdy(o)));
+    vec3 facet=abs(cross(dFdx(o),dFdy(o)));
     float lock=noise(vec2(o.z*9.+o.y*3.,o.x*9.-o.y*4.));
-    float across=(flat_.z>max(flat_.x,flat_.y)?o.x:o.z)+.035*lock+.006*sin((o.x+o.y)*31.);
+    float across=(facet.z>max(facet.x,facet.y)?o.x:o.z)+.035*lock+.006*sin((o.x+o.y)*31.);
     float px2=length(vec2(dFdx(o.x)+dFdx(o.z),dFdy(o.x)+dFdy(o.z)))*.8;
     // Strands thinner than a pixel melt into their average.
     float strand=.5,share=.62;
@@ -370,6 +415,13 @@ void main(){
     rough=mix(.13,.62,min(film*1.5,1.));
     tall=0.;
   }
+  if(scenery&&vKind!=WATER&&vKind!=BLOOD){
+    // No two corners of a street have aged alike: warmer, colder, paler over many steps,
+    // and hands, feet and rain leave some places smoother than others.
+    float age=.7*noise(vPos.xz*.09+vPos.y*.09+11.)+.3*noise(vPos.xz*.31+5.),worn=.5+.5*(noise(uv*1.3+vec2(23.,4.))-.5+broad-.5);
+    albedo*=mix(vec3(.80,.86,.95),vec3(1.16,1.07,.96),smoothstep(.3,.7,age));
+    rough=clamp(rough+(worn-.55)*.34,.05,1.);
+  }
   // Nothing here has been washed for years.
   float plain=dot(albedo,vec3(.3,.58,.12));
   if(vKind!=GLOW&&vKind!=BLOOD)albedo=mix(vec3(plain),albedo,figure?.84:.76)*(figure?1.:.86);
@@ -378,7 +430,7 @@ void main(){
   // Standing water after rain: dark, flat and glossy.
   if(ground>0. && wet>0. && (vKind==0||vKind==STONE||vKind==ASPHALT||vKind==BRICK||vKind==PAINT)){
     float level=fbm(vPos.xz*.17+3.)*.75+.25*noise(vPos.xz*.9);
-    float damp=smoothstep(.44,.70,level)*wet,pool=smoothstep(.635,.70,level)*wet;
+    float damp=smoothstep(.40,.60,level)*wet,pool=smoothstep(.565,.60,level)*wet;
     albedo*=1.-.42*damp;
     rough=mix(rough,.34,damp*.7);
     rough=mix(rough,.045,pool);
@@ -386,7 +438,7 @@ void main(){
     n=normalize(mix(n,vec3((noise(r+time)-.5)*.04,1.,(noise(r-time+7.)-.5)*.04),max(pool,damp*.6)));
   }
   float mirror=ground*wet*(1.-smoothstep(.04,.2,rough));
-  float gleam=ground*wet*max(mirror*.95,.42*smoothstep(.72,.3,rough));
+  float gleam=vKind==WATER?.85*step(.8,axis.y)*max(calm,0.):ground*wet*max(mirror*.95,.42*smoothstep(.72,.3,rough));
   float hurt=max(vFx.x,0.);
   if(vFx.x<0.){
     // Invincible: the figure is cast in polished gold.
@@ -400,25 +452,38 @@ void main(){
   vec3 f0=mix(vec3(.04+.055*mirror+.03*coat),albedo,metal);
   vec3 diffuse=albedo*(1.-metal);
   float nv=clamp(dot(n,EYE),0.,1.);
-  float lit=sunlight(vPos,n)*shade;
+  // Relief finer than a pixel spreads a highlight instead of making it glitter.
+  vec3 jx=dFdx(n),jy=dFdy(n);
+  rough=sqrt(sqrt(min(rough*rough*rough*rough+min(.35*(dot(jx,jx)+dot(jy,jy)),.12),1.)));
+  float lit=sunlight(vPos,n,flat_)*shade;
   // A figure shades itself in coarse steps where the light only grazes it. Fade before that.
   if(figure)lit*=smoothstep(.0,.38,dot(n,sunDir));
-  vec3 c=sunColor*lit*(diffuse*max(dot(n,sunDir),0.)/PI+specular(sunDir,n,rough,f0));
-  if(vKind==SKIN){
-    // Light that went in comes out redder, just past the edge of the shadow.
-    float edge=dot(n,sunDir);
-    c+=sunColor*diffuse*vec3(.20,.05,.025)*smoothstep(-.5,.1,edge)*smoothstep(.8,.1,edge)*(.35+.65*lit);
+  vec3 c=sunColor*1.2*lit*(diffuse*max(dot(n,sunDir),0.)/PI+specular(sunDir,n,rough,f0));
+  vec3 under=sunColor*diffuse*(1.-vFx.y);
+  if(vKind==SKIN||vKind==WET){
+    // Light that went in comes out redder around the edge of a shadow, and straight
+    // through ears, noses and fingers.
+    float edge=dot(n,sunDir),wrapped=smoothstep(-.5,.1,edge)*smoothstep(.8,.1,edge);
+    c+=under*vec3(.24,.06,.03)*wrapped*(.35+.65*lit);
+    c+=under*vec3(.55,.10,.045)*through(vPos,n,11./bias)*smoothstep(.15,-.5,edge);
+  }else if(vKind==LEAF||vKind==CAPE||vKind==CLOTH&&figure){
+    // Leaves and thin cloth light up when the sun stands behind them.
+    float behind=smoothstep(.25,-.5,dot(n,sunDir));
+    if(behind>0.)c+=under*(vKind==LEAF?vec3(.42,.50,.12):vec3(.16))*behind*through(vPos,n,vKind==LEAF?2.2:9.);
   }
-  // Light through leaves and grass.
-  if(sheen>0.&&vKind==LEAF||vKind==GRASS)c+=sunColor*diffuse*albedo.g*sheen*max(0.,dot(-n,sunDir)*.5+.35)*.5;
-  vec3 up=mix(groundColor,skyColor,n.y*.5+.5);
-  c+=diffuse*up*open;
-  vec3 env=sky(reflect(-EYE,n),rough);
+  if(vKind==LEAF||vKind==GRASS)c+=sunColor*diffuse*albedo.g*sheen*max(0.,dot(-n,sunDir)*.5+.35)*.5;
+  c+=diffuse*sky(n,MATT)*open*.84;
+  vec3 env=sky(reflect(-EYE,n),rough*4.);
   vec4 e=rough*vec4(-1.,-.0275,-.572,.022)+vec4(1.,.0425,1.04,-.04);
   float g=min(e.x*e.x,exp2(-9.28*nv))*e.x+e.y;
   vec2 ab=vec2(-1.04,1.04)*g+e.zw;
   c+=env*(f0*ab.x+ab.y)*open;
-  for(int i=0;i<lightCount;i++){
+#ifdef MIRROR
+  int shining=min(lightCount,10);
+#else
+  int shining=lightCount;
+#endif
+  for(int i=0;i<shining;i++){
     vec3 l=lightAt[i].xyz-vPos;
     float d2=dot(l,l),r=lightAt[i].w;
     if(d2>r*r)continue;
@@ -427,6 +492,22 @@ void main(){
     vec3 power=lightColor[i]*fall*fall/(d2+1.);
     c+=power*(diffuse*max(dot(n,l)*.85+.15,0.)/PI+specular(l,n,max(rough,.12),f0));
   }
+#ifndef MIRROR
+  if(gleam>.03&&mirrored>0.){
+    // The upside down picture lies exactly under its reflection. Ripples push it around,
+    // and damp tar draws it out towards the eye.
+    vec2 size=2./cam.zw,at=vec2(dot(vPos.xz-cam.xy,vec2(.8,.6)),-dot(vPos.xz-cam.xy,vec2(-.6,.8))*.755)/size+.5;
+    float dull=smoothstep(.06,.4,rough);
+    vec2 push=(n.xz-flat_.xz)*mat2(RIGHT.x,RIGHT.z,-.6*.755,.8*.755);
+    at+=push*1.5*cam.zw*.5;
+    float jump=.42*dull*cam.w*.5;
+    vec4 seen=vec4(0.);
+    for(int i=-1;i<=1;i++)seen+=textureLod(reflected,at+vec2(0.,float(i)*1.6*jump),dull*3.6)*(2.-abs(float(i)));
+    seen*=.25;
+    float k=mix(.16,.58,gleam*gleam);
+    c=c*(1.-k*.85*seen.a)+min(seen.rgb,vec3(12.))*k;
+  }
+#endif
   // A cool edge separates fighters from the ground at any hour.
   if(vFx.z>0.)c+=vFx.z*pow(1.-nv,2.8)*(skyColor*2.6+sunColor*.15)*(.35+.65*max(n.y,0.));
   c+=glow;
@@ -437,7 +518,15 @@ void main(){
     float beam=exp(-abs(dist)*5.)+.7*step(abs(dist),.1);
     c+=vec3(.12,1.9,1.3)*beam*(.75+.25*sin((vPos.x+vPos.z)*2.-time*5.));
   }
-  // The scenery leaves a note in alpha: how much of a mirror it is. See wet.frag.
-  if(gloss>0.)alpha=1.-(vKind==WATER?.8*step(.8,axis.y)*max(calm,0.):gleam);
   outColor=vec4(clamp(c,0.,80.),alpha);
+}
+void main(){
+#ifdef MIRROR
+  // Level ground is the mirror itself, and what lies under it is not in the picture. Some
+  // drivers finish the shader even after a discard, so do not start it at all.
+  if(vPos.y<.1){outColor=vec4(0.);discard;}
+  else paint();
+#else
+  paint();
+#endif
 }

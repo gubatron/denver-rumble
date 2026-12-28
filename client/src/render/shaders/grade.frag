@@ -1,32 +1,62 @@
 in vec2 uv;
-uniform sampler2D image,bloom,blurred;
+uniform sampler2D image,bloom,blurred,mask,moves;
 uniform float exposure,time;
 uniform vec3 shadowsTint,lightsTint;
+uniform vec2 pan; // what stands still moves this far while the shutter is open
+uniform float shutter;
 out vec4 outColor;
-// Narkowicz-style filmic curve with a softer shoulder for saturated lights.
-vec3 film(vec3 x){return clamp(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14),0.,1.);}
+// AgX, after Troy Sobotka, with Benjamin Wrensch's fit: bright colors pale the way they do
+// on film, and no lamp turns into a flat patch of pure yellow.
+vec3 film(vec3 c){
+  c=mat3(.842479062253094,.0423282422610123,.0423756549057051,.0784335999999992,.878468636469772,.0784336,.0792237451477643,.0791661274605434,.879142973793104)*c;
+  c=clamp((log2(max(c,1e-7))+12.47393)/16.5,0.,1.);
+  vec3 q=c*c,f=q*q;
+  c=15.5*f*q-40.14*f*c+31.96*f-6.868*q*c+.4298*q+.1191*c-.00232;
+  // A stronger print of it: deeper blacks and more color.
+  c=pow(max(c,0.),vec3(1.8));
+  float l=dot(c,vec3(.2126,.7152,.0722));
+  c=max(l+1.30*(c-l),0.);
+  return clamp(mat3(1.19687900512017,-.0528968517574562,-.0529716355144438,-.0980208811401368,1.15190312990417,-.0980434501171241,-.0990297440797205,-.0989611768448433,1.15107367264116)*c,0.,1.);
+}
 vec3 squeeze(vec3 x){return x/(1.+x);}
 void main(){
   vec3 c=texture(image,uv).rgb;
   vec4 soft=texture(blurred,uv);
+  vec2 px=1./vec2(textureSize(image,0));
+  float grain=fract(52.98*fract(dot(gl_FragCoord.xy+fract(time)*60.,vec2(.0671,.00584))));
   c=mix(c,soft.rgb,smoothstep(.04,.3,soft.a));
   // Crisp edges: the lens is sharp now, so bring out cracks and rivets. Squeezed first,
   // or every highlight would get a dark rim.
-  vec2 px=1./vec2(textureSize(image,0));
   vec3 near=.25*(squeeze(texture(image,uv+vec2(px.x,0.)).rgb)+squeeze(texture(image,uv-vec2(px.x,0.)).rgb)+squeeze(texture(image,uv+vec2(0.,px.y)).rgb)+squeeze(texture(image,uv-vec2(0.,px.y)).rgb));
   vec3 own=squeeze(c);
-  c*=1.+clamp((own-near)/(own+.05),-.3,.3)*.55;
-  c+=texture(bloom,uv).rgb*.05;
+  c*=1.+clamp((own-near)/(own+.05),-.25,.25)*.42;
+  if(shutter>0.){
+    // Fighters smear along their own way, the ground against the way of the camera. The
+    // mask keeps the two apart, so whoever the camera follows stays sharp.
+    vec2 way=texture(moves,uv).xy+pan;
+    if(max(dot(way/px,way/px),dot(pan/px,pan/px))>.6){
+      vec3 sum=vec3(0.);
+      for(int i=0;i<9;i++){
+        float t=(float(i)+grain)/9.-.5;
+        vec2 a=uv+way*t,b=uv+pan*t;
+        vec3 back=mix(texture(image,b).rgb,c,texture(mask,b).a);
+        sum+=min(mix(back,texture(image,a).rgb,texture(mask,a).a),vec3(18.));
+      }
+      c=sum/9.;
+    }
+  }
+  // Glare, a little redder than what causes it, as in the back of a film.
+  c+=texture(bloom,uv).rgb*vec3(.058,.048,.044);
   vec2 d=uv-.5;
-  c*=.96*exposure*(1.-smoothstep(.12,.62,dot(d,d))*.62);
-  // Very bright colors drift to white, as they do on film.
-  float peak=max(c.r,max(c.g,c.b));
-  c=mix(c,vec3(peak),smoothstep(1.4,9.,peak)*.55);
-  c=pow(film(c),vec3(1./2.2));
+  c*=2.1*exposure*(1.-smoothstep(.14,.66,dot(d,d))*.5);
+  c=film(c);
+  // A gentle S: open lights, firm shadows.
+  c=mix(c,c*c*(3.-2.*c),.38)*1.04;
+  // Split toning: every arena has its own shadows and its own lights.
   float l=dot(c,vec3(.25,.65,.1));
-  c*=mix(shadowsTint,lightsTint,smoothstep(.1,.75,l));
-  c=mix(vec3(l),c,mix(.86,1.12,smoothstep(.08,.6,l)));
-  c=mix(c,c*c*(3.-2.*c),.5);
-  c+=(fract(52.98*fract(dot(gl_FragCoord.xy+fract(time)*60.,vec2(.0671,.00584))))-.5)*.014;
+  c*=mix(shadowsTint,lightsTint,smoothstep(.08,.7,l));
+  c=mix(vec3(l),c,mix(.9,1.06,smoothstep(.05,.5,l)));
+  // Grain sits in the middle tones.
+  c+=(grain-.5)*mix(.010,.022,4.*l*(1.-l));
   outColor=vec4(c,1.);
 }

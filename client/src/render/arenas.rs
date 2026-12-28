@@ -54,6 +54,14 @@ pub struct Scene {
     pub(super) build: fn(&mut Mesh, &[Cover]),
     pub(super) live: fn(&mut Mesh, &mut Vec<Light>, f32),
 }
+/// Where trees drop their leaves on the fight.
+pub(super) fn leafy(level: Level) -> bool {
+    use Level::*;
+    matches!(
+        level,
+        WashPark | Cheesman | CityPark | Tennyson | Zoo | Confluence | Capitol | Denver
+    )
+}
 pub fn scene(level: Level, huge: bool) -> Option<Scene> {
     Some(match (level, huge) {
         (Level::Denver, true) => union_station_huge::SCENE,

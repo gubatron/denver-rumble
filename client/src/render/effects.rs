@@ -238,14 +238,17 @@ pub(super) fn burning(puffs: &mut Mesh, p: &Player, t: f32) {
 }
 /// Embers rise and ash falls everywhere. Each speck belongs to a place in the world, so
 /// that they stay behind when the camera moves on.
-pub(super) fn motes(puffs: &mut Mesh, cam: V, span: V, t: f32) {
+pub(super) fn motes(puffs: &mut Mesh, cam: V, span: V, t: f32, leafy: bool) {
     const FIELD: f32 = 44.;
-    const COUNT: usize = 90;
+    const COUNT: usize = 170;
     let wrap = |x: f32, c: f32| c + (x - c + FIELD / 2.).rem_euclid(FIELD) - FIELD / 2.;
     for i in 0..COUNT {
         let n = i as f32;
         let pace = 0.5 + (n * 0.713).fract();
-        let ember = i % 3 != 0;
+        // Half of it is dust, which only shows in the light.
+        let dust = i % 2 == 0;
+        let leaf = leafy && i % 6 == 1;
+        let ember = !leaf && (dust || i % 3 != 0);
         let life = (t * 0.11 * pace + n * 0.618).fract();
         let sway = V((t * pace + n).sin(), (t * 0.8 * pace + n * 2.).cos()) * 0.5;
         let drift = V(t * 0.5 * pace, t * -0.3);
@@ -257,7 +260,13 @@ pub(super) fn motes(puffs: &mut Mesh, cam: V, span: V, t: f32) {
             continue;
         }
         let show = (life * 8.).min((1. - life) * 3.).min(1.);
-        if ember {
+        if dust {
+            particle(puffs, q, y, 0.05 + 0.04 * pace, show * 0.9, DUST);
+        } else if leaf {
+            // Its strength also tells one leaf from the next.
+            let own = 0.6 + 0.39 * (n * 0.618).fract();
+            particle(puffs, q, y, 0.14 * show, own, LEAFY);
+        } else if ember {
             let flicker = 0.6 + 0.4 * (t * 9. * pace + n * 5.).sin();
             particle(puffs, q, y, 0.055, 0.5 * show * flicker, SPARK);
         } else {
