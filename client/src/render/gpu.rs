@@ -17,6 +17,7 @@ const MIRROR_LEVELS: i32 = 4;
 const RAW: u32 = 3;
 const AROUND: u32 = 4;
 const REFLECTED: u32 = 5;
+const LAMPLIGHT: u32 = 10;
 const SHADOW: i32 = 2048;
 const BLOOM: usize = 5;
 /// Bytes per baked model vertex and floats per instance.
@@ -35,7 +36,7 @@ impl Program {
         for (kind, parts) in [(Gl::VERTEX_SHADER, vertex), (Gl::FRAGMENT_SHADER, fragment)] {
             let sh = g.create_shader(kind).unwrap();
             let src = format!(
-                "#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;precision highp sampler2DArray;\n{head}{}",
+                "#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;precision highp sampler2DArray;precision highp sampler3D;\n{head}{}",
                 parts.concat()
             );
             g.shader_source(&sh, &src);
@@ -322,6 +323,15 @@ impl Crowd {
     }
     fn send(&mut self, g: &Gl, instances: &[Instance], scratch: &mut Vec<f32>) {
         // Sort small keys, not the instances: those are ten times as big.
+        self.spans.clear();
+        scratch.clear();
+        self.add(instances, scratch);
+        self.upload(g, scratch);
+    }
+    /// Appends to what will be drawn, and says which spans that made.
+    fn add(&mut self, instances: &[Instance], scratch: &mut Vec<f32>) -> std::ops::Range<usize> {
+        let from = self.spans.len();
+        let before = scratch.len() / INSTANCE;
         self.order.clear();
         self.order.extend(
             (0u64..)
@@ -329,16 +339,17 @@ impl Crowd {
                 .map(|(n, i)| u64::from(i.clay) << 48 | (i.model as u64) << 32 | n),
         );
         self.order.sort_unstable();
-        scratch.clear();
-        self.spans.clear();
         for (n, key) in self.order.iter().enumerate() {
             let i = &instances[*key as u32 as usize];
             scratch.extend_from_slice(&i.data);
-            match self.spans.last_mut() {
+            match self.spans[from..].last_mut() {
                 Some(s) if s.0 == i.model && s.1 == i.clay => s.3 += 1,
-                _ => self.spans.push((i.model, i.clay, n as i32, 1)),
+                _ => self.spans.push((i.model, i.clay, (before + n) as i32, 1)),
             }
         }
+        from..self.spans.len()
+    }
+    fn upload(&self, g: &Gl, scratch: &[f32]) {
         g.bind_buffer(Gl::ARRAY_BUFFER, Some(&self.buffer));
         // Buffer data is copied synchronously before any further Wasm allocations.
         unsafe {
@@ -347,11 +358,17 @@ impl Crowd {
         }
     }
     fn draw(&self, g: &Gl, cast: &Cast) {
+        self.some(g, cast, 0..self.spans.len());
+    }
+    fn some(&self, g: &Gl, cast: &Cast, spans: std::ops::Range<usize>) {
+        if spans.is_empty() {
+            return;
+        }
         g.bind_vertex_array(Some(&self.vao));
         // Baked models come first, all from one buffer. Every sculpt has its own.
         vertices(g, &self.models);
         let stride = INSTANCE as i32 * 4;
-        for &(model, clay, first, count) in &self.spans {
+        for &(model, clay, first, count) in &self.spans[spans] {
             let (at, n) = match clay {
                 0 => models::range(model),
                 clay => {
@@ -517,7 +534,126 @@ pub(super) struct View<'a> {
     /// A single figure up close: sharp everywhere, with finer shadows.
     pub studio: bool,
 }
+/// Pictures of distances around lights. See lamps.rs.
+struct LampMaps {
+    /// Only what stands still, then the same with everybody in it.
+    still: (WebGlFramebuffer, WebGlTexture),
+    live: (WebGlFramebuffer, WebGlTexture),
+    lamps: lamps::Lamps,
+    /// The scenery's buffer again, in the order of the cells.
+    vao: WebGlVertexArrayObject,
+    order: WebGlBuffer,
+    cells: lamps::Cells,
+    /// Standing models, where they are and how far they reach.
+    props: Vec<(Instance, Pt, f32)>,
+    /// What is drawn for one light after the other.
+    crowd: Crowd,
+    loose: Batch,
+    /// How far each baked model reaches from its origin.
+    reach: HashMap<usize, f32>,
+}
+impl LampMaps {
+    fn new(g: &Gl, models: &WebGlBuffer, base: &Batch) -> Self {
+        let map = || {
+            let (w, h) = (
+                lamps::TILE * lamps::FACES as i32,
+                lamps::TILE * lamps::SLOTS as i32,
+            );
+            let image = texture(g, Gl::DEPTH_COMPONENT24, w, h, Gl::LINEAR);
+            g.tex_parameteri(
+                Gl::TEXTURE_2D,
+                Gl::TEXTURE_COMPARE_MODE,
+                Gl::COMPARE_REF_TO_TEXTURE as i32,
+            );
+            let frame = g.create_framebuffer().unwrap();
+            g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&frame));
+            attach(g, Gl::DEPTH_ATTACHMENT, &image);
+            (frame, image)
+        };
+        let vao = g.create_vertex_array().unwrap();
+        g.bind_vertex_array(Some(&vao));
+        g.bind_buffer(Gl::ARRAY_BUFFER, Some(&base.1));
+        for i in 0..2 {
+            g.enable_vertex_attrib_array(i);
+            g.vertex_attrib_pointer_with_i32(i, 3, Gl::FLOAT, false, 24, i as i32 * 12);
+        }
+        let order = g.create_buffer().unwrap();
+        g.bind_buffer(Gl::ELEMENT_ARRAY_BUFFER, Some(&order));
+        g.bind_vertex_array(None);
+        Self {
+            still: map(),
+            live: map(),
+            lamps: lamps::Lamps::default(),
+            vao,
+            order,
+            cells: lamps::Cells::default(),
+            props: vec![],
+            crowd: Crowd::new(g, models),
+            loose: Batch::new(g),
+            reach: HashMap::new(),
+        }
+    }
+    /// Where a model stands and how far it reaches.
+    fn ball(&mut self, i: &Instance) -> (Pt, f32) {
+        let d = &i.data;
+        let long = (0..3)
+            .map(|c| (0..3).map(|r| d[r * 4 + c].powi(2)).sum::<f32>())
+            .fold(0., f32::max)
+            .sqrt();
+        let r = if i.clay > 0 {
+            1.4
+        } else {
+            *self.reach.entry(i.model as usize).or_insert_with(|| {
+                let (at, n) = models::range(i.model);
+                models::DATA[at as usize * VERTEX as usize..][..n as usize * VERTEX as usize]
+                    .chunks_exact(VERTEX as usize)
+                    .map(|v| {
+                        let at = |k: usize| f32::from_le_bytes(v[k..k + 4].try_into().unwrap());
+                        at(0).powi(2) + at(4).powi(2) + at(8).powi(2)
+                    })
+                    .fold(0., f32::max)
+                    .sqrt()
+            })
+        };
+        ([d[3], d[7], d[11]], r * long)
+    }
+    fn load(&mut self, g: &Gl, scene: &Mesh) {
+        let (cells, order) = lamps::Cells::new(&scene.0);
+        self.cells = cells;
+        g.bind_vertex_array(Some(&self.vao));
+        g.bind_buffer(Gl::ELEMENT_ARRAY_BUFFER, Some(&self.order));
+        // Buffer data is copied synchronously before any further Wasm allocations.
+        unsafe {
+            let view = js_sys::Uint32Array::view(&order);
+            g.buffer_data_with_array_buffer_view(Gl::ELEMENT_ARRAY_BUFFER, &view, Gl::STATIC_DRAW);
+        }
+        g.bind_vertex_array(None);
+        self.load_props(scene);
+    }
+    fn load_props(&mut self, scene: &Mesh) {
+        self.props = scene
+            .1
+            .iter()
+            .map(|i| {
+                let (at, r) = self.ball(i);
+                (*i, at, r)
+            })
+            .collect();
+        self.lamps.reset();
+    }
+}
+/// The part of a map that belongs to one light, or to one of its sides.
+fn tile(slot: usize, face: Option<usize>) -> [i32; 4] {
+    let t = lamps::TILE;
+    match face {
+        Some(f) => [f as i32 * t, slot as i32 * t, t, t],
+        None => [0, slot as i32 * t, t * lamps::FACES as i32, t],
+    }
+}
 pub(super) struct Gpu {
+    around: LampMaps,
+    /// Slot and strength of each light's shadows in this frame.
+    lamped: Vec<[f32; 2]>,
     cast: Cast,
     g: Gl,
     hdr: u32,
@@ -575,11 +711,19 @@ impl Gpu {
             Gl::RGBA8
         };
         let common = shader!("common.glsl");
+        let lamps_head = format!(
+            "#define LAMPS\n#define LAMP_SLOTS {}.\n#define LAMP_FACES {}.\n#define LAMP_NEAR {:?}\n#define LAMP_FAR {:?}\n#define LAMP_MARGIN {:?}\n#define LAMP_TAPS 6\n",
+            lamps::SLOTS,
+            lamps::FACES,
+            lamps::PLANES.0,
+            lamps::PLANES.1,
+            lamps::MARGIN,
+        );
         let scene = |vertex, head: &str| {
             Program::new(
                 &g,
                 &format!(
-                    "{head}#define SEEK 6\n#define TAPS 9\n#define GLOW_LEVEL 1.7\n#define GLOW_WINDOWS 1.1\n"
+                    "precision highp sampler2DShadow;\n{head}#define SEEK 6\n#define TAPS 9\n#define GLOW_LEVEL 1.7\n#define GLOW_WINDOWS 1.1\n"
                 ),
                 &[common, vertex],
                 &[common, shader!("scene.frag")],
@@ -629,11 +773,14 @@ impl Gpu {
             g.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_WRAP_S, Gl::REPEAT as i32);
             t
         });
+        let base = Batch::new(&g);
         Self {
+            around: LampMaps::new(&g, &models, &base),
+            lamped: vec![],
             hdr,
             scene: [
-                scene(shader!("world.vert"), ""),
-                scene(shader!("model.vert"), ""),
+                scene(shader!("world.vert"), &lamps_head),
+                scene(shader!("model.vert"), &lamps_head),
             ],
             mirrors: [
                 scene(shader!("world.vert"), "#define MIRROR\n"),
@@ -660,7 +807,7 @@ impl Gpu {
             shade: screen(shader!("shade.frag")),
             fog: Program::new(
                 &g,
-                "precision highp sampler2DShadow;\n",
+                &format!("precision highp sampler2DShadow;\n{lamps_head}"),
                 &[shader!("screen.vert")],
                 &[common, shader!("fog.frag")],
             ),
@@ -689,7 +836,7 @@ impl Gpu {
             heavens,
             painted: None,
             moved: Batch::new(&g),
-            base: Batch::new(&g),
+            base,
             props: Crowd::new(&g, &models),
             dyns: Batch::new(&g),
             crowd: Crowd::new(&g, &models),
@@ -721,14 +868,16 @@ impl Gpu {
     }
     pub fn load(&mut self, scene: &mut Mesh) {
         self.base.send(&self.g, scene);
-        self.props.send(&self.g, &mut scene.1, &mut self.scratch);
+        self.props.send(&self.g, &scene.1, &mut self.scratch);
+        self.around.load(&self.g, scene);
     }
     /// Bring the scenery up to date after `changed` ranges of its vertex data did.
-    pub fn patch(&self, scene: &Mesh, changed: &[std::ops::Range<usize>]) {
+    pub fn patch(&mut self, scene: &Mesh, changed: &[std::ops::Range<usize>]) {
         self.base.patch(&self.g, scene, changed);
     }
     pub fn load_props(&mut self, scene: &mut Mesh) {
-        self.props.send(&self.g, &mut scene.1, &mut self.scratch);
+        self.props.send(&self.g, &scene.1, &mut self.scratch);
+        self.around.load_props(scene);
     }
     fn lit(&self, p: &Program, v: &View, sun: &[f32; 16]) {
         let g = &self.g;
@@ -755,6 +904,9 @@ impl Gpu {
             }
             g.uniform4fv_with_f32_array(p.at("lightAt"), &at);
             g.uniform3fv_with_f32_array(p.at("lightColor"), &color);
+            if self.lamped.len() == v.lights.len() {
+                g.uniform2fv_with_f32_array(p.at("lampShade"), self.lamped.as_flattened());
+            }
         }
         g.uniform1i(p.at("ringCount"), v.rings.len() as i32);
         if !v.rings.is_empty() {
@@ -776,6 +928,7 @@ impl Gpu {
         g.uniform1f(p.at("mirrored"), f32::from(u8::from(mirrored)));
         g.uniform1f(p.at("bias"), if v.studio { 0.3 } else { 1. });
         g.uniform1i(p.at("shadowMap"), 0);
+        g.uniform1i(p.at("lampMap"), LAMPLIGHT as i32);
         g.uniform1i(p.at("tones"), TONES as i32);
         g.uniform1i(p.at("forms"), TONES as i32 + 1);
     }
@@ -825,6 +978,135 @@ impl Gpu {
         }
         g.delete_framebuffer(Some(&frame));
     }
+    /// Draws what the lights with a slot see. The casters are ready for the sun.
+    fn lamp_shadows(&mut self, v: &View, m: &Mesh, sun: &[f32; 16]) {
+        self.lamped.clear();
+        if !(self.full && self.rich) || v.studio {
+            self.lamped.resize(v.lights.len(), [-1., 0.]);
+            return;
+        }
+        self.lamped = self.around.lamps.assign(v.lights, v.cam, v.time);
+        let g = self.g.clone();
+        // Who stands where, once for all lights.
+        let folk: Vec<_> = m.1.iter().map(|i| (i, self.around.ball(i))).collect();
+        let a = &mut self.around;
+        a.crowd.spans.clear();
+        self.scratch.clear();
+        let mut loose: Vec<f32> = vec![];
+        let mut jobs = vec![];
+        for (n, slot) in a.lamps.slots.iter_mut().enumerate() {
+            let Some(s) = slot else { continue };
+            let at = s.at;
+            let flat = V(at[0], at[2]);
+            let away = |p: Pt| (V(p[0], p[2]) - flat).len();
+            let stale = std::mem::take(&mut s.stale);
+            let mut few = |list: &mut dyn Iterator<Item = &Instance>| {
+                let list: Vec<Instance> = list.copied().collect();
+                a.crowd.add(&list, &mut self.scratch)
+            };
+            let props: [_; lamps::FACES] = std::array::from_fn(|f| {
+                few(&mut a
+                    .props
+                    .iter()
+                    .filter(|(_, p, r)| {
+                        stale && away(*p) - r < lamps::FAR && lamps::touches(at, f, *p, *r)
+                    })
+                    .map(|(i, ..)| i))
+            });
+            let near: [_; lamps::FACES] = std::array::from_fn(|f| {
+                few(&mut folk
+                    .iter()
+                    .filter(|(_, (p, r))| {
+                        away(*p) - r < lamps::NEAR_FOLK && lamps::touches(at, f, *p, *r)
+                    })
+                    .map(|(i, _)| *i))
+            });
+            let first = loose.len() / 6;
+            for t in m.0.chunks_exact(18) {
+                if away([t[0], t[1], t[2]]) < lamps::NEAR_FOLK && lamps::casts(t) {
+                    loose.extend_from_slice(t);
+                }
+            }
+            let some = first..loose.len() / 6;
+            let busy = !some.is_empty() || near.iter().any(|r| !r.is_empty());
+            let wipe = stale || busy || s.used;
+            s.used = busy;
+            jobs.push((n, at, stale, wipe, props, near, some));
+        }
+        if jobs.is_empty() {
+            return;
+        }
+        a.crowd.upload(&g, &self.scratch);
+        g.bind_buffer(Gl::ARRAY_BUFFER, Some(&a.loose.1));
+        // Buffer data is copied synchronously before any further Wasm allocations.
+        unsafe {
+            let view = js_sys::Float32Array::view(&loose);
+            g.buffer_data_with_array_buffer_view(Gl::ARRAY_BUFFER, &view, Gl::DYNAMIC_DRAW);
+        }
+        g.active_texture(Gl::TEXTURE0 + LAMPLIGHT);
+        g.bind_texture(Gl::TEXTURE_2D, None);
+        g.active_texture(Gl::TEXTURE0);
+        for c in &self.casters {
+            self.lit(c, v, sun);
+        }
+        let a = &self.around;
+        let aim = |c: &Program, slot: usize, at: Pt, face: usize| {
+            let [x, y, w, h] = tile(slot, Some(face));
+            g.viewport(x, y, w, h);
+            g.uniform_matrix4fv_with_f32_array(c.at("sunView"), false, &lamps::side(at, face));
+        };
+        g.enable(Gl::SCISSOR_TEST);
+        g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&a.still.0));
+        for (n, at, _, _, props, ..) in jobs.iter().filter(|j| j.2) {
+            let [x, y, w, h] = tile(*n, None);
+            g.scissor(x, y, w, h);
+            g.clear(Gl::DEPTH_BUFFER_BIT);
+            g.use_program(Some(&self.casters[0].0));
+            g.bind_vertex_array(Some(&a.vao));
+            let mut runs = a.cells.runs(V(at[0], at[2]), lamps::FAR);
+            runs.push(a.cells.wide);
+            for face in 0..lamps::FACES {
+                aim(&self.casters[0], *n, *at, face);
+                for &(first, count) in &runs {
+                    g.draw_elements_with_i32(
+                        Gl::TRIANGLES,
+                        count as i32,
+                        Gl::UNSIGNED_INT,
+                        first as i32 * 4,
+                    );
+                }
+            }
+            g.use_program(Some(&self.casters[1].0));
+            for (face, spans) in props.iter().enumerate() {
+                aim(&self.casters[1], *n, *at, face);
+                a.crowd.some(&g, &self.cast, spans.clone());
+            }
+        }
+        g.disable(Gl::SCISSOR_TEST);
+        g.bind_framebuffer(Gl::READ_FRAMEBUFFER, Some(&a.still.0));
+        g.bind_framebuffer(Gl::DRAW_FRAMEBUFFER, Some(&a.live.0));
+        for (n, ..) in jobs.iter().filter(|j| j.3) {
+            let [x, y, w, h] = tile(*n, None);
+            let (r, t) = (x + w, y + h);
+            g.blit_framebuffer(x, y, r, t, x, y, r, t, Gl::DEPTH_BUFFER_BIT, Gl::NEAREST);
+        }
+        g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&a.live.0));
+        for (n, at, _, _, _, near, some) in &jobs {
+            if !some.is_empty() {
+                g.use_program(Some(&self.casters[0].0));
+                g.bind_vertex_array(Some(&a.loose.0));
+                for face in 0..lamps::FACES {
+                    aim(&self.casters[0], *n, *at, face);
+                    g.draw_arrays(Gl::TRIANGLES, some.start as i32, some.len() as i32);
+                }
+            }
+            g.use_program(Some(&self.casters[1].0));
+            for (face, spans) in near.iter().enumerate().filter(|s| !s.1.is_empty()) {
+                aim(&self.casters[1], *n, *at, face);
+                a.crowd.some(&g, &self.cast, spans.clone());
+            }
+        }
+    }
     /// Draws the dynamic mesh and its models. Particles come separately.
     pub fn frame(&mut self, v: &View, m: &mut Mesh, puffs: &Mesh, marks: &mut Mesh, pools: &Pools) {
         let g = self.g.clone();
@@ -844,7 +1126,7 @@ impl Gpu {
         self.crowd.send(&g, &m.1, &mut self.scratch);
         self.puffs.send(&g, puffs);
         self.traced.0.send(&g, marks);
-        self.traced.1.send(&g, &mut marks.1, &mut self.scratch);
+        self.traced.1.send(&g, &marks.1, &mut self.scratch);
         if v.pan.is_some() {
             self.moved.send(&g, v.moves);
         }
@@ -852,7 +1134,6 @@ impl Gpu {
         self.paint_sky(v, &sun);
         g.active_texture(Gl::TEXTURE0 + AROUND);
         g.bind_texture(Gl::TEXTURE_2D, Some(&self.heavens[1]));
-        let s = self.screen.as_ref().unwrap();
         g.enable(Gl::DEPTH_TEST);
         g.disable(Gl::BLEND);
         g.active_texture(Gl::TEXTURE0);
@@ -873,6 +1154,11 @@ impl Gpu {
             self.props.draw(&g, &self.cast);
         }
         self.crowd.draw(&g, &self.cast);
+
+        self.lamp_shadows(v, m, &sun);
+        let s = self.screen.as_ref().unwrap();
+        g.active_texture(Gl::TEXTURE0 + LAMPLIGHT);
+        g.bind_texture(Gl::TEXTURE_2D, Some(&self.around.live.1));
 
         g.bind_sampler(RAW, Some(&self.raw));
         g.active_texture(Gl::TEXTURE0 + RAW);

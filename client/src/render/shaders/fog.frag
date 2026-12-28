@@ -29,7 +29,15 @@ void main(){
     for(int j=0;j<lightCount;j++){
       vec3 l=lightAt[j].xyz-q;
       float d2=dot(l,l),r=lightAt[j].w;
-      if(d2<r*r){float k=1.-d2/(r*r);light+=lightColor[j]*k*k/(d2+3.)*.055;}
+      if(d2<r*r){
+        float k=1.-d2/(r*r);
+        k*=k/(d2+3.)*.055;
+#ifdef LAMPS
+        vec2 at;vec3 tile;
+        if(lampShade[j].y>0.&&lampSees(j,q,at,tile))k*=1.-lampShade[j].y*(1.-lampLit(at,tile));
+#endif
+        light+=lightColor[j]*k;
+      }
     }
     float cut=exp(-dense*span*2.2);
     sum+=left*(1.-cut)*light;

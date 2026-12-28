@@ -151,6 +151,8 @@ pub(super) struct Light {
     pub at: Pt,
     pub reach: f32,
     pub color: Pt,
+    /// Whether it may throw shadows. Lights inside a body would only darken everything.
+    pub casts: bool,
 }
 /// Matches the array size in common.glsl.
 const MOST: usize = 24;
@@ -160,7 +162,11 @@ pub(super) fn light(p: V, h: f32, reach: f32, color: u32, power: f32) -> Light {
         at: pt(p, h),
         reach,
         color: [c(16), c(8), c(0)],
+        casts: true,
     }
+}
+fn faint(l: Light) -> Light {
+    Light { casts: false, ..l }
 }
 /// Lamps and signs that belong to the arena.
 pub(super) fn fixed(
@@ -290,22 +296,34 @@ pub(super) fn fight(s: &State, sub_tick: f32, time: f32) -> Vec<Light> {
     }
     for p in s.players.iter().filter(|p| p.flying && p.dead == 0) {
         let flicker = 0.85 + 0.15 * (time * 40. + p.id as f32).sin();
-        out.push(light(p.p, p.height + 0.2, 6., 0x40a0ff, 14. * flicker));
+        out.push(faint(light(
+            p.p,
+            p.height + 0.2,
+            6.,
+            0x40a0ff,
+            14. * flicker,
+        )));
     }
     for p in s.players.iter().filter(|p| p.burn > 0) {
         let flicker = 0.8 + 0.2 * (time * 31. + p.id as f32).sin();
-        out.push(light(p.p, p.height + 1.2, 6., 0xff8428, 22. * flicker));
+        out.push(faint(light(
+            p.p,
+            p.height + 1.2,
+            6.,
+            0xff8428,
+            22. * flicker,
+        )));
     }
     for p in s.players.iter().filter(|p| gilded(p)) {
         let pulse = 0.85 + 0.15 * (time * 9.).sin();
-        out.push(light(p.p, p.height + 1.3, 8., 0xffb52e, 26. * pulse));
+        out.push(faint(light(p.p, p.height + 1.3, 8., 0xffb52e, 26. * pulse)));
     }
     for d in s
         .drops
         .iter()
         .filter(|d| d.timer == 0 && d.kind != BAG_KIND)
     {
-        out.push(light(d.p, 0.9, 3.4, PICK[d.kind], 3.2));
+        out.push(faint(light(d.p, 0.9, 3.4, PICK[d.kind], 3.2)));
     }
     out
 }

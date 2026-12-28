@@ -955,7 +955,13 @@ impl Render {
         let mut glows = light::fight(s, sub_tick, t);
         // You carry a little light of your own.
         if let Some(p) = s.players.iter().find(|p| p.id == id && p.dead == 0) {
-            glows.insert(0, light::light(p.p, p.height + 3.4, 12., 0xffdcb0, 11.));
+            glows.insert(
+                0,
+                Light {
+                    casts: false,
+                    ..light::light(p.p, p.height + 3.4, 12., 0xffdcb0, 11.)
+                },
+            );
         }
         let lights = light::choose(glows, &fixed, cam, span);
         let focus = s
@@ -1029,6 +1035,7 @@ impl Render {
     }
 }
 mod effects;
+mod lamps;
 mod street;
 mod wreck;
 /// Offsets on local x that pick a particle kind in puff.vert.

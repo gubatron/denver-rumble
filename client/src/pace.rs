@@ -23,7 +23,7 @@ pub struct Pace {
     late: u32,
     strikes: u32,
     step: usize,
-    /// Whether wet ground mirrors the scene and shadows soften with distance. This goes
+    /// Whether wet ground mirrors the scene, lamps throw shadows and shadows soften with distance. This goes
     /// first, because a sharp picture matters more.
     rich: bool,
     /// Seconds without trouble, and how many it takes to try a higher resolution.

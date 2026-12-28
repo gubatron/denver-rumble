@@ -73,6 +73,24 @@ float through(vec3 pos,vec3 n,float dense){
   float thick=max(q.z-textureLod(shadowRaw,q.xy,0.).r,0.)*2.*sunSpan.y;
   return exp(-thick*dense);
 }
+#ifdef LAMPS
+// How much of light i arrives. Lamps are larger than points, so the edge is soft.
+float lamplight(int i,vec3 pos,vec3 n,vec3 l,float d){
+  vec2 s=lampShade[i];
+  if(s.y<=0.)return 1.;
+  vec2 q;vec3 tile;
+  float flat_=clamp(dot(n,l),0.,1.);
+  if(!lampSees(i,pos+n*(.03+.011*d*(1.6-flat_))+l*.02,q,tile))return 1.;
+  tile.z-=.02;
+  float turn=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))*6.2831853,lit=0.;
+  float wide=(.05+.012*d)*.5/tile.z;
+  for(int k=0;k<LAMP_TAPS;k++){
+    float t=float(k)*2.3999632+turn;
+    lit+=lampLit(q+sqrt((float(k)+.5)/float(LAMP_TAPS))*wide*vec2(cos(t),sin(t)),tile);
+  }
+  return 1.-s.y*(1.-lit/float(LAMP_TAPS));
+}
+#endif
 vec3 specular(vec3 l,vec3 n,float rough,vec3 f0){
   vec3 h=normalize(l+EYE);
   float nl=max(dot(n,l),0.),nv=max(dot(n,EYE),.05),nh=max(dot(n,h),0.),a=rough*rough,a2=a*a;
@@ -490,8 +508,12 @@ void paint(){
     float d2=dot(l,l),r=lightAt[i].w;
     if(d2>r*r)continue;
     float fall=1.-d2*d2/(r*r*r*r);
-    l/=sqrt(d2+1e-4);
+    float d=sqrt(d2+1e-4);
+    l/=d;
     vec3 power=lightColor[i]*fall*fall/(d2+1.);
+#ifdef LAMPS
+    power*=lamplight(i,vPos,flat_,l,d);
+#endif
     c+=power*(diffuse*max(dot(n,l)*.85+.15,0.)/PI+specular(l,n,max(rough,.12),f0));
   }
 #ifndef MIRROR

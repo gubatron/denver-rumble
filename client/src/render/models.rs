@@ -134,6 +134,7 @@ fn bend(a: Pt, b: Pt, upper: f32, lower: f32, pole: Pt) -> (Pt, Pt) {
 }
 /// Matches the attributes in model.vert: three rows, accent and hurt, then rim
 /// light, darkness, glow and cutaway.
+#[derive(Clone, Copy)]
 pub(super) struct Instance {
     pub model: Model,
     /// A sculpted part to draw instead, counted from one. See heroes.rs.

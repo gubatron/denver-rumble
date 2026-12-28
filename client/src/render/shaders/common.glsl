@@ -14,6 +14,27 @@ uniform vec3 sunDir,sunColor,skyColor,groundColor;
 uniform int lightCount;
 uniform vec4 lightAt[24];
 uniform vec3 lightColor[24];
+#ifdef LAMPS
+// Distances around the lights that throw shadows. See lamps.rs.
+uniform highp sampler2DShadow lampMap;
+uniform vec2 lampShade[24]; // slot, strength
+// Where light i sees `pos`, and how far away along that side. Nothing looks straight up.
+bool lampSees(int i,vec3 pos,out vec2 q,out vec3 tile){
+  vec3 v=pos-lightAt[i].xyz,a=abs(v);
+  float d;
+  if(a.y>=a.x&&a.y>=a.z){if(v.y>0.)return false;d=a.y;q=v.zx;tile.x=4.;}
+  else if(a.x>=a.z){d=a.x;q=v.yz;tile.x=v.x>0.?0.:1.;}
+  else{d=a.z;q=v.xy;tile.x=v.z>0.?2.:3.;}
+  q=q/d*(.5*LAMP_MARGIN)+.5;
+  tile=vec3(tile.x,lampShade[i].x,d);
+  return true;
+}
+float lampLit(vec2 q,vec3 tile){
+  const float A=(LAMP_FAR+LAMP_NEAR)/(LAMP_FAR-LAMP_NEAR),B=2.*LAMP_FAR*LAMP_NEAR/(LAMP_FAR-LAMP_NEAR);
+  q=(tile.xy+clamp(q,.003,.997))/vec2(LAMP_FACES,LAMP_SLOTS);
+  return textureLod(lampMap,vec3(q,.5*(A-B/tile.z)+.5),0.);
+}
+#endif
 float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float noise(vec2 p){
   vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
