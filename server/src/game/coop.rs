@@ -508,9 +508,10 @@ impl Game {
     }
     /// Move there at once and show the walk. Ignores walls.
     pub(super) fn place(&mut self, i: usize, at: V) {
+        let half = self.s.half();
         let a = &mut self.s.players[i];
         a.moving = (a.p - at).len() > 0.001;
-        a.p = at.bounded(false);
+        a.p = at.bounded(half);
     }
     /// Walk towards a place at `speed` units per second, around low cover it can step over.
     /// True once it is there.
@@ -519,7 +520,7 @@ impl Game {
         let way = to - a.p;
         let stride = (speed / HZ as f32).min(way.len());
         let next = step(
-            false,
+            self.s.half(),
             &self.walls,
             a.p,
             way.unit() * stride,
@@ -552,7 +553,7 @@ impl Game {
     }
     /// Throw something that bursts at `end` after `ticks`. Returned for extra settings.
     pub(super) fn lob(&mut self, i: usize, end: V, size: f32, power: i32, ticks: u32) -> &mut Shot {
-        let end = end.bounded(false);
+        let end = end.bounded(self.s.half());
         let shot = Shot {
             end,
             end_h: surface(&self.walls, end),
@@ -567,7 +568,7 @@ impl Game {
     /// Warn about a circle for `ticks`, then hit everyone in it. It stays drawn for half a second.
     pub(super) fn mark(&mut self, i: usize, at: V, size: f32, power: i32, ticks: u32) -> &mut Shot {
         let shot = Shot {
-            end: at.bounded(false),
+            end: at.bounded(self.s.half()),
             size,
             power,
             after: HZ / 2,
@@ -1251,7 +1252,7 @@ mod tests {
                     assert!(g.s.players.len() < 60, "{:?} floods the map", CAMPAIGN[n]);
                     assert!(g.s.shots.len() < 200, "{:?} too many shots", CAMPAIGN[n]);
                     for p in &g.s.players {
-                        assert!(p.p.len().is_finite() && p.p.len() < 60.);
+                        assert!(p.p.len().is_finite() && p.p.len() < g.s.half().len() + 10.);
                     }
                 }
                 if g.count(|r| matches!(r, Role::Elite(_))) > 0 && !elite.contains(&g.s.level) {

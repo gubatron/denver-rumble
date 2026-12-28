@@ -1,6 +1,6 @@
 use super::*;
 pub(super) const STAGE: Stage = Stage {
-    story: "Colfax traded its parking for bus lanes, and traffic has not moved since. The jobless parking meters built a robot. It wants your change.",
+    story: "The longest avenue in America traded its parking for bus lanes, and traffic has not moved since. The jobless parking meters built a robot. It wants your change.",
     won: "Defund-O-Tron is out of order, and so are the parking meters. Follow the honking to City Park.",
     names: &[
         "Comrade",
@@ -56,11 +56,13 @@ pub(super) const STAGE: Stage = Stage {
     },
     goal: Goal::Collect,
     targets: &[
-        V(-24.8, 4.5),
-        V(-24.8, -7.5),
-        V(24.8, -7.5),
-        V(24.8, 4.5),
+        // One bag outside each kind of trouble: arcade, doughnuts, theater, biscuits, slurpees.
+        V(-56., -16.6),
+        V(-10.4, -16.8),
         V(0., 8.5),
+        V(24.8, 4.5),
+        V(-46., 17.6),
+        V(43., -17.),
     ],
     cue: "Grab Henry's cash!",
     hint: "Walk over each bag of cash before the robot finds it",

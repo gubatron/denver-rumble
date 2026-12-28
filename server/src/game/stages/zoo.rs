@@ -131,7 +131,7 @@ fn aim(g: &mut Game, i: usize, prey: V) -> Option<u32> {
     }
     let bonk = free < wish - 0.1;
     let far = if bonk { free - 3.3 } else { wish };
-    let to = (from + d * far).bounded(false);
+    let to = (from + d * far).bounded(g.s.half());
     let a = &mut g.s.players[i];
     a.exhausted = bonk;
     a.recoil = to;

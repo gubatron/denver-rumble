@@ -881,7 +881,7 @@ mod tests {
                 if t % 32 == 0 {
                     dir = V(g.s.players[bot].role.figure().pace, 0.).rot(g.rng() * TAU);
                 }
-                let end = step(false, &g.walls, p, dir * (4. / HZ as f32), 0.);
+                let end = step(g.s.half(), &g.walls, p, dir * (4. / HZ as f32), 0.);
                 for k in 0..4 {
                     paths[t + k][j] = p + (end - p) * (k as f32 / 4.);
                 }

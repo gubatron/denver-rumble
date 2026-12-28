@@ -127,7 +127,7 @@ fn mow(g: &mut Game, i: usize, now: u32) {
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .unwrap_or(ways[0]);
         let (d, far) = if ways[0].1 > 7. { ways[0] } else { longest };
-        let end = (from + d * far.max(1.)).bounded(false);
+        let end = (from + d * far.max(1.)).bounded(g.s.half());
         g.face(i, end);
         g.s.players[i].landing = end;
         g.s.players[i].load = WARN;

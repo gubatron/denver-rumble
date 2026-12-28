@@ -177,9 +177,9 @@ impl V {
             self.1 * r.cos() + self.0 * r.sin(),
         )
     }
-    pub fn bounded(self, hill: bool) -> V {
-        let factor = if hill { HILL_SCALE } else { 1. };
-        let (x, z) = (X * factor, Z * factor);
+    /// The nearest place inside an arena that reaches `half` from its middle: `State::half`.
+    pub fn bounded(self, half: V) -> V {
+        let V(x, z) = half;
         V(
             self.0.clamp(-x + 0.5, x - 0.5),
             self.1.clamp(-z + 0.5, z - 0.5),
@@ -373,6 +373,15 @@ impl Level {
     pub fn next(self) -> Self {
         let i = Self::ALL.iter().position(|&l| l == self);
         Self::ALL[i.map_or(0, |i| i + 1) % Self::ALL.len()]
+    }
+    /// How far the ground reaches from the middle, in the grid arenas are drawn in.
+    pub fn reach(self, hill: bool) -> V {
+        match (self, hill) {
+            (_, true) => V(34., 23.) * HILL_SCALE,
+            // The longest avenue in the country.
+            (Self::Colfax, false) => V(68., 23.),
+            _ => V(34., 23.),
+        }
     }
     /// The song that always plays here.
     pub fn song(self) -> Option<usize> {
@@ -795,6 +804,14 @@ impl State {
     pub fn scale(&self) -> f32 {
         SCALE * if self.hill { HILL_SCALE } else { 1. }
     }
+    /// How far the ground reaches from the middle.
+    pub fn half(&self) -> V {
+        self.level.reach(self.hill) * SCALE
+    }
+    /// The size of one unit of the map, which is always 68 wide.
+    pub fn chart(&self) -> f32 {
+        self.half().0 / 34.
+    }
     /// Cover as built, in the units its arena was drawn in, and the size of one unit.
     pub fn plan(&self) -> (Vec<Cover>, f32) {
         match arenas::layout(self.level, self.hill) {
@@ -847,14 +864,13 @@ impl State {
         } else {
             1.
         };
-        V(
-            if self.level == Level::Mall {
-                20. * SCALE
-            } else {
-                X
-            },
-            Z,
-        ) * (fraction.sqrt() * self.scale() / SCALE)
+        let V(x, z) = self.half();
+        let x = if self.level == Level::Mall {
+            20. * self.scale()
+        } else {
+            x
+        };
+        V(x, z) * fraction.sqrt()
     }
     pub fn outside(&self, p: V) -> bool {
         let r = self.zone();

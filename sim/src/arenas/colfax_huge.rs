@@ -10,7 +10,7 @@ pub(super) const MIDDLE: &[Piece] = &[
 /// Repeats at -x. The middle blocks match the small arena.
 pub(super) const PIECES: &[Piece] = &[
     // Colfax and its pavements.
-    (21.5, -21.7, 9., 4.6, 26),
+    (21.5, -21.7, 9., 4.6, 26), // 1UP Arcade Bar, Denver Biscuit Company
     (13.5, -21.4, 2.4, 1.6, 23),
     (10., -15.6, 2.6, 1.2, 22),
     (19.5, -15.6, 3., 1., 22),
@@ -30,7 +30,7 @@ pub(super) const PIECES: &[Piece] = &[
     (9., 20.4, 2.4, 1.6, 23),
     (17.5, 20.6, 3., 1.3, 22),
     // Walk-ups, the alley behind them and the garden flats.
-    (13.1, -29.1, 8., 9., 28),
+    (13.1, -29.1, 8., 9., 26), // Voodoo Doughnut, Pete's Kitchen
     (22.3, -29.1, 10.4, 9., 29),
     (18.5, -35.4, 2.4, 1.6, 23),
     (8., -36.4, 3., 1.3, 22),
@@ -47,7 +47,7 @@ pub(super) const PIECES: &[Piece] = &[
     (32.8, 45., 2., 4.6, 23),
     // The outer music venues and their yards.
     (47., -27.5, 15., 13., 27),
-    (59.5, -23., 5., 6., 25),
+    (59.5, -23., 5., 6., 25), // 7-Eleven, Lost Lake
     (37., -17., 1.4, 1.4, 24),
     (43., -16., 2.6, 1.2, 22),
     (52.5, -15.8, 3., 1., 22),

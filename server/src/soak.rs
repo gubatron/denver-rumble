@@ -38,7 +38,7 @@ fn check(g: &Game, walls: &[Cover], idle: &mut HashMap<u32, (V, u32)>) {
         let p = a.p;
         assert!(p.len().is_finite() && a.height.is_finite() && a.dir.len().is_finite());
         assert!(
-            (p - p.bounded(s.hill)).len() < 0.001,
+            (p - p.bounded(s.half())).len() < 0.001,
             "{:?} {} {} {:?}",
             s.level,
             s.tick,
@@ -285,7 +285,7 @@ fn malformed_controls_cannot_fire_or_move() {
     g.tick();
     let a = &g.s.players[0];
     assert!((a.p - p).len() <= 6.21 / HZ as f32 && a.dir.len() <= 1.001);
-    assert!((a.input.aim - a.input.aim.bounded(false)).len() < 0.001);
+    assert!((a.input.aim - a.input.aim.bounded(g.s.half())).len() < 0.001);
 }
 
 #[test]

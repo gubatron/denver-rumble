@@ -136,7 +136,7 @@ fn boss(g: &mut Game, i: usize, _: u32) {
 /// Where a charge ends. It runs through anything, but stops in the open.
 fn halt(g: &Game, from: V, dir: V, far: f32) -> V {
     let at = |far: f32| {
-        let end = (from + dir * far).bounded(false);
+        let end = (from + dir * far).bounded(g.s.half());
         V(end.0, end.1.max(-12. * SCALE))
     };
     let open = |p: V| {

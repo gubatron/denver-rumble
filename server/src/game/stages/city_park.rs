@@ -218,10 +218,11 @@ fn formation(g: &mut Game, all: &[(usize, usize)]) {
     let side = V(-d.1, d.0);
     for &(n, i) in all {
         let n = n as f32 - 1.;
+        let half = g.s.half();
         let a = &mut g.s.players[i];
-        a.landing = (at - d * (19. + 3.5 * n.abs()) + side * (n * 4.6)).bounded(false);
+        a.landing = (at - d * (19. + 3.5 * n.abs()) + side * (n * 4.6)).bounded(half);
         // Scripted enemies never recoil, so the end of the lane can wait there.
-        a.recoil = (at + d * (19. - 3.5 * n.abs()) + side * (n * 4.6)).bounded(false);
+        a.recoil = (at + d * (19. - 3.5 * n.abs()) + side * (n * 4.6)).bounded(half);
     }
 }
 fn dive(g: &mut Game, i: usize, t: u32, start: u32) {

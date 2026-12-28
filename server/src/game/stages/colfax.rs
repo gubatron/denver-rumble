@@ -3,6 +3,8 @@ pub(super) const SCRIPT: Script = Script { boss, always };
 /// It cruises Colfax between the parked cars. Drawing grid.
 const LANE: f32 = -7.6;
 const STOPS: [f32; 4] = [-12., 5., 14., -5.];
+/// How far from the middle it will follow somebody.
+const BEAT: f32 = 46.;
 const ROUND: u32 = 440;
 /// How each attack is drawn: `blow` in `client/src/render/stages/colfax.rs`.
 const VACUUM: u32 = 1;
@@ -10,7 +12,7 @@ const CASH: u32 = 2;
 const STEAM: u32 = 3;
 const PULL: f32 = 17.;
 /// Manholes over the steam tunnels, in the drawing grid. They match the picture.
-const MANHOLES: [V; 8] = [
+const MANHOLES: [V; 12] = [
     V(-17.5, -6.8),
     V(0., -9.2),
     V(17.5, -6.8),
@@ -19,6 +21,10 @@ const MANHOLES: [V; 8] = [
     V(-20., 11.2),
     V(1., 10.8),
     V(20., 11.2),
+    V(-44., -7.),
+    V(44., -7.),
+    V(-49., 4.8),
+    V(49., 4.8),
 ];
 /// Defund-O-Tron taxes the street.
 fn boss(g: &mut Game, i: usize, beat: u32) {
@@ -36,7 +42,11 @@ fn boss(g: &mut Game, i: usize, beat: u32) {
     };
     if matches!(t, 0..100 | 200..250 | 365..) {
         let n = round as usize + usize::from(t > 364);
-        let stop = V(STOPS[n % STOPS.len()], LANE) * SCALE;
+        // The avenue is long, so it works the block where somebody is.
+        let block = g
+            .nearest(at)
+            .map_or(0., |p| (p.0 / SCALE).clamp(-BEAT, BEAT));
+        let stop = V(block + STOPS[n % STOPS.len()], LANE) * SCALE;
         g.walk(i, stop, if angry { 5.5 } else { 4.2 });
     } else {
         g.s.players[i].moving = false;
@@ -92,6 +102,7 @@ fn boss(g: &mut Game, i: usize, beat: u32) {
 }
 /// Pull in everyone who has nothing to hide behind, and their armor first.
 fn breathe_in(g: &mut Game, at: V, t: u32) {
+    let half = g.s.half();
     for p in &mut g.s.players {
         if p.bot || p.dead > 0 || p.down > 0 || p.power > 0 {
             continue;
@@ -101,7 +112,7 @@ fn breathe_in(g: &mut Game, at: V, t: u32) {
         let open = ray(&g.walls, at, way.unit(), far, 0.6, p.height + 0.6) >= far;
         if (2. ..PULL).contains(&far) && open {
             p.p = step(
-                false,
+                half,
                 &g.walls,
                 p.p,
                 way.unit() * (-3.8 / HZ as f32),

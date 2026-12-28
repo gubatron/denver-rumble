@@ -92,7 +92,7 @@ fn session(g: &mut Game, i: usize, at: V) {
             let a = gap + k as f32 * std::f32::consts::TAU / n as f32;
             let spot = at + V(far, 0.).rot(a);
             // Fingers outside the arena would pile up on its edge.
-            if (spot - spot.bounded(false)).len() < 0.1 {
+            if (spot - spot.bounded(g.s.half())).len() < 0.1 {
                 g.mark(i, spot, 1.65, 18, ticks).style = POINT;
             }
         }
@@ -105,7 +105,7 @@ fn spikes(g: &mut Game, i: usize, at: V) {
     let d = (at - from).unit();
     for k in 0..9 {
         let spot = from + d * (2.6 + k as f32 * 2.1);
-        if (spot - spot.bounded(false)).len() < 0.1 {
+        if (spot - spot.bounded(g.s.half())).len() < 0.1 {
             g.mark(i, spot, 1.4, 24, 26 + k * 4).style = SPIKE;
         }
     }

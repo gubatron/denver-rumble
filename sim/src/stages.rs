@@ -243,7 +243,8 @@ fn every_stage_is_filled_in() {
         }
         // The hold and collect circles must be on the map.
         for t in s.targets {
-            assert!(t.0.abs() < 33. && t.1.abs() < 22., "{level:?} {t:?}");
+            let V(x, z) = level.reach(false);
+            assert!(t.0.abs() < x - 1. && t.1.abs() < z - 1., "{level:?} {t:?}");
         }
     }
 }

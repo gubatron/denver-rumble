@@ -92,14 +92,19 @@ fn layouts_leave_room_to_play() {
         assert!(walls.len() >= least, "{level:?} {huge} needs more cover");
         for &Cover(q, r, kind) in &walls {
             assert!((1..=KINDS).contains(&kind), "{level:?} {huge}");
-            // Deathmatch teams spawn beyond this line.
+            // Deathmatch teams spawn beyond this line, and a long street goes on past them.
+            let (near, far) = (q.0.abs() - r.0, q.0.abs() + r.0);
             let side = if huge { 34. * k } else { 28.4 };
-            assert!(q.0.abs() + r.0 <= side, "{level:?} {huge} {q:?}");
+            let beyond = near >= 34. && far <= level.reach(huge).0 - 5.;
+            assert!(far <= side || beyond, "{level:?} {huge} {q:?}");
             assert!(q.1.abs() + r.1 <= 23. * k + 1., "{level:?} {huge} {q:?}");
         }
         // Walk the ground in half-unit steps. All of it must connect.
         // The mall is narrower. Buildings fill the sides beyond its zone.
-        let wide = if level == Level::Mall { 19. } else { 33. };
+        let wide = match level {
+            Level::Mall => 19.,
+            _ => level.reach(huge).0 / k - 1.,
+        };
         let (nx, nz) = ((wide * k * 2.) as usize, (22. * k * 2.) as usize);
         let (w, h) = (nx * 2 + 1, nz * 2 + 1);
         let open: Vec<bool> = (0..w * h)
@@ -133,7 +138,7 @@ fn layouts_leave_room_to_play() {
         assert!(total * 2 > w * h, "{level:?} {huge} is too crowded");
         if let Some(i) = (0..w * h).find(|&i| open[i] && !seen[i]) {
             let p = V(
-                (i % w) as f32 * 0.5 - 33. * k,
+                (i % w) as f32 * 0.5 - wide * k,
                 (i / w) as f32 * 0.5 - 22. * k,
             );
             panic!("{level:?} {huge}: nobody can walk to {p:?}");

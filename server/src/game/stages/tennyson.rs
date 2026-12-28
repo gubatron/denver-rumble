@@ -152,7 +152,7 @@ fn runway(g: &Game, p: V, at: V) -> V {
     let mut gone = 0.;
     while gone < far {
         let next = p + way * (gone + 0.5);
-        if (next - next.bounded(false)).len() > 0.001 || !roomy(g, next) {
+        if (next - next.bounded(g.s.half())).len() > 0.001 || !roomy(g, next) {
             break;
         }
         end = next;
@@ -176,7 +176,14 @@ fn ribbons(g: &mut Game, i: usize, at: V) {
     let way = V(1., 0.).rot(g.rng() * std::f32::consts::PI);
     for d in [way, V(-way.1, way.0)] {
         let (from, to) = (at - d * 11., at + d * 11.);
-        let shot = g.lane(i, from.bounded(false), to.bounded(false), 0.9, 20, 38);
+        let shot = g.lane(
+            i,
+            from.bounded(g.s.half()),
+            to.bounded(g.s.half()),
+            0.9,
+            20,
+            38,
+        );
         (shot.style, shot.chill, shot.reach) = (RIBBON, HZ, 1.);
         shot.after = STUCK;
         shot.time += STUCK - HZ / 2;

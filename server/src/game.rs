@@ -24,7 +24,7 @@ fn wall(walls: &[Cover], p: V, d: V, max: f32) -> f32 {
     ray(walls, p, d, max, 0., 0.)
 }
 // Clear the player radius when descending immediately beside a wall.
-fn land(hill: bool, walls: &[Cover], a: &mut Player) {
+fn land(half: V, walls: &[Cover], a: &mut Player) {
     a.flying = false;
     for &Cover(q, r, _) in walls {
         let v = a.p - q;
@@ -34,7 +34,7 @@ fn land(hill: bool, walls: &[Cover], a: &mut Player) {
             // The closest edge can leave too little room against the arena boundary.
             let side = a.p + V(x.copysign(v.0), 0.);
             let end = a.p + V(0., z.copysign(v.1));
-            a.p = if end.bounded(hill).1 != end.1 || (x < z && side.bounded(hill).0 == side.0) {
+            a.p = if end.bounded(half).1 != end.1 || (x < z && side.bounded(half).0 == side.0) {
                 side
             } else {
                 end
@@ -42,7 +42,7 @@ fn land(hill: bool, walls: &[Cover], a: &mut Player) {
         }
     }
 }
-fn step(hill: bool, walls: &[Cover], p: V, d: V, height: f32) -> V {
+fn step(half: V, walls: &[Cover], p: V, d: V, height: f32) -> V {
     let free = |a: V| {
         !walls.iter().any(|&Cover(q, r, kind)| {
             height < roof_height(kind)
@@ -57,7 +57,7 @@ fn step(hill: bool, walls: &[Cover], p: V, d: V, height: f32) -> V {
     if free(a + V(0., d.1)) {
         a.1 += d.1
     }
-    a.bounded(hill)
+    a.bounded(half)
 }
 fn spawn(level: Level, team: usize, id: u32) -> V {
     let k = 1. - 2. * team as f32;
@@ -236,7 +236,7 @@ impl Game {
         let scale = self.s.scale();
         if self.s.level != Level::Denver || self.s.hill {
             // Keep paired pickups accessible when a landmark occupies a supply lane.
-            for (x, z, kind) in [
+            for (x, z, kind, out) in [
                 (26., 0., 0),
                 (13., -10., 0),
                 (7., 6., 0),
@@ -257,10 +257,22 @@ impl Game {
                 (2., 14., 9),
                 (10., -15., 11),
                 (6., -16., 11),
-            ] {
+            ]
+            .into_iter()
+            // A longer arena gets the same again farther out.
+            .flat_map(|(x, z, kind)| {
+                let blocks = (self.s.half().0 / (34. * scale)).round() as i32;
+                (0..blocks).map(move |n| (x, z, kind, 34 * n))
+            })
+            .collect::<Vec<_>>()
+            {
                 let mall = self.s.level == Level::Mall;
-                let target = if mall { V(z * 0.69, x * 0.73) } else { V(x, z) } * scale;
-                let p = (2..=27)
+                let target = if mall {
+                    V(z * 0.69, x * 0.73)
+                } else {
+                    V(x + out as f32, z)
+                } * scale;
+                let p = (2 + out..=27 + out)
                     .flat_map(|x| {
                         (-20..=20).map(move |z| {
                             if mall {
@@ -554,7 +566,7 @@ impl Game {
         {
             return;
         }
-        input.aim = input.aim.bounded(self.s.hill);
+        input.aim = input.aim.bounded(self.s.half());
         if let Some(p) = self.s.players.iter_mut().find(|p| p.id == id && !p.bot) {
             // Preserve taps when multiple control packets arrive between ticks.
             if input.slot != p.input.slot {
@@ -689,7 +701,7 @@ impl Game {
         let zone = (safe && self.s.hill).then(|| self.s.zone());
         let open = |p: V| {
             zone.is_none_or(|z| p.0.abs() < z.0 - 1. && p.1.abs() < z.1 - 1.)
-                && (p - p.bounded(self.s.hill)).len() < 0.001
+                && (p - p.bounded(self.s.half())).len() < 0.001
                 && self.walls.iter().all(|&Cover(q, r, _)| {
                     (p.0 - q.0).abs() > r.0 + 0.6 || (p.1 - q.1).abs() > r.1 + 0.6
                 })
@@ -1072,7 +1084,7 @@ impl Game {
                     }
                 }
             }
-            shot.end = (p + dir * range).bounded(self.s.hill);
+            shot.end = (p + dir * range).bounded(self.s.half());
             shot.end_h = surface(&self.walls, shot.end);
             shot.time = match k {
                 4 => (range * 1.4) as u32 + 2,
@@ -1245,7 +1257,7 @@ impl Game {
             }
         }
         // Steer after choosing the destination, including ammo runs.
-        if (step(self.s.hill, &self.walls, p, mv * 0.35, a.height) - p).len() < 0.2 {
+        if (step(self.s.half(), &self.walls, p, mv * 0.35, a.height) - p).len() < 0.2 {
             mv = mv.rot(if (phase * 0.6).sin() > 0. {
                 1.57
             } else {
@@ -1254,7 +1266,7 @@ impl Game {
         }
         if self.s.hill && self.s.outside(p * 1.12) {
             let inward = (V(0., 0.) - p).unit();
-            mv = if (step(self.s.hill, &self.walls, p, inward * 0.4, a.height) - p).len() < 0.18 {
+            mv = if (step(self.s.half(), &self.walls, p, inward * 0.4, a.height) - p).len() < 0.18 {
                 inward.rot(1.4)
             } else {
                 inward
@@ -1264,7 +1276,7 @@ impl Game {
         }
         // Stepped walls can trap a bot even when it turns sideways. Back out
         // along an open axis for one second before trying the target again.
-        let tick = self.s.tick;
+        let (tick, half) = (self.s.tick, self.s.half());
         let a = &mut self.s.players[i];
         let (origin, since) = a.progress;
         if fire
@@ -1279,9 +1291,7 @@ impl Game {
             mv = [V(1., 0.), V(-1., 0.), V(0., 1.), V(0., -1.)]
                 .into_iter()
                 .max_by_key(|&d| {
-                    let end = (0..8).fold(p, |q, _| {
-                        step(self.s.hill, &self.walls, q, d * 0.3, a.height)
-                    });
+                    let end = (0..8).fold(p, |q, _| step(half, &self.walls, q, d * 0.3, a.height));
                     ((end - p).len() * 100.) as u32
                 })
                 .unwrap();
@@ -1301,6 +1311,7 @@ impl Game {
     fn update(&mut self, i: usize) {
         let s = &mut self.s;
         let (plane, dir) = s.flight();
+        let half = s.half();
         let a = &mut s.players[i];
         let special = std::mem::take(&mut a.special_pending) || a.input.special;
         a.act = a.act.saturating_sub(1);
@@ -1325,7 +1336,7 @@ impl Game {
             let drift = if a.bot { a.landing - a.p } else { a.input.mv };
             if drift.len() > 0.1 {
                 a.dir = drift.unit();
-                let next = (a.p + a.dir * (12. / HZ as f32)).bounded(true);
+                let next = (a.p + a.dir * (12. / HZ as f32)).bounded(half);
                 if surface(&self.walls, next) <= a.height {
                     a.p = next;
                 }
@@ -1353,7 +1364,7 @@ impl Game {
                             let q = (a.p
                                 + V(radius as f32 * 0.5, 0.)
                                     .rot(i as f32 * std::f32::consts::TAU / 24.))
-                            .bounded(true);
+                            .bounded(half);
                             if valid(q) {
                                 a.p = q;
                                 break 'search;
@@ -1460,7 +1471,7 @@ impl Game {
             a.height = (a.height + a.lift).clamp(floor, ALTITUDE);
         }
         if old_height > 0. && a.height == 0. {
-            land(s.hill, &self.walls, a);
+            land(half, &self.walls, a);
         }
         let mut cmd = a.input;
         cmd.fire |= std::mem::take(&mut a.fire_pending);
@@ -1504,7 +1515,7 @@ impl Game {
                 + a.recoil * ((2 * n - 1) as f32 / (KICK_TICKS * KICK_TICKS) as f32);
             a.recoil_ticks -= 1;
         }
-        let pos = step(s.hill, &self.walls, a.p, movement, a.height);
+        let pos = step(half, &self.walls, a.p, movement, a.height);
         a.moving = (a.p - pos).len() > 0.001;
         a.sprinting = wants_run && a.moving;
         if a.sprinting {
@@ -2365,7 +2376,9 @@ mod tests {
             let mut regular = g.s.clone();
             regular.hill = false;
             let q = regular.zone();
-            assert!((r.0 * r.1 / (q.0 * q.1) - 5.).abs() < 0.001);
+            // Five times the ground, unless the small arena is a long street already.
+            let long = level.reach(false).0 / 34.;
+            assert!((r.0 * r.1 / (q.0 * q.1) - 5. / long).abs() < 0.001);
             for i in 0..50 {
                 g.input(
                     i + 1,
@@ -2735,6 +2748,29 @@ mod tests {
         }
     }
     #[test]
+    fn colfax_goes_on_for_twice_as_long() {
+        let mut g = Game::with_level(0, Level::Colfax);
+        g.join("Ace").unwrap();
+        let far = g.s.half().0;
+        assert!((far - 2. * X).abs() < 0.01);
+        // Nothing stops anyone at the old edge, and nobody leaves the new one.
+        g.s.players[0].p = V(-30.5, -7.5) * SCALE;
+        for _ in 0..12 * HZ {
+            g.input(
+                1,
+                Input {
+                    mv: V(-1., 0.),
+                    slot: 2,
+                    ..Default::default()
+                },
+            );
+            g.tick();
+        }
+        let x = g.s.players[0].p.0;
+        assert!((x + far - 0.5).abs() < 0.01, "stopped at {x}");
+        assert!(g.s.drops.iter().any(|d| d.p.0 < -1.4 * X));
+    }
+    #[test]
     fn colorado_maps_are_playable() {
         for (n, level) in Level::ALL.into_iter().enumerate().skip(1) {
             let mut g = Game::new(6);
@@ -2744,7 +2780,8 @@ mod tests {
             for a in &g.s.players {
                 assert_eq!(surface(&g.walls, a.p), 0.);
             }
-            assert_eq!(g.s.drops.len(), 40);
+            let blocks = (level.reach(false).0 / 34.) as usize;
+            assert_eq!(g.s.drops.len(), 40 * blocks);
             for d in &g.s.drops {
                 assert_eq!(surface(&g.walls, d.p), 0.);
                 assert!(g.s.drops.iter().any(|o| o.kind == d.kind
@@ -3042,7 +3079,7 @@ mod tests {
         a.height = 0.01;
         g.tick();
         let p = g.s.players[0].p;
-        assert_eq!((p - p.bounded(false)).len(), 0.);
+        assert_eq!((p - p.bounded(V(X, Z))).len(), 0.);
         assert!(
             g.walls
                 .iter()

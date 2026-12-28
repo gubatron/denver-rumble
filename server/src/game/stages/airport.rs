@@ -142,7 +142,7 @@ fn aim(g: &mut Game, i: usize) {
     let p = g.s.players[i].p;
     let Some(prey) = g.anyone() else { return };
     let far = ((prey - p).len() + 9.).clamp(18., 34.);
-    let want = (p + (prey - p).unit() * far).bounded(false);
+    let want = (p + (prey - p).unit() * far).bounded(g.s.half());
     let to = g.clearing(want, false).unwrap_or(want);
     g.face(i, to);
     g.s.players[i].landing = to;
