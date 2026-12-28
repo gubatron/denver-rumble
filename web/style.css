@@ -169,7 +169,7 @@ table{width:100%;text-align:left;font-size:17px}td,th{padding:4px 12px}
 .boss{position:absolute;top:82px;left:50%;transform:translateX(-50%);width:min(520px,60vw);text-align:center}
 .boss b{font:400 28px var(--display);letter-spacing:1px;color:#ff6b7a}.boss .bar{height:14px;margin-top:3px}.boss .bar i{background:#e0142f}
 /* Fingers. The sticks rest in the corners and jump to wherever a thumb lands. */
-.settings{display:flex;gap:10px}.settings button{font-size:21px;height:48px;padding:0 14px;text-align:center}.settings .off{background:#33434e;color:#c6d3da}
+.settings{display:flex;flex-wrap:wrap;gap:10px}.settings button{flex:1 0 auto}.settings button{font-size:21px;height:48px;padding:0 14px;text-align:center}.settings .off{background:#33434e;color:#c6d3da}
 #pad,#jet,#menu,.zoom,.stick,.fingers{display:none}
 #pad{position:fixed;inset:0;touch-action:none}
 .touch,.touch body{overscroll-behavior:none;-webkit-touch-callout:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
