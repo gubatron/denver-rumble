@@ -14,6 +14,10 @@ uniform sampler2D around;    // the sky, blurrier in every level. See sky.frag.
 uniform sampler2D reflected; // the scene upside down, as level ground mirrors it
 uniform float mirrored;
 #endif
+// Light that bounced and how much sky is in view, by place. See bounce.rs.
+uniform sampler3D bounceLight,bounceLean;
+uniform vec3 bounceFrom,bounceSpan;
+uniform float bounced;
 uniform highp sampler2DArray tones,forms; // see matter.frag
 uniform int ringCount;
 uniform vec4 rings[24]; // x, z, radius, strength
@@ -492,12 +496,22 @@ void paint(){
     if(behind>0.)c+=under*(vKind==LEAF?vec3(.42,.50,.12):vec3(.16))*behind*through(vPos,n,vKind==LEAF?2.2:9.);
   }
   if(vKind==LEAF||vKind==GRASS)c+=sunColor*diffuse*albedo.g*sheen*max(0.,dot(-n,sunDir)*.5+.35)*.5;
-  c+=diffuse*sky(n,MATT)*open*.84;
+  vec3 around_=sky(n,MATT)*.84;
+  float view=1.;
+  if(bounced>0.){
+    // Ask a step in front of the surface, or the inside of the wall would have a say.
+    vec3 at=(vPos+flat_*1.2-bounceFrom)/bounceSpan;
+    vec4 b=texture(bounceLight,at);
+    view=mix(1.,smoothstep(-.05,.85,b.a),bounced);
+    around_*=.22+.78*view;
+    around_+=b.rgb*max(1.+2.*dot(n,texture(bounceLean,at).xyz),.12)*1.5*bounced;
+  }
+  c+=diffuse*around_*open;
   vec3 env=sky(reflect(-EYE,n),rough*4.);
   vec4 e=rough*vec4(-1.,-.0275,-.572,.022)+vec4(1.,.0425,1.04,-.04);
   float g=min(e.x*e.x,exp2(-9.28*nv))*e.x+e.y;
   vec2 ab=vec2(-1.04,1.04)*g+e.zw;
-  c+=env*(f0*ab.x+ab.y)*open;
+  c+=env*(f0*ab.x+ab.y)*open*(.3+.7*view);
 #ifdef MIRROR
   int shining=min(lightCount,10);
 #else

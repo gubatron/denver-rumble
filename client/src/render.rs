@@ -546,6 +546,8 @@ pub struct Render {
     /// The arena as it stands, and what was blown out of it.
     scenery: Mesh,
     ruins: Vec<wreck::Ruin>,
+    /// Works out how light bounces around here, a little in every frame.
+    bounce: Option<Box<bounce::Bounce>>,
     gaits: Vec<models::Gait>,
     water: splash::Water,
     m: Mesh,
@@ -637,9 +639,14 @@ impl Render {
         if self.scenery.1.len() != models {
             self.gpu.load_props(&mut self.scenery);
         }
+        self.rebound(s);
         // Blood on a lost roof belongs on the ground now.
         self.count = 0;
         self.pools = Pools::default();
+    }
+    fn rebound(&mut self, s: &State) {
+        let b = bounce::Bounce::new(s.half(), &self.env, &self.fixed);
+        self.bounce = Some(Box::new(b));
     }
     pub fn new(canvas: &HtmlCanvasElement) -> Self {
         let opts = js_sys::Object::new();
@@ -664,6 +671,7 @@ impl Render {
             walls: vec![],
             scenery: Mesh::default(),
             ruins: vec![],
+            bounce: None,
             gaits: vec![],
             water: splash::Water::default(),
             m: Mesh::default(),
@@ -703,6 +711,9 @@ impl Render {
                 .any(|w| w.gone() && (w.at, w.tick) == (r.at, r.tick))
         });
         if self.level != built_for || rebuilt {
+            if self.level.map(|l| (l.0, l.1)) != Some((s.level, s.hill)) {
+                self.gpu.forget();
+            }
             self.level = built_for;
             self.walls = s.walls();
             self.count = 0;
@@ -712,8 +723,17 @@ impl Render {
             (self.scenery, self.fixed) = scenery(s);
             self.water = splash::Water::new(s, &self.scenery, &self.walls);
             self.gpu.load(&mut self.scenery);
+            self.rebound(s);
         }
         self.demolish(s);
+        if let Some(b) = &mut self.bounce {
+            // Whoever plays needs the time for other things.
+            let end = crate::now() + if id == 0 { 0.006 } else { 0.0025 };
+            if let Some(v) = b.work(&self.scenery, &|| crate::now() >= end) {
+                self.gpu.bounce(&v, t);
+                self.bounce = None;
+            }
+        }
         let m = &mut self.m;
         m.clear();
         let puffs = &mut self.puffs;
@@ -1034,6 +1054,7 @@ impl Render {
         self.gpu.resculpt(src);
     }
 }
+mod bounce;
 mod effects;
 mod lamps;
 mod street;

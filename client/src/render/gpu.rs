@@ -18,6 +18,7 @@ const RAW: u32 = 3;
 const AROUND: u32 = 4;
 const REFLECTED: u32 = 5;
 const LAMPLIGHT: u32 = 10;
+const BOUNCED: u32 = 11;
 const SHADOW: i32 = 2048;
 const BLOOM: usize = 5;
 /// Bytes per baked model vertex and floats per instance.
@@ -650,7 +651,15 @@ fn tile(slot: usize, face: Option<usize>) -> [i32; 4] {
         None => [0, slot as i32 * t, t * lamps::FACES as i32, t],
     }
 }
+/// Textures of what `bounce` found out, and where they lie.
+struct Bounced {
+    images: [WebGlTexture; 2],
+    from: Pt,
+    span: Pt,
+    since: f32,
+}
 pub(super) struct Gpu {
+    bounced: Option<Bounced>,
     around: LampMaps,
     /// Slot and strength of each light's shadows in this frame.
     lamped: Vec<[f32; 2]>,
@@ -777,6 +786,7 @@ impl Gpu {
         Self {
             around: LampMaps::new(&g, &models, &base),
             lamped: vec![],
+            bounced: None,
             hdr,
             scene: [
                 scene(shader!("world.vert"), &lamps_head),
@@ -874,6 +884,63 @@ impl Gpu {
     /// Bring the scenery up to date after `changed` ranges of its vertex data did.
     pub fn patch(&mut self, scene: &Mesh, changed: &[std::ops::Range<usize>]) {
         self.base.patch(&self.g, scene, changed);
+        self.around.lamps.reset();
+    }
+    /// Light that bounced in another arena is of no use here.
+    pub fn forget(&mut self) {
+        if let Some(old) = self.bounced.take() {
+            for t in &old.images {
+                self.g.delete_texture(Some(t));
+            }
+        }
+    }
+    pub fn bounce(&mut self, v: &bounce::Volume, t: f32) {
+        let since = self.bounced.as_ref().map_or(t, |b| b.since);
+        self.forget();
+        let g = &self.g;
+        let [w, h, d] = v.size.map(|n| n as i32);
+        let images = [(BOUNCED, &v.light), (BOUNCED + 1, &v.lean)].map(|(unit, data)| {
+            g.active_texture(Gl::TEXTURE0 + unit);
+            let image = g.create_texture().unwrap();
+            g.bind_texture(Gl::TEXTURE_3D, Some(&image));
+            g.tex_storage_3d(Gl::TEXTURE_3D, 1, Gl::RGBA16F, w, h, d);
+            for (k, v) in [
+                (Gl::TEXTURE_MIN_FILTER, Gl::LINEAR),
+                (Gl::TEXTURE_MAG_FILTER, Gl::LINEAR),
+                (Gl::TEXTURE_WRAP_S, Gl::CLAMP_TO_EDGE),
+                (Gl::TEXTURE_WRAP_T, Gl::CLAMP_TO_EDGE),
+                (Gl::TEXTURE_WRAP_R, Gl::CLAMP_TO_EDGE),
+            ] {
+                g.tex_parameteri(Gl::TEXTURE_3D, k, v as i32);
+            }
+            // The data is copied synchronously before any further Wasm allocations.
+            unsafe {
+                let view = js_sys::Float32Array::view(data);
+                g.tex_sub_image_3d_with_opt_array_buffer_view(
+                    Gl::TEXTURE_3D,
+                    0,
+                    0,
+                    0,
+                    0,
+                    w,
+                    h,
+                    d,
+                    Gl::RGBA,
+                    Gl::FLOAT,
+                    Some(&view),
+                )
+                .unwrap();
+            }
+            image
+        });
+        g.active_texture(Gl::TEXTURE0);
+        self.bounced = Some(Bounced {
+            images,
+            // Points lie in the middle of their texels.
+            from: std::array::from_fn(|i| v.from[i] - v.step[i] * 0.5),
+            span: std::array::from_fn(|i| v.step[i] * v.size[i] as f32),
+            since,
+        });
     }
     pub fn load_props(&mut self, scene: &mut Mesh) {
         self.props.send(&self.g, &scene.1, &mut self.scratch);
@@ -929,6 +996,15 @@ impl Gpu {
         g.uniform1f(p.at("bias"), if v.studio { 0.3 } else { 1. });
         g.uniform1i(p.at("shadowMap"), 0);
         g.uniform1i(p.at("lampMap"), LAMPLIGHT as i32);
+        g.uniform1i(p.at("bounceLight"), BOUNCED as i32);
+        g.uniform1i(p.at("bounceLean"), BOUNCED as i32 + 1);
+        let bounced = self.bounced.as_ref().filter(|_| !v.studio);
+        if let Some(b) = bounced {
+            g.uniform3fv_with_f32_array(p.at("bounceFrom"), &b.from);
+            g.uniform3fv_with_f32_array(p.at("bounceSpan"), &b.span);
+        }
+        let share = bounced.map_or(0., |b| ((v.time - b.since) / 1.5).clamp(0., 1.));
+        g.uniform1f(p.at("bounced"), share);
         g.uniform1i(p.at("tones"), TONES as i32);
         g.uniform1i(p.at("forms"), TONES as i32 + 1);
     }
