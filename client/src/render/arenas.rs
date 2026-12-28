@@ -12,6 +12,7 @@ mod city_park;
 mod city_park_huge;
 mod colfax;
 mod colfax_huge;
+mod colfax_places;
 mod confluence;
 mod confluence_huge;
 mod coors_huge;
@@ -125,15 +126,15 @@ pub(super) fn build(level: Level, scene: Scene, layout: &[Cover], huge: bool) ->
     let k = if huge { HILL_SCALE } else { 1. };
     m.bx(
         [0., -0.2, 0.],
-        [145. * k, 0.39, 145. * k],
+        [145. * level.reach(huge).0 / 34., 0.39, 145. * k],
         ground_color(level),
     );
     (scene.build)(&mut m, layout);
     colorado::covers(&mut m, layout);
     if huge {
-        colorado::border(&mut m, V(34., 23.) * k);
+        colorado::border(&mut m, level.reach(true));
     } else {
-        colorado::bounds(&mut m);
+        colorado::bounds(&mut m, level.reach(false));
     }
     m
 }

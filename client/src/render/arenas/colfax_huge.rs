@@ -1,19 +1,31 @@
 use super::colfax::*;
+use super::colfax_places::*;
 use super::*;
 use crate::render::light::light;
 /// Colfax for King of the Hill. The small arena's blocks sit in the middle. Around
-/// them: the Fillmore and a storage yard and car lot to the west, the Ogden and the
-/// motel court to the east, garden flats to the north and bungalows to the south.
+/// them: the Fillmore, a 7-Eleven, a storage yard and car lot to the west, the Ogden, Lost
+/// Lake and the motel court to the east, garden flats to the north and bungalows to the south.
 pub(super) const SCENE: Scene = Scene {
     focus: V(-5.2, -20.4),
     reach: 26.,
-    signs: ARENA.signs,
+    signs: &[
+        (0., -14.6, 3.6, 13., 0x60b8ff),
+        (-21.5, -17.4, 3.4, 11., 0x90ff70),
+        (21.5, -17.4, 3.4, 11., 0xffb060),
+        (-13.1, -22.6, 3., 9., 0xff80c0),
+        (13.1, -22.6, 3., 9., 0xff7050),
+        (-25., 13., 3.2, 10., 0xffc860),
+        (25., 13., 3.2, 10., 0xff7050),
+        (0., 19., 3.4, 11., 0xffb050),
+        (-12.5, 5.6, 3.9, 13., 0xffb060),
+        (12.5, 5.6, 3.9, 13., 0xffb060),
+    ],
     build,
     live,
 };
 const GRASS: u32 = 0x558b44;
 /// Paving with joints, and a kerb along the side nearest the avenue.
-fn paving(m: &mut Mesh, a: V, b: V) {
+pub(super) fn paving(m: &mut Mesh, a: V, b: V) {
     slab(m, a, b, 0.011, WALK);
     let (mut x, mut z) = (a.0 + 2., a.1 + 2.);
     while x < b.0 {
@@ -28,7 +40,7 @@ fn paving(m: &mut Mesh, a: V, b: V) {
         m.line(V(a.0, z), V(b.0, z), 0.023, 0.24, 0xb4ada0);
     }
 }
-fn dashes(m: &mut Mesh, a: V, b: V, k: u32) {
+pub(super) fn dashes(m: &mut Mesh, a: V, b: V, k: u32) {
     let d = (b - a).unit();
     for i in 0..((b - a).len() / 3.) as i32 {
         let q = a + d * (i as f32 * 3. + 0.8);
@@ -36,7 +48,7 @@ fn dashes(m: &mut Mesh, a: V, b: V, k: u32) {
     }
 }
 /// Bars across a street, laid out along `a` to `b`.
-fn zebra(m: &mut Mesh, a: V, b: V, wide: f32) {
+pub(super) fn zebra(m: &mut Mesh, a: V, b: V, wide: f32) {
     let d = (b - a).unit();
     for i in 0..=((b - a).len() / 1.5) as i32 {
         let q = a + d * (i as f32 * 1.5);
@@ -354,32 +366,41 @@ fn blocks(m: &mut Mesh, layout: &[Cover]) {
                 |m| if left { diner(m, q) } else { laundry(m, q) },
             ),
             25 if w == 5. && d < 3. => office(m, p, w, d),
+            25 if w == 5. && p.1 < -20. => {
+                if left {
+                    seven_eleven(m, q, E, w, d)
+                } else {
+                    lost_lake(m, q, w, d)
+                }
+            }
             25 if w == 5. => corner_shop(m, q, w, d, n),
             26 if w < 8. => fade(m, p, w, d, |m| bungalow(m, q, n)),
-            26 if left => dive_bar(m, q),
-            26 => liquor(m, q),
-            27 if w > 14. => fade(
-                m,
-                p,
-                w,
-                d,
-                |m| if left { fillmore(m, q) } else { ogden(m, q) },
-            ),
+            26 if p.0.abs() < 14. => fade(m, p, w, d, |m| {
+                if left {
+                    voodoo(m, q, w, d)
+                } else {
+                    petes(m, q, w, d)
+                }
+            }),
+            26 if left => one_up(m, q, w, d),
+            26 => biscuits(m, q, w, d),
+            27 if w > 14. => fade(m, p, w, d, |m| {
+                if left {
+                    fillmore(m, q, w, d)
+                } else {
+                    ogden(m, q, w, d)
+                }
+            }),
             27 if d > 20. => fade(m, p, w, d, |m| {
                 let q = p - V(r.0, 0.);
                 if left {
                     storage(m, q, d, w)
                 } else {
-                    motel(m, q)
+                    motel(m, q, d)
                 }
             }),
             27 if w > 8. => fade(m, p, w, d, |m| garden_flats(m, q, w, d, n)),
             27 => fade(m, p, w, d, |m| warehouse(m, p, w, d, left == (p.1 < 0.))),
-            28 => fade(m, p, w, d, |m| {
-                let wall = if left { 0x975645 } else { 0x896062 };
-                walk_up(m, q, [w, 7.6, d], wall, CREAM, 2);
-                if left { tattoo(m, q, w) } else { pawn(m, q, w) }
-            }),
             29 if p.0 == 0. => fade(m, p, w, d, bluebird),
             29 => fade(m, p, w, d, |m| {
                 let wall = if left { 0xa85440 } else { 0xc49474 };
@@ -667,6 +688,12 @@ fn build(m: &mut Mesh, layout: &[Cover]) {
 }
 fn live(m: &mut Mesh, lights: &mut Vec<Light>, t: f32) {
     street(m, lights, t, V(37., 12.2), V(-37.4, 28.6));
+    let spots = [
+        (V(13.1, -24.6), 8.),
+        (V(-21.5, -19.4), 9.),
+        (V(59.5, -20.), 5.),
+    ];
+    live_signs(m, lights, t, spots);
     for s in [-1., 1.] {
         for (x, z, side) in LAMPS {
             let arm = if side == 0. {

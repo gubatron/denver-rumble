@@ -29,7 +29,7 @@ const SACK: u32 = 0xc9a468;
 /// How far the vacuum reaches in `server/src/game/stages/colfax.rs`.
 const PULL: f32 = 17.;
 /// The same places as in the script, in the drawing grid.
-const MANHOLES: [V; 8] = [
+const MANHOLES: [V; 12] = [
     V(-17.5, -6.8),
     V(0., -9.2),
     V(17.5, -6.8),
@@ -38,6 +38,10 @@ const MANHOLES: [V; 8] = [
     V(-20., 11.2),
     V(1., 10.8),
     V(20., 11.2),
+    V(-44., -7.),
+    V(44., -7.),
+    V(-49., 4.8),
+    V(49., 4.8),
 ];
 const DOLLAR: [u16; 10] = [
     0b0000110000,

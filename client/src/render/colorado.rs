@@ -20,7 +20,7 @@ pub(super) fn build(level: Level, walls: &[Cover]) -> Mesh {
         _ => unreachable!(),
     }
     covers(&mut m, walls);
-    bounds(&mut m);
+    bounds(&mut m, level.reach(false));
     m
 }
 /// Cover that every arena shares, kinds 5 to 17.
@@ -47,14 +47,14 @@ pub(super) fn covers(m: &mut Mesh, walls: &[Cover]) {
     }
 }
 /// Team rings at both ends and the line around the arena.
-pub(super) fn bounds(m: &mut Mesh) {
+pub(super) fn bounds(m: &mut Mesh, half: V) {
     for side in [-1., 1.] {
         for z in [-13., 0., 13.] {
             let team = tone(usize::from(side > 0.));
             m.ring(V(31. * side, z), 0.055, 1.6, 0.12, team, 28);
         }
     }
-    border(m, V(34., 23.));
+    border(m, half);
 }
 pub(super) fn border(m: &mut Mesh, r: V) {
     for side in [-1., 1.] {
