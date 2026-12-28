@@ -33,16 +33,26 @@ void main(){
   if(shutter>0.){
     // Fighters smear along their own way, the ground against the way of the camera. The
     // mask keeps the two apart, so whoever the camera follows stays sharp.
-    vec2 way=texture(moves,uv).xy+pan;
-    if(max(dot(way/px,way/px),dot(pan/px,pan/px))>.6){
+    vec2 runs=texture(moves,uv).xy,way=runs+pan;
+    if(dot(runs/px,runs/px)<.3){
+      // Nobody runs here, so only the ground can move.
+      if(dot(pan/px,pan/px)>.6&&texture(mask,uv).a<.5){
+        vec3 sum=c;
+        for(int i=0;i<5;i++){
+          vec2 b=uv+pan*((float(i)+grain)/5.-.5);
+          sum+=mix(min(texture(image,b).rgb,vec3(18.)),c,texture(mask,b).a);
+        }
+        c=sum/6.;
+      }
+    }else if(max(dot(way/px,way/px),dot(pan/px,pan/px))>.6){
       vec3 sum=vec3(0.);
-      for(int i=0;i<9;i++){
-        float t=(float(i)+grain)/9.-.5;
+      for(int i=0;i<7;i++){
+        float t=(float(i)+grain)/7.-.5;
         vec2 a=uv+way*t,b=uv+pan*t;
         vec3 back=mix(texture(image,b).rgb,c,texture(mask,b).a);
         sum+=min(mix(back,texture(image,a).rgb,texture(mask,a).a),vec3(18.));
       }
-      c=sum/9.;
+      c=sum/7.;
     }
   }
   // Glare, a little redder than what causes it, as in the back of a film.

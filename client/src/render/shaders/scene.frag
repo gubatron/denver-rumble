@@ -50,13 +50,15 @@ float sunlight(vec3 pos,vec3 n,vec3 flat_){
     }
     if(hits>0.||rich==0.){
       if(hits>0.)wide=clamp(max(q.z-sum/hits,0.)*2.*sunSpan.y*.045,.03,.6*bias)/(2.*sunSpan.x);
+      // Deep inside a shadow a few looks are enough.
+      int taps=hits>float(SEEK)-.5?4:TAPS;
       lit=0.;
-      for(int i=0;i<TAPS;i++){
+      for(int i=0;i<taps;i++){
         float t=float(i)*2.3999632+turn;
-        vec2 o=sqrt((float(i)+.5)/float(TAPS))*wide*vec2(cos(t),sin(t));
+        vec2 o=sqrt((float(i)+.5)/float(taps))*wide*vec2(cos(t),sin(t));
         lit+=texture(shadowMap,vec3(q.xy+o,q.z+dot(o,lean)-.0005));
       }
-      lit/=float(TAPS);
+      lit/=float(taps);
     }
 #endif
   }

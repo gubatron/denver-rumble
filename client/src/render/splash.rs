@@ -184,8 +184,15 @@ impl Burst {
     }
 }
 impl Water {
-    pub(super) fn any(&self) -> bool {
+    /// Whether any of it is in the picture, looked up every unit and a half or so.
+    pub(super) fn in_sight(&self, cam: V, span: V) -> bool {
+        const GRID: usize = 28;
         !self.map.cells.is_empty()
+            && (0..GRID * GRID).any(|i| {
+                let at = |n: usize| (n as f32 + 0.5) / GRID as f32 - 0.5;
+                let q = V(at(i % GRID) * span.0, at(i / GRID) * span.1) * 1.08;
+                self.map.water(cam + unproject(q)).is_some()
+            })
     }
     pub(super) fn new(s: &State, mesh: &Mesh, walls: &[Cover]) -> Self {
         Self {

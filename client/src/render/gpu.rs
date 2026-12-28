@@ -12,7 +12,7 @@ use web_sys::{WebGlFramebuffer, WebGlProgram, WebGlRenderbuffer, WebGlSampler, W
 const SKY: i32 = 512;
 const SKY_LEVELS: i32 = 6;
 /// Levels of the mirrored picture. Damp ground reads the blurry ones.
-const MIRROR_LEVELS: i32 = 5;
+const MIRROR_LEVELS: i32 = 4;
 /// Units where these stay bound: distances to the sun, the sky, the mirrored picture.
 const RAW: u32 = 3;
 const AROUND: u32 = 4;
@@ -230,7 +230,7 @@ impl Screen {
         attach(g, Gl::DEPTH_ATTACHMENT, &depth);
         let mask = Target::new(g, Gl::RGBA8, w, h);
         attach(g, Gl::DEPTH_ATTACHMENT, &depth);
-        let (mw, mh) = ((w * 2 / 5).max(16), (h * 2 / 5).max(16));
+        let (mw, mh) = ((w / 3).max(16), (h / 3).max(16));
         let image = leveled(g, hdr, mw, mh, Gl::LINEAR, MIRROR_LEVELS);
         let frame = g.create_framebuffer().unwrap();
         g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&frame));

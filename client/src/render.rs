@@ -991,7 +991,7 @@ impl Render {
             focus,
             deep: self.deep.0,
             rings: &self.water.rings,
-            mirror: self.env.wet > 0. || self.water.any(),
+            mirror: self.env.wet > 0. || self.water.in_sight(cam, span),
             pan: self.blur.then_some(pan),
             moves: &self.moves,
             studio: false,
