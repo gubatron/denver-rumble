@@ -39,13 +39,14 @@ impl Env {
         // By day the light has further to fall than at night.
         let day = smooth((luma(self.sun_color) - 1.8) / 3.2);
         let fade = |c: Pt, keep: f32, k: f32| c.map(|x| (luma(c) + (x - luma(c)) * keep) * k);
-        let sun = fade(self.sun_color, 0.8, 0.86 - 0.22 * day);
-        let sky = fade(self.sky, 0.72, 0.62 - 0.14 * day);
+        // At night the lamps do the work, not a glow from everywhere.
+        let sun = fade(self.sun_color, 0.8, 0.26 + 0.38 * day);
+        let sky = fade(self.sky, 0.72, 0.44 + 0.04 * day);
         Self {
             sun_color: sun,
             sky: [sky[0] * 0.92, sky[1], sky[2] * 1.08],
             ground: fade(self.ground, 0.7, 0.5),
-            lamps: (self.lamps * 1.45).max(0.9),
+            lamps: (self.lamps * (3.1 - 1.65 * day)).max(0.9),
             // Cold shadows and warm lights everywhere, each arena in its own way.
             tints: {
                 let [low, high] = self.tints;
