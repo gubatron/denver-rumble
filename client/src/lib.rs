@@ -187,10 +187,15 @@ fn only_new_deaths_by_fire_nearby_count() {
 }
 /// The arena on the radar, drawn once per map. Taller cover is lighter.
 fn chart(s: &State) -> String {
-    let mut out = String::from(
-        "<rect x='-34' y='-23' width='68' height='46' fill='#1b2c39' stroke='#e8f4fa' stroke-width='.6'/>",
+    let k = 1. / s.chart();
+    let half = s.half() * k;
+    let mut out = format!(
+        "<rect x='{}' y='{}' width='{}' height='{}' fill='#1b2c39' stroke='#e8f4fa' stroke-width='.6'/>",
+        -half.0,
+        -half.1,
+        half.0 * 2.,
+        half.1 * 2.
     );
-    let k = 1. / s.scale();
     for Cover(q, r, kind) in s.walls() {
         let (q, r) = (q * k, r * k);
         let fill = match roof_height(kind) {
@@ -1923,7 +1928,7 @@ impl Client {
             s.hill = self.hill;
         }
         let focus = self.watching.unwrap_or(self.id);
-        let scale = s.scale();
+        let scale = s.chart();
         // Friends are always blue. Solo play and the campaign keep you on team 0.
         let mine = s.players.iter().find(|p| p.id == focus).map(|p| p.team);
         play_for(mine.filter(|_| !s.hill).unwrap_or(0));

@@ -2,7 +2,7 @@
 use super::*;
 
 const ARROWS: usize = 4;
-const SLOTS: usize = 5; // Largest collection, including the Capitol.
+const SLOTS: usize = 6; // Largest collection: the cash on Colfax.
 
 // The server moves spawns to clear ground. Even a Hold circle belongs to a
 // live target there. Never fall back to the drawing grid after it disappears.
@@ -22,7 +22,7 @@ fn radar_point(q: V) -> V {
 pub fn stars(s: &State) -> String {
     let mut radar = String::new();
     for p in s.players.iter().filter(|p| open(s, p)) {
-        let q = radar_point(screen(p.p * (1. / s.scale()), 0.));
+        let q = radar_point(screen(p.p * (1. / s.chart()), 0.));
         let _ = write!(
             radar,
             "<use href='#quest-star' transform='translate({} {})'/>",
