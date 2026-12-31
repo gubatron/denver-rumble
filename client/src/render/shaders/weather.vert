@@ -42,14 +42,10 @@ void main(){
     // Look across the edge for the higher surface feeding a drip.
     float eave=max(roofAt(xz+vec2(.28,0.)),roofAt(xz-vec2(0.,.28)));
     if(eave>top+1.4){
-      shape=3;
+      shape=2;
       y=mix(eave,top+.1,age*age);
       delta=RIGHT*corner.x*max(.028,px)+UP*corner.y*(.04+.17*age);
       alpha=.65;
-    }else if(top<.12 && puddleLevel(xz)>.565){
-      shape=2;
-      delta=vec3(corner.x,0.,corner.y)*(.09+.31*age);
-      alpha=.56*(1.-age)*wet;
     }else{
       if(age>.52)return;
       shape=1;
@@ -62,7 +58,7 @@ void main(){
     float layer=smoothstep(0.,9.,y);
     alpha=smoothstep(0.,.09,age)*smoothstep(0.,.25,y-top)*(.48+.52*size);
     if(snowing){
-      shape=4;
+      shape=3;
       delta=(RIGHT*corner.x+UP*corner.y)*max(px*1.25,.034+.056*size+.034*layer);
       alpha*=.91;
     }else{

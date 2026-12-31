@@ -33,7 +33,8 @@ impl Sky {
     fn at(level: Level, wet: f32) -> Self {
         match level {
             Level::Underground | Level::Capitol => Self::Clear,
-            Level::Tennyson => Self::Snow,
+            // The museum plaza is wet from melting snow.
+            Level::Tennyson | Level::ArtMuseum => Self::Snow,
             _ if wet > 0. => Self::Rain,
             _ => Self::Clear,
         }
@@ -91,6 +92,8 @@ impl Gpu {
             return;
         }
         let g = &self.g;
+        g.active_texture(Gl::TEXTURE0 + UNIT);
+        g.bind_texture(Gl::TEXTURE_2D, None);
         g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&self.weather.frame));
         g.viewport(0, 0, SIZE, SIZE);
         g.clear(Gl::DEPTH_BUFFER_BIT);
@@ -147,8 +150,11 @@ mod tests {
         for level in Level::ALL {
             let wet = Env::of(level).wet;
             let sky = Sky::at(level, wet);
-            assert_eq!(sky == Sky::Rain, wet > 0.);
-            assert_eq!(sky == Sky::Snow, level == Level::Tennyson);
+            assert_eq!(sky == Sky::Rain, wet > 0. && level != Level::ArtMuseum);
+            assert_eq!(
+                sky == Sky::Snow,
+                matches!(level, Level::Tennyson | Level::ArtMuseum)
+            );
             let counts = [
                 sky.count(false, true),
                 sky.count(true, false),

@@ -62,6 +62,3 @@ float roofAt(vec2 xz){
 float crosswind(){
   return weatherTime<0.?0.:.54+.29*sin(weatherTime*1.17)+.17*sin(weatherTime*2.41);
 }
-float puddleLevel(vec2 xz){
-  return fbm(xz*.17+3.)*.75+.25*noise(xz*.9);
-}

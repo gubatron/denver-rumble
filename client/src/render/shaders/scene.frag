@@ -194,6 +194,16 @@ void armor(vec3 o,inout vec3 n,inout vec3 albedo,inout float rough,inout float m
   metal=.9*bare;tall=.02*d.h/2.6;open=d.open;
   n=press(press(n,d,.55),m,.35*bare);
 }
+// Festoon cables can occupy a single texel. A shelter extends beyond
+// that texel along both axes.
+bool sheltered(vec3 pos){
+  vec2 q=pos.xz;
+  float h=pos.y+.08;
+  if(roofAt(q)<=h)return false;
+  vec2 d=vec2(.22,0.);
+  return (roofAt(q+d)>h || roofAt(q-d)>h) &&
+         (roofAt(q+d.yx)>h || roofAt(q-d.yx)>h);
+}
 void paint(){
   if(vCut.z>0. && cutaway>0.){
     // Screen-door cutaway keeps depth correct through stacked roads and vehicles.
@@ -454,16 +464,30 @@ void paint(){
   if(bump>0.)n=normalize(n+(vec3(noise(uv*8.+2.),noise(uv*8.+31.),noise(uv*8.+57.))-.5)*bump*2.);
   // Standing water after rain: dark, flat and glossy.
   if(ground>0. && wet>0. && (vKind==0||vKind==STONE||vKind==ASPHALT||vKind==BRICK||vKind==PAINT)){
-    float level=puddleLevel(vPos.xz);
+    float level=fbm(vPos.xz*.17+3.)*.75+.25*noise(vPos.xz*.9);
     float damp=smoothstep(.40,.60,level)*wet,pool=smoothstep(.565,.60,level)*wet;
+    // Moving crests break the reflection only in exposed patches of water.
+    vec2 ripple=vec2(0.);
+    if(pool>.05 && weatherTime>=0. && !snowCover && !sheltered(vPos)){
+      vec2 cell=vPos.xz*.72;
+      float seed=hash(floor(cell));
+      float cycle=weatherTime*1.34+seed*37.;
+      vec2 start=vec2(hash(vec2(seed,floor(cycle))),hash(vec2(floor(cycle),seed)));
+      vec2 wave=fract(cell)-(.26+.48*start);
+      float age=fract(cycle);
+      float rim=abs(length(wave)-(.03+.20*age));
+      float crest=(1.-smoothstep(.004,.024,rim))*smoothstep(0.,.13,age)*(1.-age)*pool;
+      glow+=skyColor*crest*(.25+9.*dot(wave,vec2(.6,.8))*dot(wave,vec2(.6,.8)));
+      ripple=wave*crest*2.;
+    }
     albedo*=1.-.42*damp;
     rough=mix(rough,.34,damp*.7);
     rough=mix(rough,.045,pool);
     vec2 r=vPos.xz*3.;
-    n=normalize(mix(n,vec3((noise(r+time)-.5)*.04,1.,(noise(r-time+7.)-.5)*.04),max(pool,damp*.6)));
+    n=normalize(mix(n,vec3((noise(r+time)-.5)*.04,1.,(noise(r-time+7.)-.5)*.04),max(pool,damp*.6))+vec3(ripple.x,0.,ripple.y));
   }
   // Only static scenery receives snow. Scorch decals land over it later.
-  if(snowCover && vKind!=WATER && vKind!=GLOW && flat_.y>.56 && vPos.y>=roofAt(vPos.xz)-.08){
+  if(snowCover && vKind!=WATER && vKind!=GLOW && flat_.y>.56 && !sheltered(vPos)){
     float drift=noise(vPos.xz*.49)+.36*noise(vPos.xz*4.);
     float dusting=smoothstep(.56,.94,flat_.y)*smoothstep(.25,.87,drift);
     albedo=mix(albedo,vec3(.77,.85,.94),dusting*.84);

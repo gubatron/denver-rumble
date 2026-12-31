@@ -8,11 +8,8 @@ void main(){
   ivec2 pixel=ivec2(gl_FragCoord.xy);
   if(texelFetch(mask,pixel,0).a>.01 || gl_FragCoord.z>texelFetch(depth,pixel,0).r+.00015)discard;
   float a;
-  if(shape==4){
+  if(shape==3){
     a=1.-smoothstep(.18,1.,dot(corner,corner));
-  }else if(shape==2){
-    float r=length(corner);
-    a=1.-smoothstep(.04,.18,abs(r-.8));
   }else if(shape==1){
     vec2 q=vec2(abs(corner.x)-.76*age,corner.y+1.-6.*age*(1.-age));
     a=1.-smoothstep(.08,.36,length(q));
