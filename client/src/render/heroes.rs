@@ -340,7 +340,7 @@ pub(super) fn pose(m: &mut Mesh, star: &Star, wh: V, t: f32) -> (View<'static>, 
         star: Some((*star, root)),
         ..Default::default()
     };
-    models::operator(m, &who, &models::Gait::default(), act);
+    models::operator(m, &who, &gait::Gait::default(), act);
     hall(m, star, span);
     let env = Env {
         sun: light::toward_of(seen(-0.62, 0.62, 0.62)),

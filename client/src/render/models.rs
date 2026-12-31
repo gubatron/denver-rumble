@@ -1,9 +1,15 @@
-use super::*;
+use super::{gait::Gait, *};
 include!(concat!(env!("OUT_DIR"), "/models.rs"));
 pub(super) static DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/models.bin"));
 /// First vertex and vertex count in the baked buffer.
 pub(super) fn range(m: Model) -> (i32, i32) {
     RANGES[m as usize]
+}
+fn mix(a: f32, b: f32, u: f32) -> f32 {
+    a + (b - a) * u
+}
+fn blend(a: Pt, b: Pt, u: f32) -> Pt {
+    plus(a, times(less(b, a), u))
 }
 /// Three axes and an origin. Models are Z up, +X forward.
 #[derive(Clone, Copy, Debug)]
@@ -104,6 +110,18 @@ impl Pose {
             y: self.dir(b.y),
             z: self.dir(b.z),
             o: self.point(b.o),
+        }
+    }
+    /// Part of the way to another pose of the same size.
+    fn towards(self, b: Pose, u: f32) -> Self {
+        let x = norm(blend(self.x, b.x, u));
+        let z = blend(self.z, b.z, u);
+        let z = norm(less(z, times(x, dot(z, x))));
+        Self {
+            x,
+            y: cross(z, x),
+            z,
+            o: blend(self.o, b.o, u),
         }
     }
     /// A bone from `a` to `b` with its front towards `front`.
@@ -293,37 +311,6 @@ pub(super) fn tuft(m: &mut Mesh, p: V, y: f32, h: f32, r: f32, colors: [u32; 3])
         m.tri(l, t, pt(p + d, top), k, 1.);
     }
 }
-/// How a fighter moved lately, so feet match the ground they cover.
-#[derive(Clone, Copy, Default)]
-pub(super) struct Gait {
-    pub id: u32,
-    at: V,
-    speed: V,
-    phase: f32,
-    seen: f32,
-}
-impl Gait {
-    pub fn speed(&self) -> V {
-        self.speed
-    }
-    pub fn follow(&mut self, p: &Player, t: f32) {
-        let dt = t - self.seen;
-        if self.id != p.id || !(0. ..0.5).contains(&dt) || (p.p - self.at).len() > 3. {
-            *self = Self {
-                id: p.id,
-                at: p.p,
-                seen: t,
-                ..Self::default()
-            };
-        } else if dt > 0.001 {
-            let step = p.p - self.at;
-            self.speed = self.speed + (step * (1. / dt) - self.speed) * (dt * 12.).min(1.);
-            self.phase += step.len() * 2.9;
-            self.at = p.p;
-            self.seen = t;
-        }
-    }
-}
 /// Height of the hips over the ground, before scaling.
 const HIPS: f32 = 0.87;
 /// Overall size of a fighter. It makes them two units tall, the same as the
@@ -342,6 +329,196 @@ pub(super) struct Act {
     /// Set for the figure on the champion screen.
     pub star: Option<(heroes::Star, Pose)>,
 }
+/// How large a fighter is drawn, next to the models.
+pub(super) fn size_of(p: &Player) -> f32 {
+    SIZE * p.role.figure().tall / SOLDIER.tall
+}
+/// Where every part of a body is, in the space of its root.
+struct Bones {
+    body: Pose,
+    head: Pose,
+    /// Hip, knee and ankle, then where the knee points and the foot.
+    legs: [([Pt; 3], Pt, Pose); 2],
+    hands: [Pt; 2],
+    gun: Pose,
+}
+/// A fighter who is alive, or was a moment ago.
+fn bones(p: &Player, gait: &Gait, act: &Act, size: f32, cut: Option<usize>) -> Bones {
+    let t = act.t;
+    let on = |b: bool| f32::from(u8::from(b));
+    let crawl = p.down > 0 && p.dead == 0;
+    // Pictures show one moment, without anything before it.
+    let feet = gait.feet().filter(|_| act.star.is_none());
+    let (low, air, load) = match feet {
+        Some(_) => (gait.low, gait.air, gait.load),
+        None => (
+            on(crawl),
+            on(p.height > 0. && !on_roof(p.height) || p.chute),
+            on(p.load > 0),
+        ),
+    };
+    let speed = gait.speed();
+    let facing = act.bell.map_or(p.dir, |_| moves::swing(t));
+    let side = V(-p.dir.1, p.dir.0);
+    let go = V(speed.dot(p.dir), speed.dot(side));
+    let ground = (1. - air) * (1. - low);
+    let run = (go.len() / 6. / size.max(0.5) * SIZE).min(1.3) * ground;
+    let pace = run.min(1.);
+    let way = if go.len() > 0.2 { go.unit() } else { V(1., 0.) };
+    let stride = gait.phase();
+    let breath = (t * 2.6 + p.id as f32).sin() * 0.012;
+    let going = (pace * 4.).min(1.);
+    // Walkers rise over the standing leg. Runners sink onto it.
+    let bob = gait.weight() * mix(0.02, -0.045, pace) * going;
+    let hips = [
+        0.,
+        // Over the foot that carries.
+        -0.022 * (stride - 0.9).cos() * going,
+        HIPS - 0.05 * pace + bob - gait.squash() / size * ground - 0.02 * air,
+    ];
+    let free = act.bell.is_none();
+    // The torso leans into the run and turns side-on behind the weapon.
+    let lean = if free {
+        (0.07 + 0.12 * pace * way.0 + 0.05 * (run - pace) + gait.lean(p.dir) + 0.5 * gait.squash())
+            * (1. - low)
+    } else {
+        -0.55
+    };
+    let twist = gait.twist * going;
+    let turned = if free {
+        (0.42 + 0.22 * twist - gait.lag()) * (1. - low)
+    } else {
+        0.
+    };
+    // Shoulders swing against the legs.
+    let body = Pose {
+        o: hips,
+        ..Pose::HOME
+    }
+    .yaw(turned - 0.13 * stride.cos() * pace + 0.1 * stride.sin() * low)
+    .pitch(lean)
+    .roll((-0.07 * pace * way.1 - gait.lean(side)) * (1. - low) * on(free));
+    let neck = body.point([0.01, 0., 0.7 + breath]);
+    let nod = if p.dead > 0 {
+        0.35
+    } else if p.act > 0 && p.hero == FACT - MOVE && !crawl {
+        -0.18 + 0.12 * (t * std::f32::consts::TAU * 8.).sin()
+    } else {
+        // Eyes stay level whatever the chest does.
+        mix(0.06 + 0.05 * pace - 0.4 * gait.squash(), -1., low)
+    };
+    let head = Pose {
+        o: neck,
+        ..Pose::HOME
+    };
+    let head = match &act.star {
+        // Eyes front, whatever the body does.
+        Some((star, _)) => head.yaw(star.gaze.0).pitch(star.gaze.1),
+        // They look where they are about to aim.
+        None => head.yaw(gait.lag() * 0.8).pitch(nod),
+    };
+    let legs = [(0, -1.), (1, 1.)].map(|(i, s)| {
+        let hip = [
+            hips[0] - s * 0.125 * twist.sin(),
+            hips[1] + s * 0.125 * twist.cos(),
+            hips[2],
+        ];
+        let mut foot = [0.07 * s, s * 0.155, 0.108];
+        let mut turn = s * 0.14;
+        let mut tip = 0.;
+        if let Some(f) = feet.map(|f| &f[i]).filter(|_| free) {
+            let d = (f.at - p.p) * (1. / size);
+            let near = V(d.dot(facing), d.dot(side));
+            // The heel leaves the ground before the toes do.
+            tip = match f.swinging() {
+                Some(u) => mix(0.85, -0.3, (u * 1.25).min(1.)) * pace,
+                None => ((-near.dot(way) - 0.12) / 0.33).clamp(0., 1.) * 0.7 * going,
+            };
+            foot = [
+                near.0,
+                near.1,
+                0.108 + f.lift / size + 0.16 * tip.max(0.).sin(),
+            ];
+            turn += V(f.face.dot(facing), f.face.dot(side))
+                .1
+                .atan2(f.face.dot(facing));
+        }
+        // In the air the legs trail. On the elbows they push, one after the other.
+        let i = i as f32;
+        foot = blend(foot, [-0.12 - 0.16 * i, s * 0.15, 0.27 + 0.13 * i], air);
+        let push = (stride + i * std::f32::consts::PI).sin();
+        foot = blend(foot, [0., s * 0.17, 0.16 + 0.09 * push.max(0.)], low);
+        tip = mix(tip, 0.7, air.max(low));
+        let knee = [twist.cos(), twist.sin() + s * 0.18, 0.1];
+        let (mid, ankle) = bend(hip, foot, 0.4, 0.4, knee);
+        let sole = Pose {
+            o: ankle,
+            ..Pose::HOME
+        };
+        ([hip, mid, ankle], knee, sole.yaw(turn).pitch(tip))
+    });
+    // Hands follow the weapon, so every gun is held where it should be.
+    let shake = (t * 9.).sin();
+    let loading = load * (0.75 + 0.25 * shake);
+    let (mut gun, hold) = match p.slot {
+        4 => (Pose::at(-0.06, 0.29, 1.44), [0.42, 0., -0.12]),
+        5 | 6 => (Pose::at(0.36, 0.2, 1.16), [-0.02, -0.12, -0.04]),
+        3 => (Pose::at(0.16, 0.17, 1.24), [0.56, 0., -0.08]),
+        CHAINSAW => (Pose::at(0.3, 0.12, 1.1), [0.3, 0., 0.24]),
+        FLAMER => (Pose::at(0.16, 0.17, 1.2), [0.36, 0., -0.12]),
+        _ => (Pose::at(0.16, 0.17, 1.24), [0.5, 0., -0.07]),
+    };
+    let draw = gait.draw * gait.draw * (3. - 2. * gait.draw);
+    gun.o[0] -= act.kick * 0.1 + 0.08 * draw;
+    gun.o[1] += 0.012 * stride.sin() * pace;
+    gun.o[2] += hips[2] - HIPS + breath - 0.2 * draw;
+    let mut gun = gun
+        .yaw(-0.7 * gait.lag())
+        .pitch(loading * 0.5 - act.kick * 0.09 + 0.75 * draw + 0.03 * (2. * stride).sin() * pace);
+    let mut grips = [[0.04, 0., -0.14], hold];
+    let toss = tossed(p, act);
+    // One arm follows the grenade, the other flings the pin aside.
+    gun.o[0] += 0.24 * toss;
+    gun.o[2] += 0.3 * toss;
+    grips[1] = plus(grips[1], [-0.3 * toss, -0.62 * toss, 0.02 * toss]);
+    if cut.is_some() {
+        // Hanging from hands that have other worries.
+        gun = if cut == Some(1) {
+            Pose::at(0.2, 0.08, 0.8).pitch(-1.4)
+        } else {
+            Pose::at(0.22, 0.1, 1.42).pitch(1.3)
+        };
+    } else if p.dead > 0 {
+        // Clutched along the body, so it does not sink into the ground.
+        gun = Pose::at(0.2, 0.08, 0.95).pitch(-1.4);
+    }
+    grips[1][2] -= load * (0.12 + 0.1 * shake) * (1. - low);
+    grips[1][0] -= load * 0.14 * (1. - low);
+    // Drag forward on the elbows, one arm at a time.
+    let gun = gun.towards(Pose::at(0.1, 0.62, 1.28).pitch(-1.45), low);
+    let pull = stride.sin() * 0.16;
+    let hands = [(0, 1.), (1, -1.)].map(|(i, s)| {
+        let hand = blend(gun.point(grips[i]), [0.2, 0.36 * s, 1.62 + pull * s], low);
+        act.bell.map_or(hand, |radius| {
+            [moves::grip(radius) / size, s * 0.28, 1.45 / size]
+        })
+    });
+    Bones {
+        body,
+        head,
+        legs,
+        hands,
+        gun,
+    }
+}
+/// How far along the throw of a grenade is.
+fn tossed(p: &Player, act: &Act) -> f32 {
+    if p.slot == 5 {
+        act.toss * act.toss * (3. - 2. * act.toss)
+    } else {
+        0.
+    }
+}
 pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
     let look = Look {
         // Negative turns the whole figure to polished gold.
@@ -354,8 +531,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
             None => tone(p.team),
         })
     };
-    let size = SIZE * p.role.figure().tall / SOLDIER.tall;
-    let crawl = p.down > 0 && p.dead == 0;
+    let size = size_of(p);
     let t = act.t;
     let mut root = match &act.star {
         Some((_, root)) => root.grow(size),
@@ -366,6 +542,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         )
         .grow(size),
     };
+    let crawl = p.down > 0 && p.dead == 0;
     if p.dead > 0 {
         // Topple about the feet, away from the impact.
         let age = (RESPAWN - p.dead.min(RESPAWN)) as f32 / HZ as f32;
@@ -385,45 +562,23 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         if cut_of(p).is_none() {
             root = topple(root, p, u * u * std::f32::consts::FRAC_PI_2);
         }
-    } else if crawl {
-        root = root.of(Pose::at(-0.95, 0., 0.24).pitch(1.45));
-    }
-    let (speed, phase) = (gait.speed, gait.phase);
-    let side = V(-p.dir.1, p.dir.0);
-    let go = V(speed.dot(p.dir), speed.dot(side));
-    let pace = (go.len() / 6.).min(1.);
-    let way = if go.len() > 0.2 { go.unit() } else { V(1., 0.) };
-    let airborne = p.height > 0. && !on_roof(p.height) || p.chute;
-    let breath = (t * 2.6 + p.id as f32).sin() * 0.012;
-    let bounce = if airborne || crawl {
-        0.
     } else {
-        phase.cos().abs() * 0.05 * pace
-    };
-    let hips = [0., 0., HIPS - 0.035 * pace + bounce];
-    // The torso leans into the run and turns side-on behind the weapon.
-    let lean = if act.bell.is_some() {
-        -0.55
-    } else if crawl {
-        0.
-    } else {
-        0.07 + 0.2 * pace * way.0
-    };
-    let body = Pose {
-        o: hips,
-        ..Pose::HOME
-    }
-    .yaw(
-        if crawl || act.bell.is_some() {
-            0.
+        let low = if gait.feet().is_some() {
+            gait.low * gait.low * (3. - 2. * gait.low)
         } else {
-            0.42
-        } + 0.09 * phase.sin() * pace,
-    )
-    .pitch(lean)
-    .roll(-0.12 * pace * way.1);
+            f32::from(u8::from(crawl))
+        };
+        root = root.of(Pose::at(-0.95 * low, 0., 0.24 * low).pitch(1.45 * low));
+    }
     let level = p.role.level();
     let cut = cut_of(p);
+    let Bones {
+        body,
+        head,
+        legs: steps,
+        hands,
+        gun,
+    } = bones(p, gait, &act, size, cut);
     let Pieces {
         head: top,
         torso,
@@ -457,137 +612,27 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         }
     };
     part(torso, Model::BODY, body, 1.);
-    let neck = body.point([0.01, 0., 0.7 + breath]);
-    let nod = if crawl {
-        -1.0
-    } else if p.dead > 0 {
-        0.35
-    } else if p.act > 0 && p.hero == FACT - MOVE {
-        -0.18 + 0.12 * (act.t * std::f32::consts::TAU * 8.).sin()
-    } else {
-        0.06 + 0.05 * pace
-    };
-    let head = Pose {
-        o: neck,
-        ..Pose::HOME
-    }
-    .pitch(nod);
-    let head = match &act.star {
-        // Eyes front, whatever the body does.
-        Some((star, _)) => Pose {
-            o: neck,
-            ..Pose::HOME
-        }
-        .yaw(star.gaze.0)
-        .pitch(star.gaze.1),
-        None => head,
-    };
     if level.is_none_or(|l| (stages::show(l).helmet)(p.role)) {
         // Closer to life than the sculpts, which have the big heads of figurines.
         let grown = if level.is_none() { 0.68 } else { 1. };
         part(top, Model::HEAD, head.grow(grown), 1.);
     }
 
-    for (i, s) in [(0., -1.), (1., 1.)] {
-        let swing = phase + i * std::f32::consts::PI;
-        let (reach, lift) = if airborne {
-            (-0.12 - 0.1 * i, 0.16 + 0.1 * i)
-        } else if crawl {
-            (0., 0.05 * (phase + i * 3.).sin())
-        } else {
-            (swing.sin() * 0.4 * pace, swing.cos().max(0.) * 0.24 * pace)
-        };
-        let hip = [0., s * 0.125, hips[2]];
-        let stance = if pace < 0.1 { 0.07 * s } else { 0. };
-        let foot = [
-            way.0 * reach + stance,
-            s * 0.155 + way.1 * reach * 0.8,
-            0.108 + lift,
-        ];
-        let (knee, ankle) = bend(hip, foot, 0.4, 0.4, [1., s * 0.18, 0.1]);
-        part(legs, Model::THIGH, Pose::bone(hip, knee, [1., 0., 0.35]), s);
-        part(
-            shins[i as usize],
-            Model::SHIN,
-            Pose::bone(knee, ankle, [1., 0., 0.1]),
-            s,
-        );
-        let tip = if airborne || crawl {
-            0.7
-        } else {
-            (-swing.cos()).max(0.) * 0.15 * pace + lift * 1.7
-        };
-        part(
-            shins[i as usize],
-            Model::FOOT,
-            Pose {
-                o: ankle,
-                ..Pose::HOME
-            }
-            .yaw(s * 0.14)
-            .pitch(tip),
-            s,
-        );
+    for (i, s) in [(0, -1.), (1, 1.)] {
+        let ([hip, knee, ankle], front, foot) = steps[i];
+        let (hint, shin) = (plus(front, [0., 0., 0.25]), shins[i]);
+        part(legs, Model::THIGH, Pose::bone(hip, knee, hint), s);
+        part(shin, Model::SHIN, Pose::bone(knee, ankle, front), s);
+        part(shin, Model::FOOT, foot, s);
     }
-    // Hands follow the weapon, so every gun is held where it should be.
-    let loading = if p.load > 0 {
-        0.75 + 0.25 * (t * 9.).sin()
-    } else {
-        0.
-    };
-    let (gun, hold) = match p.slot {
-        4 => (Pose::at(-0.06, 0.29, 1.44), [0.42, 0., -0.12]),
-        5 | 6 => (Pose::at(0.36, 0.2, 1.16), [-0.02, -0.12, -0.04]),
-        3 => (Pose::at(0.16, 0.17, 1.24), [0.56, 0., -0.08]),
-        CHAINSAW => (Pose::at(0.3, 0.12, 1.1), [0.3, 0., 0.24]),
-        FLAMER => (Pose::at(0.16, 0.17, 1.2), [0.36, 0., -0.12]),
-        _ => (Pose::at(0.16, 0.17, 1.24), [0.5, 0., -0.07]),
-    };
-    let mut gun = gun;
-    gun.o[0] -= act.kick * 0.1;
-    gun.o[2] += hips[2] - HIPS + breath;
-    let mut gun = gun.pitch(loading * 0.5 - act.kick * 0.09);
-    let mut grips = [[0.04, 0., -0.14], hold];
-    let toss = if p.slot == 5 {
-        act.toss * act.toss * (3. - 2. * act.toss)
-    } else {
-        0.
-    };
-    // One arm follows the grenade, the other flings the pin aside.
-    gun.o[0] += 0.24 * toss;
-    gun.o[2] += 0.3 * toss;
-    grips[1] = plus(grips[1], [-0.3 * toss, -0.62 * toss, 0.02 * toss]);
-    if crawl {
-        // Drag forward on the elbows, one arm at a time.
-        gun = Pose::at(0.1, 0.62, 1.28).pitch(-1.45);
-        let pull = phase.sin() * 0.16;
-        grips = [
-            gun_free(gun, [0.2, 0.36, 1.62 + pull]),
-            gun_free(gun, [0.2, -0.36, 1.62 - pull]),
-        ];
-    } else if cut.is_some() {
-        // Hanging from hands that have other worries.
-        gun = if cut == Some(1) {
-            Pose::at(0.2, 0.08, 0.8).pitch(-1.4)
-        } else {
-            Pose::at(0.22, 0.1, 1.42).pitch(1.3)
-        };
-    } else if p.dead > 0 {
-        // Clutched along the body, so it does not sink into the ground.
-        gun = Pose::at(0.2, 0.08, 0.95).pitch(-1.4);
-    }
+    let toss = tossed(p, &act);
     let armed = p.role.figure().gun
         && act.bell.is_none()
         && !(p.hero == LION && p.act > 0 && p.slot == CHAINSAW);
     let held = arms[0].of(gun);
-    if p.load > 0 && !crawl {
-        grips[1][2] -= 0.12 + 0.1 * (t * 9.).sin();
-        grips[1][0] -= 0.14;
-    }
-    for (s, grip, arm) in [(1., grips[0], arms[0]), (-1., grips[1], arms[1])] {
+    for (s, hand, arm) in [(1., hands[0], arms[0]), (-1., hands[1], arms[1])] {
         let shoulder = body.point([-0.02, s * 0.335, 0.555]);
-        if let Some(radius) = act.bell {
-            let hand = [moves::grip(radius) / size, s * 0.28, 1.45 / size];
+        if act.bell.is_some() {
             let elbow = plus(times(plus(shoulder, hand), 0.5), [0., s * 0.14, -0.13]);
             for (a, b, len, model) in [
                 (shoulder, elbow, 0.31, Model::ARM),
@@ -600,13 +645,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
             }
             continue;
         }
-        let (elbow, hand) = bend(
-            shoulder,
-            gun.point(grip),
-            0.31,
-            0.33,
-            [-0.25, s * 0.75, -0.8],
-        );
+        let (elbow, hand) = bend(shoulder, hand, 0.31, 0.33, [-0.25, s * 0.75, -0.8]);
         part(
             arm,
             Model::ARM,
@@ -620,7 +659,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
             s,
         );
     }
-    if p.flying || airborne && !p.chute {
+    if p.flying || p.height > 0. && !on_roof(p.height) && !p.chute {
         for s in [-1., 1.] {
             part(
                 torso,
@@ -648,7 +687,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         }
     }
     if let Some(cut) = cut {
-        stumps(m, cut, &legs, &torso, &body, neck);
+        stumps(m, cut, &legs, &torso, &body, head.o);
     }
     if let Some(level) = level {
         let mut kit = Kit {
@@ -656,7 +695,6 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
             root: torso,
             head,
             body,
-
             t,
             hurt: act.hurt > 0.3,
         };
@@ -851,10 +889,6 @@ impl Kit<'_> {
         self.block(pose, at, box_, k);
         self.m.2 = was;
     }
-}
-fn gun_free(gun: Pose, target: Pt) -> Pt {
-    let d = less(target, gun.o);
-    [dot(d, gun.x), dot(d, gun.y), dot(d, gun.z)]
 }
 fn topple(root: Pose, p: &Player, a: f32) -> Pose {
     let (sin, cos) = a.sin_cos();
@@ -1054,7 +1088,7 @@ fn fighters_stand_on_the_ground_in_every_state() {
     let check = |p: &Player, low: f32, high: f32| {
         let mut m = Mesh::default();
         let mut gait = Gait::default();
-        gait.follow(p, 1.);
+        gait.follow(p, size_of(p), 1.);
         operator(
             &mut m,
             p,

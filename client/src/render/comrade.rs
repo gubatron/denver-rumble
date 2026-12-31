@@ -353,7 +353,7 @@ fn crowd_budget() {
                 moving: true,
                 ..Default::default()
             };
-            models::operator(&mut m, &p, &models::Gait::default(), models::Act::default());
+            models::operator(&mut m, &p, &gait::Gait::default(), models::Act::default());
             let mut n = m.0.len() / 18;
             for i in m.1 {
                 n += if i.clay == 0 {

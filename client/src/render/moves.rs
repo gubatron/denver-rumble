@@ -1058,7 +1058,7 @@ fn casts_animate_the_fighter() {
             bell: (kind == KETTLEBELL).then_some(8.65),
             ..Default::default()
         };
-        models::operator(&mut m, &p, &models::Gait::default(), act);
+        models::operator(&mut m, &p, &gait::Gait::default(), act);
         assert!(
             m.1.iter()
                 .flat_map(|i| &i.data)

@@ -362,7 +362,7 @@ fn fighter(
     m: &mut Mesh,
     marks: &mut Mesh,
     p: &Player,
-    gait: &models::Gait,
+    gait: &gait::Gait,
     act: models::Act,
     me: bool,
 ) {
@@ -406,6 +406,7 @@ fn fighter(
         );
     }
 }
+mod gait;
 mod gpu;
 mod impact;
 mod light;
@@ -548,7 +549,7 @@ pub struct Render {
     ruins: Vec<wreck::Ruin>,
     /// Works out how light bounces around here, a little in every frame.
     bounce: Option<Box<bounce::Bounce>>,
-    gaits: Vec<models::Gait>,
+    gaits: Vec<gait::Gait>,
     water: splash::Water,
     m: Mesh,
     puffs: Mesh,
@@ -804,7 +805,7 @@ impl Render {
         }
         self.gaits.resize_with(s.players.len(), Default::default);
         for (p, gait) in s.players.iter().zip(&mut self.gaits) {
-            gait.follow(p, t);
+            gait.follow(p, models::size_of(p), t);
             if p.aboard {
                 continue;
             }

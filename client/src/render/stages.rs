@@ -206,7 +206,7 @@ fn boss_triangles() {
             ..Default::default()
         };
         if !(show(level).figure)(&mut m, &mut Mesh::default(), p, &act) {
-            models::operator(&mut m, p, &models::Gait::default(), act);
+            models::operator(&mut m, p, &gait::Gait::default(), act);
         }
         let mut n = m.0.len() / 18;
         for i in m.1 {
