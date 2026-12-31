@@ -17,21 +17,51 @@ layout(location=4) in vec4 rowY;
 layout(location=5) in vec4 rowZ;
 layout(location=6) in vec4 accent;
 layout(location=7) in vec4 fx;
+layout(location=8) in vec4 bend0;
+layout(location=9) in vec4 bend1;
 out vec3 vPos,vTint,vNormal,vLocal;
 out vec4 vFx;
 out vec3 vCut;
 flat out int vKind;
+vec3 spin(vec3 v,vec3 r){
+  float a=length(r);
+  if(a<1e-5)return v;
+  vec3 k=r/a;
+  float c=cos(a),s=sin(a);
+  return v*c+cross(k,v)*s+k*dot(k,v)*(1.-c);
+}
 void main(){
-  vec4 q=vec4(p,1.);
-  vec3 w=vec3(dot(rowX,q),dot(rowY,q),dot(rowZ,q));
-  // Divide by the squared axis lengths, so stretched props keep correct normals.
-  vec3 s=n/vec3(dot(vec3(rowX.x,rowY.x,rowZ.x),vec3(rowX.x,rowY.x,rowZ.x)),
-                dot(vec3(rowX.y,rowY.y,rowZ.y),vec3(rowX.y,rowY.y,rowZ.y)),
-                dot(vec3(rowX.z,rowY.z,rowZ.z),vec3(rowX.z,rowY.z,rowZ.z)));
-  vNormal=vec3(dot(rowX.xyz,s),dot(rowY.xyz,s),dot(rowZ.xyz,s));
   int kind=int(color.a*255.+.5);
   bool team=kind>=128;
   if(team)kind-=128;
+  vec3 pos=p,nor=n;
+  if(kind!=21&&bend0.w>=0.){
+    if(dot(bend0.xyz,bend0.xyz)>1e-10){
+      float t=clamp(1.-(pos.x-bend0.w)/.11,0.,1.);
+      float bw=.5*t*t*(3.-2.*t);
+      if(bw>0.){
+        vec3 pivot=vec3(bend0.w,0.,0.),r=bend0.xyz*bw;
+        pos=pivot+spin(pos-pivot,r);
+        nor=spin(nor,r);
+      }
+    }
+    if(dot(bend1.xyz,bend1.xyz)>1e-10){
+      float t=clamp(1.-(bend1.w-pos.x)/.11,0.,1.);
+      float bw=.5*t*t*(3.-2.*t);
+      if(bw>0.){
+        vec3 pivot=vec3(bend1.w,0.,0.),r=bend1.xyz*bw;
+        pos=pivot+spin(pos-pivot,r);
+        nor=spin(nor,r);
+      }
+    }
+  }
+  vec4 q=vec4(pos,1.);
+  vec3 w=vec3(dot(rowX,q),dot(rowY,q),dot(rowZ,q));
+  // Divide by the squared axis lengths, so stretched props keep correct normals.
+  vec3 s=nor/vec3(dot(vec3(rowX.x,rowY.x,rowZ.x),vec3(rowX.x,rowY.x,rowZ.x)),
+                  dot(vec3(rowX.y,rowY.y,rowZ.y),vec3(rowX.y,rowY.y,rowZ.y)),
+                  dot(vec3(rowX.z,rowY.z,rowZ.z),vec3(rowX.z,rowY.z,rowZ.z)));
+  vNormal=vec3(dot(rowX.xyz,s),dot(rowY.xyz,s),dot(rowZ.xyz,s));
   if(kind==8){
     float reach=min(.075,max(0.,p.z)*.022);
     float gust=.6+.6*noise(w.xz*.12+time*.35);

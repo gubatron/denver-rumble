@@ -23,7 +23,7 @@ const SHADOW: i32 = 2048;
 const BLOOM: usize = 5;
 /// Bytes per baked model vertex and floats per instance.
 const VERTEX: i32 = 20;
-const INSTANCE: usize = 20;
+const INSTANCE: usize = 28;
 
 macro_rules! shader {
     ($name:literal) => {
@@ -310,7 +310,7 @@ impl Crowd {
         let vao = g.create_vertex_array().unwrap();
         g.bind_vertex_array(Some(&vao));
         vertices(g, models);
-        for i in 3..8 {
+        for i in 3..10 {
             g.enable_vertex_attrib_array(i);
             g.vertex_attrib_divisor(i, 1);
         }
@@ -381,7 +381,7 @@ impl Crowd {
                 }
             };
             g.bind_buffer(Gl::ARRAY_BUFFER, Some(&self.buffer));
-            for i in 0..5 {
+            for i in 0..7 {
                 g.vertex_attrib_pointer_with_i32(
                     i as u32 + 3,
                     4,

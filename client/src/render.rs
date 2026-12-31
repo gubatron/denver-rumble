@@ -347,6 +347,7 @@ mod denver;
 mod heroes;
 pub use heroes::Star as Champion;
 use heroes::Star;
+mod joint;
 mod mall;
 mod models;
 mod moves;

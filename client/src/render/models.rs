@@ -151,13 +151,13 @@ fn bend(a: Pt, b: Pt, upper: f32, lower: f32, pole: Pt) -> (Pt, Pt) {
     )
 }
 /// Matches the attributes in model.vert: three rows, accent and hurt, then rim
-/// light, darkness, glow and cutaway.
+/// light, darkness, glow, cutaway and two joint bends (or cape offsets).
 #[derive(Clone, Copy)]
 pub(super) struct Instance {
     pub model: Model,
     /// A sculpted part to draw instead, counted from one. See heroes.rs.
     pub clay: u16,
-    pub data: [f32; 20],
+    pub data: [f32; 28],
 }
 #[derive(Clone, Copy)]
 pub(super) struct Look {
@@ -167,6 +167,7 @@ pub(super) struct Look {
     pub dark: f32,
     pub glow: f32,
     pub cut: bool,
+    pub bend: [[f32; 4]; 2],
 }
 impl Look {
     pub fn of(accent: u32) -> Self {
@@ -177,6 +178,7 @@ impl Look {
             dark: 0.,
             glow: 1.,
             cut: false,
+            bend: [[0.; 4]; 2],
         }
     }
 }
@@ -184,11 +186,11 @@ impl Mesh {
     pub fn model(&mut self, model: Model, p: Pose, l: Look) {
         let k = |shift: u32| ((l.accent >> shift) & 255) as f32 / 255.;
         let row = |i: usize| [p.x[i], p.y[i], p.z[i], p.o[i]];
-        let mut data = [0.; 20];
+        let mut data = [0.; 28];
         for i in 0..3 {
             data[i * 4..i * 4 + 4].copy_from_slice(&row(i));
         }
-        data[12..].copy_from_slice(&[
+        data[12..20].copy_from_slice(&[
             k(16),
             k(8),
             k(0),
@@ -198,6 +200,8 @@ impl Mesh {
             l.glow,
             f32::from(u8::from(l.cut)),
         ]);
+        data[20..24].copy_from_slice(&l.bend[0]);
+        data[24..28].copy_from_slice(&l.bend[1]);
         self.1.push(Instance {
             model,
             clay: 0,
@@ -699,8 +703,16 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         shins,
     } = cut.map_or(Pieces::whole(root), |c| Pieces::carve(root, p, c, size));
     let sculpted = level.is_none() && p.role != Role::Comrade;
-    let mut part = |root: Pose, model, pose: Pose, side: f32| {
+    let placed = |root: Pose, pose: Pose, side: f32| {
         let mut at = root.of(pose);
+        if p.role == Role::Comrade || sculpted {
+            at.y = times(at.y, side);
+        }
+        at
+    };
+    let mut part = |root: Pose, model, pose: Pose, side: f32, bend: [[f32; 4]; 2]| {
+        let mut at = root.of(pose);
+        let look = Look { bend, ..look };
         let bare = !matches!(
             model,
             Model::BODY
@@ -723,19 +735,27 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
             m.model(model, at, look);
         }
     };
-    part(torso, Model::BODY, body, 1.);
+    part(torso, Model::BODY, body, 1., [[0.; 4]; 2]);
     if level.is_none_or(|l| (stages::show(l).helmet)(p.role)) {
         // Closer to life than the sculpts, which have the big heads of figurines.
         let grown = if level.is_none() { 0.68 } else { 1. };
-        part(top, Model::HEAD, head.grow(grown), 1.);
+        part(top, Model::HEAD, head.grow(grown), 1., [[0.; 4]; 2]);
     }
 
     for (i, s) in [(0, -1.), (1, 1.)] {
         let ([hip, knee, ankle], front, foot) = steps[i];
         let (hint, shin) = (plus(front, [0., 0., 0.25]), shins[i]);
-        part(legs, Model::THIGH, Pose::bone(hip, knee, hint), s);
-        part(shin, Model::SHIN, Pose::bone(knee, ankle, front), s);
-        part(shin, Model::FOOT, foot, s);
+        let (upper, lower) = (Pose::bone(hip, knee, hint), Pose::bone(knee, ankle, front));
+        // Two parts that a chainsaw left in different places no longer meet.
+        let (above, below) = if cut == Some(3) {
+            ([0.; 4], [0.; 4])
+        } else {
+            let (a, b) = (placed(legs, upper, s), placed(shin, lower, s));
+            (joint::meet(&a, &b, 0.4), joint::meet(&b, &a, 0.))
+        };
+        part(legs, Model::THIGH, upper, s, [[0.; 4], above]);
+        part(shin, Model::SHIN, lower, s, [below, [0.; 4]]);
+        part(shin, Model::FOOT, foot, s, [[0.; 4]; 2]);
     }
     let toss = tossed(p, &act);
     let armed = p.role.figure().gun
@@ -744,38 +764,32 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
     let held = arms[0].of(gun);
     for (s, hand, arm) in [(1., hands[0], arms[0]), (-1., hands[1], arms[1])] {
         let shoulder = body.point(shoulder(s));
-        if act.bell.is_some() {
+        let (upper, lower) = if act.bell.is_some() {
             let elbow = plus(times(plus(shoulder, hand), 0.5), [0., s * 0.14, -0.13]);
-            for (a, b, len, model) in [
-                (shoulder, elbow, 0.31, Model::ARM),
-                (elbow, hand, 0.33, Model::FORE),
-            ] {
+            let stretch = |a, b, len| {
                 let mut bone = Pose::bone(a, b, [0., 0., 1.]);
                 let v = less(b, a);
                 bone.x = times(bone.x, dot(v, v).sqrt() / len);
-                part(arm, model, bone, s);
-            }
-            continue;
-        }
-        let (elbow, hand) = match elbows {
-            Some(at) => {
-                let out = less(at[usize::from(s > 0.)], times(plus(shoulder, hand), 0.5));
-                bend(shoulder, hand, 0.31, 0.33, plus(out, times(body.x, -0.03)))
-            }
-            None => crook(shoulder, hand, s),
+                bone
+            };
+            (stretch(shoulder, elbow, 0.31), stretch(elbow, hand, 0.33))
+        } else {
+            let (elbow, hand) = match elbows {
+                Some(at) => {
+                    let out = less(at[usize::from(s > 0.)], times(plus(shoulder, hand), 0.5));
+                    bend(shoulder, hand, 0.31, 0.33, plus(out, times(body.x, -0.03)))
+                }
+                None => crook(shoulder, hand, s),
+            };
+            (
+                Pose::bone(shoulder, elbow, [0.1, s * 0.7, 0.75]),
+                Pose::bone(elbow, hand, [0.2, s * 0.5, 0.8]),
+            )
         };
-        part(
-            arm,
-            Model::ARM,
-            Pose::bone(shoulder, elbow, [0.1, s * 0.7, 0.75]),
-            s,
-        );
-        part(
-            arm,
-            Model::FORE,
-            Pose::bone(elbow, hand, [0.2, s * 0.5, 0.8]),
-            s,
-        );
+        let (a, b) = (placed(arm, upper, s), placed(arm, lower, s));
+        let (above, below) = (joint::meet(&a, &b, 0.31), joint::meet(&b, &a, 0.));
+        part(arm, Model::ARM, upper, s, [[0.; 4], above]);
+        part(arm, Model::FORE, lower, s, [below, [0.; 4]]);
     }
     if p.flying || p.height > 0. && !on_roof(p.height) && !p.chute {
         for s in [-1., 1.] {
@@ -784,6 +798,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
                 Model::JET,
                 body.of(Pose::at(-0.43, s * 0.17, 0.42)),
                 1.,
+                [[0.; 4]; 2],
             );
         }
     }
