@@ -41,6 +41,33 @@ fn land(half: V, walls: &[Cover], a: &mut Player) {
             };
         }
     }
+    // Between two walls, away from one can be into the other.
+    a.p = touchdown(half, walls, a.p, 0.);
+}
+/// The nearest place to `p` where a player can stand, no higher than `top`.
+fn touchdown(half: V, walls: &[Cover], p: V, top: f32) -> V {
+    let valid = |q: V| {
+        let h = surface(walls, q);
+        h <= top
+            && walls.iter().all(|&Cover(c, r, k)| {
+                roof_height(k) <= h
+                    || (q.0 - c.0).abs() >= r.0 + 0.45
+                    || (q.1 - c.1).abs() >= r.1 + 0.45
+            })
+    };
+    if valid(p) {
+        return p;
+    }
+    for radius in 1..=180 {
+        for i in 0..24 {
+            let turn = i as f32 * std::f32::consts::TAU / 24.;
+            let q = (p + V(radius as f32 * 0.5, 0.).rot(turn)).bounded(half);
+            if valid(q) {
+                return q;
+            }
+        }
+    }
+    p
 }
 fn step(half: V, walls: &[Cover], p: V, d: V, height: f32) -> V {
     let free = |a: V| {
@@ -1349,29 +1376,7 @@ impl Game {
                 a.chute = false;
                 a.safe = HZ;
                 // Find the nearest legal touchdown beside tall landmarks and roof edges.
-                let valid = |q: V| {
-                    let h = surface(&self.walls, q);
-                    h <= ALTITUDE
-                        && self.walls.iter().all(|&Cover(c, r, k)| {
-                            roof_height(k) <= h
-                                || (q.0 - c.0).abs() >= r.0 + 0.45
-                                || (q.1 - c.1).abs() >= r.1 + 0.45
-                        })
-                };
-                if !valid(a.p) {
-                    'search: for radius in 1..=180 {
-                        for i in 0..24 {
-                            let q = (a.p
-                                + V(radius as f32 * 0.5, 0.)
-                                    .rot(i as f32 * std::f32::consts::TAU / 24.))
-                            .bounded(half);
-                            if valid(q) {
-                                a.p = q;
-                                break 'search;
-                            }
-                        }
-                    }
-                }
+                a.p = touchdown(half, &self.walls, a.p, ALTITUDE);
                 a.height = surface(&self.walls, a.p);
                 if a.bot {
                     a.landing = a.p;
@@ -3070,6 +3075,30 @@ mod tests {
         g.kill(0, 2);
         assert_eq!(g.s.players[0].dead, 2 * HZ);
     }
+    #[test]
+    fn landing_in_a_gap_too_narrow_to_stand_in() {
+        // Two Colfax buildings, 0.6 apart, where a player needs 0.88.
+        let mut g = Game::with_level(4, Level::Colfax);
+        let id = g.join("A").unwrap();
+        g.s.players.retain(|p| p.id == id);
+        let gap = V(-60.36, -3.6);
+        assert_eq!(surface(&g.walls, gap), 0.);
+        g.s.players[0].p = gap;
+        g.s.players[0].height = 2.;
+        for _ in 0..2 * HZ {
+            g.tick();
+        }
+        let p = g.s.players[0].p;
+        assert_eq!(g.s.players[0].height, 0.);
+        assert!(
+            g.walls.iter().all(|&Cover(q, r, _)| {
+                (q.0 - p.0).abs() >= r.0 + 0.44 || (q.1 - p.1).abs() >= r.1 + 0.44
+            }),
+            "inside a wall at {p:?}"
+        );
+        assert!((p - gap).len() < 8., "moved too far, to {p:?}");
+    }
+
     #[test]
     fn landing_between_the_airport_shelter_and_boundary() {
         let mut g = Game::with_level(0, Level::Airport);
