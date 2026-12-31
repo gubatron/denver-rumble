@@ -1,4 +1,4 @@
-use super::{gait::Gait, *};
+use super::{gait::Gait, ragdoll::Joints, *};
 include!(concat!(env!("OUT_DIR"), "/models.rs"));
 pub(super) static DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/models.bin"));
 /// First vertex and vertex count in the baked buffer.
@@ -113,7 +113,7 @@ impl Pose {
         }
     }
     /// Part of the way to another pose of the same size.
-    fn towards(self, b: Pose, u: f32) -> Self {
+    pub(super) fn towards(self, b: Pose, u: f32) -> Self {
         let x = norm(blend(self.x, b.x, u));
         let z = blend(self.z, b.z, u);
         let z = norm(less(z, times(x, dot(z, x))));
@@ -511,6 +511,109 @@ fn bones(p: &Player, gait: &Gait, act: &Act, size: f32, cut: Option<usize>) -> B
         gun,
     }
 }
+/// Whether this death leaves one whole body that can fall by itself.
+pub(super) fn falls(p: &Player) -> bool {
+    cut_of(p).is_none() && p.hit_weapon != LOBSTER && !p.role.is_target()
+}
+/// Where the joints are in the world as a fighter dies, the way the chest faces, and the weapon.
+pub(super) fn joints(p: &Player, gait: &Gait) -> (Joints, Pt, Pose) {
+    let size = size_of(p);
+    let alive = Player {
+        dead: 0,
+        ..p.clone()
+    };
+    let b = bones(&alive, gait, &Act::default(), size, None);
+    let root = laid(Pose::stand(p.p, p.height, p.dir).grow(size), gait.low);
+    let at = |q: Pt| root.point(q);
+    let shoulders = [-1., 1.].map(|s| b.body.point(shoulder(s)));
+    let arms = [0, 1].map(|i| crook(shoulders[i], b.hands[1 - i], [-1., 1.][i]));
+    let joints = Joints {
+        hips: b.legs.map(|l| at(l.0[0])),
+        knees: b.legs.map(|l| at(l.0[1])),
+        ankles: b.legs.map(|l| at(l.0[2])),
+        shoulders: shoulders.map(at),
+        elbows: arms.map(|a| at(a.0)),
+        hands: arms.map(|a| at(a.1)),
+        neck: at(b.head.o),
+        crown: at(b.head.point(CROWN)),
+    };
+    let gun = root.of(b.gun);
+    let gun = Pose {
+        x: norm(gun.x),
+        y: norm(gun.y),
+        z: norm(gun.z),
+        ..gun
+    };
+    (joints, norm(root.dir(b.body.x)), gun)
+}
+/// The top of the skull, from the neck.
+const CROWN: Pt = [0.02, 0., 0.36];
+fn shoulder(s: f32) -> Pt {
+    [-0.02, s * 0.335, 0.555]
+}
+/// The elbow and the hand on side `s`.
+fn crook(from: Pt, hand: Pt, s: f32) -> (Pt, Pt) {
+    bend(from, hand, 0.31, 0.33, [-0.25, s * 0.75, -0.8])
+}
+/// Lower a fighter onto the elbows, `low` of the way.
+fn laid(root: Pose, low: f32) -> Pose {
+    let u = low * low * (3. - 2. * low);
+    root.of(Pose::at(-0.95 * u, 0., 0.24 * u).pitch(1.45 * u))
+}
+/// A body on its way down or at rest. Its root is the world, only larger.
+fn fallen(f: &gait::Fall, size: f32) -> (Pose, Bones, [Pt; 2]) {
+    let root = Pose::stand(V(0., 0.), 0., V(1., 0.)).grow(size);
+    let at = |q: Pt| [q[0], q[2], q[1]].map(|v| v / size);
+    let turn = |q: Pt| [q[0], q[2], q[1]];
+    let j = f.doll.joints();
+    let front = turn(f.doll.front());
+    let mid = |p: [Pt; 2]| times(plus(at(p[0]), at(p[1])), 0.5);
+    let (hips, neck) = (mid(j.hips), at(j.neck));
+    let upright = |o: Pt, up: Pt, front: Pt| {
+        let z = norm(up);
+        let x = norm(less(front, times(z, dot(front, z))));
+        Pose {
+            x,
+            y: cross(z, x),
+            z,
+            o,
+        }
+    };
+    let body = upright(hips, less(neck, hips), front);
+    let head = upright(neck, less(at(j.crown), neck), front);
+    let legs = [0, 1].map(|i| {
+        let hip = body.point([0., [-0.125, 0.125][i], 0.]);
+        let ankle = at(j.ankles[i]);
+        let knee = less(at(j.knees[i]), times(plus(hip, ankle), 0.5));
+        let knee = plus(knee, times(body.x, 0.05));
+        let (mid, ankle) = bend(hip, ankle, 0.4, 0.4, knee);
+        // Loose ankles let the toes drop.
+        let shin = norm(less(ankle, mid));
+        let toes = norm(plus(body.x, times(shin, 0.55)));
+        (
+            [hip, mid, ankle],
+            knee,
+            upright(ankle, times(shin, -1.), toes),
+        )
+    });
+    let elbows = j.elbows.map(at);
+    let hands = [at(j.hands[1]), at(j.hands[0])];
+    let mut gun = f.dropped(size);
+    gun = Pose {
+        x: turn(gun.x),
+        y: turn(gun.y),
+        z: turn(gun.z),
+        o: at(gun.o),
+    };
+    let bones = Bones {
+        body,
+        head,
+        legs,
+        hands,
+        gun,
+    };
+    (root, bones, elbows)
+}
 /// How far along the throw of a grenade is.
 fn tossed(p: &Player, act: &Act) -> f32 {
     if p.slot == 5 {
@@ -564,21 +667,30 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         }
     } else {
         let low = if gait.feet().is_some() {
-            gait.low * gait.low * (3. - 2. * gait.low)
+            gait.low
         } else {
             f32::from(u8::from(crawl))
         };
-        root = root.of(Pose::at(-0.95 * low, 0., 0.24 * low).pitch(1.45 * low));
+        root = laid(root, low);
     }
     let level = p.role.level();
     let cut = cut_of(p);
+    let fell = gait.fall.as_ref().filter(|_| p.dead > 0);
+    let (pose, elbows) = match fell {
+        Some(f) => {
+            let (world, pose, elbows) = fallen(f, size);
+            root = world;
+            (pose, Some(elbows))
+        }
+        None => (bones(p, gait, &act, size, cut), None),
+    };
     let Bones {
         body,
         head,
         legs: steps,
         hands,
         gun,
-    } = bones(p, gait, &act, size, cut);
+    } = pose;
     let Pieces {
         head: top,
         torso,
@@ -631,7 +743,7 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         && !(p.hero == LION && p.act > 0 && p.slot == CHAINSAW);
     let held = arms[0].of(gun);
     for (s, hand, arm) in [(1., hands[0], arms[0]), (-1., hands[1], arms[1])] {
-        let shoulder = body.point([-0.02, s * 0.335, 0.555]);
+        let shoulder = body.point(shoulder(s));
         if act.bell.is_some() {
             let elbow = plus(times(plus(shoulder, hand), 0.5), [0., s * 0.14, -0.13]);
             for (a, b, len, model) in [
@@ -645,7 +757,13 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
             }
             continue;
         }
-        let (elbow, hand) = bend(shoulder, hand, 0.31, 0.33, [-0.25, s * 0.75, -0.8]);
+        let (elbow, hand) = match elbows {
+            Some(at) => {
+                let out = less(at[usize::from(s > 0.)], times(plus(shoulder, hand), 0.5));
+                bend(shoulder, hand, 0.31, 0.33, plus(out, times(body.x, -0.03)))
+            }
+            None => crook(shoulder, hand, s),
+        };
         part(
             arm,
             Model::ARM,
@@ -693,6 +811,11 @@ pub(super) fn operator(m: &mut Mesh, p: &Player, gait: &Gait, act: Act) {
         let mut kit = Kit {
             m,
             root: torso,
+            feet: if fell.is_some() {
+                body.of(Pose::at(0., 0., -HIPS))
+            } else {
+                Pose::HOME
+            },
             head,
             body,
             t,
@@ -860,6 +983,7 @@ pub(super) struct Kit<'a> {
     pub m: &'a mut Mesh,
     /// Feet, neck and hips.
     pub root: Pose,
+    feet: Pose,
     pub head: Pose,
     pub body: Pose,
 
@@ -881,7 +1005,7 @@ impl Kit<'_> {
     }
     /// Measured from the ground between the feet.
     pub fn stand(&mut self, at: Pt, box_: Pt, k: u32) {
-        self.block(Pose::HOME, at, box_, k);
+        self.block(self.feet, at, box_, k);
     }
     /// The same box, but shining.
     pub fn lamp(&mut self, pose: Pose, at: Pt, box_: Pt, k: u32) {
@@ -1088,7 +1212,7 @@ fn fighters_stand_on_the_ground_in_every_state() {
     let check = |p: &Player, low: f32, high: f32| {
         let mut m = Mesh::default();
         let mut gait = Gait::default();
-        gait.follow(p, size_of(p), 1.);
+        gait.follow(p, size_of(p), 1., &[]);
         operator(
             &mut m,
             p,
@@ -1135,5 +1259,41 @@ fn fighters_stand_on_the_ground_in_every_state() {
         check(&p, -0.1, 2.1);
         p.dead = 1;
         check(&p, -0.3, 1.5);
+    }
+}
+#[test]
+fn the_dead_fall_onto_the_ground_and_stay_whole() {
+    for (id, weapon, speed) in [(3, 2, 0.), (4, 3, 0.), (5, 2, 9.), (6, KETTLEBELL, 4.)] {
+        let mut gait = Gait::default();
+        let mut p = Player {
+            id,
+            dir: V(0.6, 0.8),
+            fall: V(1., 0.),
+            slot: 2,
+            hp: 100,
+            ..Default::default()
+        };
+        for i in 0..240 {
+            let t = i as f32 / 60.;
+            if t < 1. {
+                p.p.0 = speed * t;
+            } else {
+                (p.dead, p.hit_weapon) = (RESPAWN - (i - 60) / 4, weapon);
+            }
+            gait.follow(&p, size_of(&p), 5. + t, &[]);
+            let mut m = Mesh::default();
+            operator(&mut m, &p, &gait, Act::default());
+            for part in &m.1 {
+                let at = [part.data[3], part.data[7], part.data[11]];
+                let far = (V(at[0], at[2]) - p.p).len();
+                assert!(
+                    at[1] > -0.06 && at[1] < 3.4 && far < 4.2,
+                    "{weapon}: {at:?}"
+                );
+                assert!(t < 3.5 || at[1] < 0.75, "{weapon} still stands: {at:?}");
+            }
+        }
+        let fall = gait.fall.as_ref().unwrap();
+        assert!(fall.doll.asleep());
     }
 }

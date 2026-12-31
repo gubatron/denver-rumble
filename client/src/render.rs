@@ -350,6 +350,7 @@ use heroes::Star;
 mod mall;
 mod models;
 mod moves;
+mod ragdoll;
 mod red_rocks;
 mod stages;
 mod wash_park;
@@ -805,7 +806,7 @@ impl Render {
         }
         self.gaits.resize_with(s.players.len(), Default::default);
         for (p, gait) in s.players.iter().zip(&mut self.gaits) {
-            gait.follow(p, models::size_of(p), t);
+            gait.follow(p, models::size_of(p), t, &self.walls);
             if p.aboard {
                 continue;
             }

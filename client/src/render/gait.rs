@@ -1,10 +1,13 @@
 //! What a body remembers from one frame to the next, so that feet stay where they were
 //! put down, and nothing about a fighter changes from one moment to another.
-use super::*;
+use super::{
+    ragdoll::{Blow, Ragdoll},
+    *,
+};
 use std::f32::consts::{PI, TAU};
 /// How far ahead of the hips a foot lands and how far behind it leaves the ground.
-const AHEAD: f32 = 0.3;
-const BEHIND: f32 = 0.45;
+const AHEAD: f32 = 0.28;
+const BEHIND: f32 = 0.38;
 /// Seconds a foot takes to find a better place under somebody who stands.
 const SHUFFLE: f32 = 0.23;
 /// Something that is pulled to its place and swings past it a little.
@@ -79,6 +82,38 @@ pub(super) struct Gait {
     /// From one, as another weapon comes up, to zero.
     pub draw: f32,
     slot: u8,
+    /// Alive in the last frame.
+    alive: bool,
+    pub fall: Option<Box<Fall>>,
+}
+/// A body that physics has taken over, and what it dropped.
+pub(super) struct Fall {
+    pub doll: Ragdoll,
+    pub gun: models::Pose,
+    speed: V,
+    floor: f32,
+    pub age: f32,
+}
+impl Fall {
+    /// Where the weapon is by now: it drops, turns onto its side and stays there.
+    pub fn dropped(&self, size: f32) -> models::Pose {
+        let low = self.floor + 0.07 * size;
+        let fall = self.gun.o[1] - low;
+        let time = (fall.max(0.01) / 4.9).sqrt();
+        let u = (self.age / time).min(1.);
+        let mut to = self.gun;
+        let ahead = V(to.x[0], to.x[2]).unit();
+        (to.x, to.z) = (pt(ahead, 0.), pt(V(-ahead.1, ahead.0), 0.));
+        // It slides a little further once it is down.
+        let far = time * u + 0.12 * (1. - (-(self.age - time).max(0.) * 9.).exp());
+        to.o = pt(
+            V(to.o[0], to.o[2]) + self.speed * far,
+            low + fall.max(0.) * (1. - u * u),
+        );
+        let mut gun = self.gun.towards(to, u * u);
+        gun.o = to.o;
+        gun
+    }
 }
 impl Gait {
     pub fn speed(&self) -> V {
@@ -103,7 +138,7 @@ impl Gait {
     pub fn lag(&self) -> f32 {
         (self.turn * 0.035).clamp(-0.3, 0.3)
     }
-    pub fn follow(&mut self, p: &Player, size: f32, t: f32) {
+    pub fn follow(&mut self, p: &Player, size: f32, t: f32, walls: &[Cover]) {
         let dt = t - self.seen;
         let lost = self.id != p.id || !(0. ..0.5).contains(&dt) || (p.p - self.at).len() > 3.;
         if lost {
@@ -158,6 +193,33 @@ impl Gait {
         }
         self.draw = (self.draw - dt / 0.28).max(0.);
         self.walk(p, size, step, airborne, dt);
+        self.fall(p, size, dt, walls);
+    }
+    /// Let go of whoever just died, and keep whoever fell moving.
+    fn fall(&mut self, p: &Player, size: f32, dt: f32, walls: &[Cover]) {
+        let died = std::mem::replace(&mut self.alive, p.dead == 0) && p.dead > 0;
+        if p.dead == 0 {
+            self.fall = None;
+        } else if died && models::falls(p) {
+            let (joints, front, gun) = models::joints(p, self);
+            let floor = if on_roof(p.height) { p.height } else { 0. };
+            let blow = Blow {
+                way: p.fall,
+                weapon: p.hit_weapon,
+                seed: p.id * 31 + p.deaths,
+            };
+            self.fall = Some(Box::new(Fall {
+                doll: Ragdoll::new(&joints, front, size, self.speed, blow, floor),
+                gun,
+                speed: self.speed * 0.6 + p.fall * 0.8,
+                floor,
+                age: 0.,
+            }));
+        }
+        if let Some(f) = &mut self.fall {
+            f.doll.step(dt, walls);
+            f.age += dt;
+        }
     }
     fn walk(&mut self, p: &Player, k: f32, step: V, airborne: bool, dt: f32) {
         let fast = self.speed.len();
@@ -172,7 +234,7 @@ impl Gait {
         ease(&mut self.twist, side.clamp(-1.15, 1.15), 9., dt);
         let face = p.dir.rot(self.twist);
         // Slow walkers keep one foot on the ground. Runners leave it between short contacts.
-        let length = k * (0.8 + 0.38 * fast / k).min(4.1);
+        let length = k * (0.8 + 0.34 * fast / k).min(3.7);
         let duty = ((AHEAD + BEHIND) * k / length).clamp(0.16, 0.62);
         let place = |i: usize, spread: f32| {
             let s = [-1., 1.][i];
@@ -261,7 +323,7 @@ impl Gait {
     /// Where in a stride the body is: one when a foot carries it, minus one between feet.
     pub fn weight(&self) -> f32 {
         let fast = self.speed.len();
-        let duty = (0.75 / (0.8 + 0.38 * fast)).clamp(0.16, 0.62);
+        let duty = ((AHEAD + BEHIND) / (0.8 + 0.34 * fast)).clamp(0.16, 0.62);
         ((self.cycle - duty * 0.5) * 2. * TAU).cos()
     }
 }
@@ -288,7 +350,7 @@ mod tests {
                 for i in 1..(4. * hz) as i32 {
                     let t = 5. + i as f32 / hz;
                     p.p = V(speed * i as f32 / hz, 0.);
-                    g.follow(&p, 1., t);
+                    g.follow(&p, 1., t, &[]);
                     if (i as f32) < hz {
                         continue;
                     }
@@ -317,7 +379,7 @@ mod tests {
         let mut p = runner(V(2., 1.), V(1., 0.));
         for i in 0..240 {
             p.dir = V(1., 0.).rot((i as f32 * 0.02).min(2.4));
-            g.follow(&p, 1., 3. + i as f32 / 60.);
+            g.follow(&p, 1., 3. + i as f32 / 60., &[]);
         }
         for f in g.feet().unwrap() {
             assert!(f.face.dot(p.dir) > 0.75 && f.lift < 0.01);
@@ -333,7 +395,7 @@ mod tests {
                 let t = i as f32 / hz;
                 p.height = (1.2 - t * 3.).max(0.);
                 p.p.0 = 6. * t.min(1.5);
-                g.follow(&p, 1., 9. + t);
+                g.follow(&p, 1., 9. + t, &[]);
                 assert!(g.squash().is_finite() && g.lean(p.dir).abs() < 0.6);
             }
             assert!(g.squash().abs() < 0.01 && g.lean(p.dir).abs() < 0.02 && g.air < 0.01);
