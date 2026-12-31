@@ -108,7 +108,6 @@ void main(){
     outColor=vec4(c*a,a);
     return;
   }
-  vec2 q=vPos.xz*.9+vPos.y*vec2(.4,-.7);
   float churn=fbm(d*1.5+q+time*vec2(.12,-.2));
   float body=clamp(shape*1.35-(1.-churn)*(vKind==1?.75:.95)*(.35+.65*r)-.05,0.,1.);
   vec3 n=normalize(RIGHT*d.x+UP*d.y+EYE*(sqrt(max(0.,1.-r))+.25)+(churn-.5)*.9);
