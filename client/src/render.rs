@@ -1295,7 +1295,7 @@ fn lifetime(b: &Shot) -> f32 {
         2 => 0.42,
         3 => 0.76,
         7 if b.p.0 >= RAID_RADIUS => 7.,
-        7 => 3.2,
+        7 => effects::COLUMN,
         _ => 5.,
     }
 }
@@ -1331,25 +1331,7 @@ impl Trail {
             return;
         }
         if b.kind == 7 && b.p.0 < RAID_RADIUS {
-            // A dark column that leans with the wind.
-            for j in 0..18 {
-                let a = j as f32 * 2.4 + self.impact_tick as f32;
-                let f = j as f32 / 18.;
-                let life = age - 0.1 - 0.22 * f;
-                if life <= 0. {
-                    continue;
-                }
-                let spread = (life * 2.4).min(1.).sqrt();
-                let q = b.end + V((0.5 + 1.5 * f) * spread, 0.).rot(a) + V(0.5, 0.2) * life;
-                let h = b.end_h + 0.5 + f * 1.2 + life * (0.9 + 0.5 * (a * 3.).cos());
-                puff(
-                    m,
-                    q,
-                    h,
-                    (0.8 + 0.4 * a.sin() + 0.4 * life) * spread,
-                    0.7 * (1. - age / duration).powf(1.6),
-                );
-            }
+            effects::column(m, b, age, self.impact_tick);
             return;
         }
         if b.kind == 7 {
@@ -1421,16 +1403,21 @@ impl Trail {
                 break;
             }
             let seed = (j as f32 * 2.41 + b.p.0) * 1.73;
-            let drift = V(0.16 + 0.05 * seed.sin(), 0.09 * seed.cos()) * life;
+            let wind = if rocket {
+                V(0.09, 0.04) * life
+            } else {
+                V(0., 0.)
+            };
+            let drift = (V(0.16 + 0.05 * seed.sin(), 0.09 * seed.cos()) + wind) * life;
             let center = b.end + (b.p - b.end) * u + drift;
             let h = b.start_h * u
                 + b.end_h * (1. - u)
                 + if rocket { 1. } else { 0.3 + 14. * u * (1. - u) };
-            let y = h + life * (0.29 + 0.08 * seed.sin());
+            let y = h + life * (if rocket { 0.19 } else { 0.29 } + 0.08 * seed.sin());
             let r = (if rocket { 0.32 } else { 0.23 } + life * 0.22) * (1. + 0.15 * seed.cos());
             let alpha =
                 (1. - age.max(0.) / 5.) * (if rocket { 0.53 } else { 0.39 }) / (1. + life * 0.53);
-            puff(m, center, y, r, alpha);
+            effects::smoke(m, center, y, r, alpha, life / 5.);
         }
     }
 }

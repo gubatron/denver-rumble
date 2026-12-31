@@ -147,6 +147,48 @@ fn boom(m: &mut Mesh, puffs: &mut Mesh, walls: &[Cover], b: &Shot, sub_tick: f32
         }
     }
 }
+/// Local y carries normalized age in its magnitude, leaving its sign
+/// for the billboard corner. No extra vertex stream.
+pub(super) fn smoke(m: &mut Mesh, q: V, y: f32, r: f32, strength: f32, age: f32) {
+    let start = m.0.len();
+    particle(m, q, y, r, strength, 64.);
+    for v in m.0[start..].chunks_exact_mut(6) {
+        v[4] *= 1. + age.clamp(0., 1.);
+    }
+}
+
+pub(super) const COLUMN: f32 = 6.;
+
+pub(super) fn column(m: &mut Mesh, b: &Shot, age: f32, tick: u32) {
+    if !(0.08..COLUMN).contains(&age) {
+        return;
+    }
+    // A cap from the initial impulse, then a narrower stem fed by the ground.
+    for i in 0..14 {
+        let f = i as f32 / 14.;
+        let life = age - 0.08 - 1.65 * f * f;
+        if life <= 0. {
+            continue;
+        }
+        let a = (tick % 997) as f32 + i as f32 * 2.4;
+        let lift = life * (0.58 + 0.14 * a.cos());
+        let spread = (life * 2.8).min(1.).sqrt();
+        let q = b.end
+            + V((1.3 - f) * spread, 0.).rot(a + 0.26 * life)
+            + V(0.13 + 0.052 * life, 0.08) * life;
+        let h = b.end_h + 0.45 + lift + 1.25 * (1. - f) * spread;
+        let radius = (0.88 + 0.18 * a.sin() + 0.17 * life) * spread;
+        smoke(
+            m,
+            q,
+            h,
+            radius,
+            0.55 * spread * (1. - age / COLUMN).powi(2),
+            life / COLUMN,
+        );
+    }
+}
+
 /// A roaring cone that widens and climbs as it goes.
 fn flames(puffs: &mut Mesh, b: &Shot, t: f32) {
     let full = b.end - b.p;
@@ -185,6 +227,18 @@ fn flames(puffs: &mut Mesh, b: &Shot, t: f32) {
             let p = at(far + 0.9 * u + 0.25);
             streak(puffs, q, p, 0.03, 0.8 * fade * (1. - u), SPARK);
         }
+    }
+    for i in 0..5 {
+        let u = (t * 0.62 + i as f32 / 5.).fract();
+        let q = b.end + side * (0.55 * (i as f32 * 2.4).cos()) + V(0.64, 0.28) * (u * u);
+        smoke(
+            puffs,
+            q,
+            b.start_h + 1.25 + u,
+            0.46 + u * 0.55,
+            fade * 0.24 * (1. - u) * (u * 6.).min(1.),
+            u,
+        );
     }
     particle(
         puffs,
@@ -564,12 +618,13 @@ fn explosion(m: &mut Mesh, puffs: &mut Mesh, b: &Shot, sub_tick: f32) {
         let a = i as f32 * std::f32::consts::TAU / 20. + b.end.0;
         let far = reach * (0.3 + 0.75 * ease) * (0.92 + 0.1 * (a * 5.).sin());
         let r = size * (0.22 + 0.3 * ease);
-        puff(
+        smoke(
             puffs,
             b.end + V(far, 0.).rot(a),
             b.end_h + 0.25 + 0.3 * u,
             r,
             0.5 * (1. - u) * (u * 8.).min(1.),
+            u,
         );
     }
     // Embers fly on simple arcs. Debris tumbles with them.
@@ -623,4 +678,23 @@ fn brain_burst_starts_as_the_head_leaves() {
     p.hit_weapon = SAW;
     gore(&mut m, &p, 0, 0.5);
     assert_eq!(burst, m.0.len() + 9 * 6 * 6);
+}
+
+#[test]
+fn column_thins_and_expires() {
+    let mut m = Mesh::default();
+    let mut peak = 0.;
+    for age in [-1., 0., 0.1, 2., 5.5, 6., 7.] {
+        m.clear();
+        column(&mut m, &Shot::default(), age, u32::MAX);
+        assert!(m.0.len() <= 14 * 36 && m.0.iter().all(|x| x.is_finite()));
+        assert_eq!(m.0.is_empty(), !(0.1..COLUMN).contains(&age));
+        if age == 2. {
+            assert_eq!(m.0.len(), 14 * 36);
+            peak = -m.0[5];
+        }
+        if age == 5.5 {
+            assert!(-m.0[5] < peak * 0.1);
+        }
+    }
 }

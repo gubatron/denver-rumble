@@ -1,4 +1,6 @@
 in vec2 uv;
+uniform sampler2D heatMap;
+uniform bool hot;
 uniform sampler2D image,bloom,blurred,mask,moves;
 uniform float exposure,time;
 uniform vec3 shadowsTint,lightsTint;
@@ -20,26 +22,32 @@ vec3 film(vec3 c){
 }
 vec3 squeeze(vec3 x){return x/(1.+x);}
 void main(){
-  vec3 c=texture(image,uv).rgb;
-  vec4 soft=texture(blurred,uv);
+  vec2 sampleAt=uv;
+  if(hot){
+    vec4 air=texture(heatMap,uv);
+    vec2 bend=clamp(air.xy-.5*air.a,-.32,.32);
+    sampleAt+=bend*vec2(6.,3.)/vec2(textureSize(image,0))*(1.-texture(mask,uv).a);
+  }
+  vec3 c=texture(image,sampleAt).rgb;
+  vec4 soft=texture(blurred,sampleAt);
   vec2 px=1./vec2(textureSize(image,0));
   float grain=fract(52.98*fract(dot(gl_FragCoord.xy+fract(time)*60.,vec2(.0671,.00584))));
   c=mix(c,soft.rgb,smoothstep(.04,.3,soft.a));
   // Crisp edges: the lens is sharp now, so bring out cracks and rivets. Squeezed first,
   // or every highlight would get a dark rim.
-  vec3 near=.25*(squeeze(texture(image,uv+vec2(px.x,0.)).rgb)+squeeze(texture(image,uv-vec2(px.x,0.)).rgb)+squeeze(texture(image,uv+vec2(0.,px.y)).rgb)+squeeze(texture(image,uv-vec2(0.,px.y)).rgb));
+  vec3 near=.25*(squeeze(texture(image,sampleAt+vec2(px.x,0.)).rgb)+squeeze(texture(image,sampleAt-vec2(px.x,0.)).rgb)+squeeze(texture(image,sampleAt+vec2(0.,px.y)).rgb)+squeeze(texture(image,sampleAt-vec2(0.,px.y)).rgb));
   vec3 own=squeeze(c);
   c*=1.+clamp((own-near)/(own+.05),-.25,.25)*.42;
   if(shutter>0.){
     // Fighters smear along their own way, the ground against the way of the camera. The
     // mask keeps the two apart, so whoever the camera follows stays sharp.
-    vec2 runs=texture(moves,uv).xy,way=runs+pan;
+    vec2 runs=texture(moves,sampleAt).xy,way=runs+pan;
     if(dot(runs/px,runs/px)<.3){
       // Nobody runs here, so only the ground can move.
-      if(dot(pan/px,pan/px)>.6&&texture(mask,uv).a<.5){
+      if(dot(pan/px,pan/px)>.6&&texture(mask,sampleAt).a<.5){
         vec3 sum=c;
         for(int i=0;i<5;i++){
-          vec2 b=uv+pan*((float(i)+grain)/5.-.5);
+          vec2 b=sampleAt+pan*((float(i)+grain)/5.-.5);
           sum+=mix(min(texture(image,b).rgb,vec3(18.)),c,texture(mask,b).a);
         }
         c=sum/6.;
@@ -48,7 +56,7 @@ void main(){
       vec3 sum=vec3(0.);
       for(int i=0;i<7;i++){
         float t=(float(i)+grain)/7.-.5;
-        vec2 a=uv+way*t,b=uv+pan*t;
+        vec2 a=sampleAt+way*t,b=sampleAt+pan*t;
         vec3 back=mix(texture(image,b).rgb,c,texture(mask,b).a);
         sum+=min(mix(back,texture(image,a).rgb,texture(mask,a).a),vec3(18.));
       }

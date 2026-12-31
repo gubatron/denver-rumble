@@ -1,7 +1,11 @@
 in vec3 vPos;
 in vec2 vCorner;
 in float vStrength;
-in vec3 vLight;
+in vec3 vLight,vLampDir;
+in float vAge;
+uniform float rich;
+uniform bool hot;
+uniform sampler2D mask,heatMap;
 in float vSun;
 flat in int vKind;
 uniform sampler2D depth;
@@ -14,6 +18,7 @@ void main(){
   float scene=(texelFetch(depth,ivec2(gl_FragCoord.xy),0).r*2.-1.)/-.009;
   float gap=(gl_FragCoord.z*2.-1.)/-.009-scene;
   float soft=clamp(gap*(vKind==3?6.:2.2)+(vKind==3?1.:.35),0.,1.);
+  if(vKind==0)soft=smoothstep(-.18,.58,gap);
   if(soft<=0.)discard;
   float shape=1.-smoothstep(.0,1.,r);
   if(vKind==3){
@@ -57,9 +62,6 @@ void main(){
     outColor=vec4(around*vec3(.86,.95,1.)*a,a*.8);
     return;
   }
-  vec2 q=vPos.xz*.9+vPos.y*vec2(.4,-.7);
-  float churn=fbm(d*1.5+q+time*vec2(.12,-.2));
-  float body=clamp(shape*1.35-(1.-churn)*(vKind==1?.75:.95)*(.35+.65*r)-.05,0.,1.);
   if(vKind==2){
     // Tongues tear along noise that rises through the world, so neighbors burn as one
     // fire. It cools from yellow-white through orange to soot, and glows more than it hides.
@@ -78,6 +80,37 @@ void main(){
     outColor=vec4(c*a,a*mix(.95,.5,smoothstep(.25,.75,heat)));
     return;
   }
+  vec2 q=vPos.xz*.9+vPos.y*vec2(.4,-.7);
+  if(vKind==0 && rich>.5){
+    // Curl the outer wisps faster than the core and shear the crown downwind.
+    float angle=(.4+vAge*2.6)*(1.-r)+.32*sin(time*1.5+q.x);
+    vec2 flow=mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*d;
+    flow.x-=.24*d.y*d.y;
+    vec2 base=flow*1.65+q*.57+vec2(.12,-.52)*time;
+    float billow=noise(base);
+    float curl=noise(base*2.2+billow*1.7);
+    float detail=noise(base*5.3+curl);
+    float density=dot(vec3(billow,curl,detail),vec3(.52,.32,.16));
+    float body=smoothstep(.08,.96,1.-r+(density-.56)*1.32-.29*vAge);
+    float a=body*(1.-smoothstep(.64,1.,r))*vStrength*(.48+1.1*density)*soft;
+    vec2 uv=gl_FragCoord.xy/vec2(textureSize(depth,0));
+    a*=1.-.76*texture(mask,uv).a;
+    vec2 slope=d+.72*(vec2(curl,detail)-.5);
+    vec3 n=normalize(RIGHT*slope.x+UP*slope.y+EYE*(.22+sqrt(1.-r)));
+    vec3 lamp=vLampDir*inversesqrt(.001+dot(vLampDir,vLampDir));
+    float sun=clamp(dot(n,sunDir)*.65+.35,0.,1.);
+    vec3 light=mix(groundColor,skyColor,.5+.5*n.y)*.72
+      +sunColor*(.035+.34*sun+.15*(1.-body))*(.12+.88*vSun)
+      +min(vLight,vec3(9.))*(.045+.27*max(0.,dot(n,lamp)));
+    vec3 c=vec3(.17,.165,.16)*light*(1.24-.58*body);
+    if(hot)c+=vec3(1.9,.39,.052)*texture(heatMap,uv).a*body;
+    a=min(a,.64);
+    outColor=vec4(c*a,a);
+    return;
+  }
+  vec2 q=vPos.xz*.9+vPos.y*vec2(.4,-.7);
+  float churn=fbm(d*1.5+q+time*vec2(.12,-.2));
+  float body=clamp(shape*1.35-(1.-churn)*(vKind==1?.75:.95)*(.35+.65*r)-.05,0.,1.);
   vec3 n=normalize(RIGHT*d.x+UP*d.y+EYE*(sqrt(max(0.,1.-r))+.25)+(churn-.5)*.9);
   vec3 tint=vKind==1?vec3(.26,.005,.007):vec3(.20,.20,.21);
   // Smoke dims towards its shaded side, and glows at a thin edge against the sun.

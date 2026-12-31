@@ -1,3 +1,5 @@
+#[path = "heat.rs"]
+mod heat;
 use super::*;
 use crate::now;
 use clay::Atelier;
@@ -720,6 +722,9 @@ pub(super) struct Gpu {
     masks: [Program; 2],
     outline: Program,
     puff: Program,
+    heat: Program,
+    hot: Batch,
+    plumes: Mesh,
     occlusion: Program,
     shade: Program,
     fog: Program,
@@ -851,6 +856,14 @@ impl Gpu {
             ],
             masks: [masks(shader!("world.vert")), masks(shader!("model.vert"))],
             outline: screen(shader!("outline.frag")),
+            heat: Program::new(
+                &g,
+                "",
+                &[common, shader!("heat.vert")],
+                &[common, shader!("heat.frag")],
+            ),
+            hot: Batch::new(&g),
+            plumes: Mesh::default(),
             puff: Program::new(
                 &g,
                 "precision highp sampler2DShadow;\n",
@@ -1421,6 +1434,28 @@ impl Gpu {
             self.image(&self.veil, 0, "image", &s.fog.image);
             self.fill();
         }
+        let detailed = self.full && self.rich && !v.studio;
+        if detailed {
+            heat::gather(&mut self.plumes, puffs, v.cam, v.span);
+        }
+        let hot = detailed && !self.plumes.0.is_empty();
+        if hot {
+            // Occlusion has already been multiplied into the scene. Borrow
+            // its half-size RGBA8 target until the end of the frame.
+            s.occlusion.bind(&g);
+            g.clear_color(0., 0., 0., 0.);
+            g.clear(Gl::COLOR_BUFFER_BIT);
+            g.enable(Gl::BLEND);
+            g.blend_func(Gl::ONE, Gl::ONE_MINUS_SRC_ALPHA);
+            let p = &self.heat;
+            g.use_program(Some(&p.0));
+            g.uniform4f(p.at("cam"), v.cam.0, v.cam.1, 2. / v.span.0, 2. / v.span.1);
+            g.uniform1f(p.at("time"), v.time % 3600.);
+            self.image(p, 1, "depth", &s.depth);
+            self.hot.send(&g, &self.plumes);
+            self.hot.draw(&g);
+            s.scene.bind(&g);
+        }
         if self.puffs.2 > 0 {
             g.enable(Gl::BLEND);
             g.blend_func(Gl::ONE, Gl::ONE_MINUS_SRC_ALPHA);
@@ -1428,6 +1463,9 @@ impl Gpu {
             g.active_texture(Gl::TEXTURE0);
             g.bind_texture(Gl::TEXTURE_2D, Some(&self.sun_map));
             self.image(&self.puff, 1, "depth", &s.depth);
+            self.image(&self.puff, 2, "heatMap", &s.occlusion.image);
+            self.image(&self.puff, 8, "mask", &s.mask.image);
+            g.uniform1i(self.puff.at("hot"), hot as i32);
             self.puffs.draw(&g);
         }
         g.disable(Gl::BLEND);
@@ -1488,6 +1526,8 @@ impl Gpu {
         self.image(p, 2, "blurred", &s.soft.image);
         self.image(p, 8, "mask", &s.mask.image);
         self.image(p, 9, "moves", &s.moves.image);
+        self.image(p, 13, "heatMap", &s.occlusion.image);
+        g.uniform1i(p.at("hot"), hot as i32);
         let way = screen(pan.unwrap_or(V(0., 0.)), 0.);
         g.uniform2f(p.at("pan"), -way.0 / v.span.0, way.1 / v.span.1);
         g.uniform1f(p.at("shutter"), f32::from(u8::from(pan.is_some())));
