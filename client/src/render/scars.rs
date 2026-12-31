@@ -73,6 +73,13 @@ fn floor(walls: &[Cover], p: V) -> Mark {
     }
 }
 
+impl Mark {
+    /// Water splashes and closes again, see [`splash`].
+    fn drowned(&self, water: &splash::Water) -> bool {
+        self.cover.is_none() && water.covers(self.p)
+    }
+}
+
 impl Scars {
     pub fn remove(&mut self, parts: &[Cover]) {
         self.marks.retain(|m| {
@@ -89,7 +96,7 @@ impl Scars {
         m.kind = b.kind;
         self.marks.push_back(m);
     }
-    fn hit(&mut self, walls: &[Cover], b: &Shot, t: f32, cap: usize) {
+    fn hit(&mut self, walls: &[Cover], water: &splash::Water, b: &Shot, t: f32, cap: usize) {
         if b.kind == 7 {
             let reach = b.p.0.clamp(1., 7.);
             // A rounded rocket endpoint on the boundary counts as roof in
@@ -101,7 +108,9 @@ impl Scars {
                     base = floor(walls, edge.p + edge.side * 0.05);
                 }
             }
-            self.add(base, b, (reach * 0.38).clamp(1.2, 1.65), t, cap);
+            if !base.drowned(water) {
+                self.add(base, b, (reach * 0.38).clamp(1.2, 1.65), t, cap);
+            }
             let mut count = 0;
             for &c in walls {
                 let m = face(c, b.end, b.end_h + 0.72);
@@ -154,6 +163,9 @@ impl Scars {
             return;
         }
         let m = floor(walls, end);
+        if m.drowned(water) {
+            return;
+        }
         // Short traces in open space stop on a fighter.
         if (b.kind == FLAME && (m.h - b.end_h).abs() < 0.5)
             || (b.kind <= 3 && (v.len() >= range - 0.04 || (height - m.h).abs() < 0.05))
@@ -161,7 +173,17 @@ impl Scars {
             self.add(m, b, radius, t, cap);
         }
     }
-    pub fn update(&mut self, s: &State, walls: &[Cover], t: f32, cap: usize, cam: V, span: V) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(
+        &mut self,
+        s: &State,
+        walls: &[Cover],
+        water: &splash::Water,
+        t: f32,
+        cap: usize,
+        cam: V,
+        span: V,
+    ) {
         while self.marks.len() > cap {
             self.marks.pop_front();
         }
@@ -182,7 +204,7 @@ impl Scars {
                 };
                 let age = life.saturating_sub(b.time);
                 if age == 0 || !self.previous.contains(&key(b)) {
-                    self.hit(walls, b, t - age as f32 / HZ as f32, cap);
+                    self.hit(walls, water, b, t - age as f32 / HZ as f32, cap);
                 }
             }
             self.previous.clear();
@@ -239,7 +261,7 @@ mod tests {
             shot(SAW, V(3.4, 0.)),
             shot(2, V(0., 28.)),
         ] {
-            a.hit(&[WALL], &b, 0., 64);
+            a.hit(&[WALL], &splash::Water::default(), &b, 0., 64);
         }
         assert_eq!(a.marks.len(), 3);
         for m in a.marks.iter().take(2) {
@@ -255,6 +277,7 @@ mod tests {
         let mut a = Scars::default();
         a.hit(
             &[WALL],
+            &splash::Water::default(),
             &Shot {
                 p: V(4., 0.),
                 ..shot(7, V(1., 0.))
@@ -272,6 +295,7 @@ mod tests {
         let mut a = Scars::default();
         a.hit(
             &[WALL],
+            &splash::Water::default(),
             &Shot {
                 p: V(5., 0.),
                 end_h: roof_height(5),
@@ -293,7 +317,15 @@ mod tests {
             ..Default::default()
         };
         let mut update = |s: &State| {
-            a.update(s, &[WALL], 0., LIMIT, V(0., 0.), V(20., 20.));
+            a.update(
+                s,
+                &[WALL],
+                &splash::Water::default(),
+                0.,
+                LIMIT,
+                V(0., 0.),
+                V(20., 20.),
+            );
             a.instances.len()
         };
         assert_eq!(update(&s), 8);
@@ -314,7 +346,15 @@ mod tests {
             ..Default::default()
         };
         let mut update = |s: &State| {
-            a.update(s, &[WALL], 0., LIMIT, V(0., 0.), V(20., 20.));
+            a.update(
+                s,
+                &[WALL],
+                &splash::Water::default(),
+                0.,
+                LIMIT,
+                V(0., 0.),
+                V(20., 20.),
+            );
             a.instances.len()
         };
         assert_eq!(update(&s), 0);
@@ -336,14 +376,56 @@ mod tests {
             for tick in 1..=300 {
                 s.tick = tick;
                 s.shots = vec![shot(2, V(2., 0.))];
-                a.update(&s, &[WALL], tick as f32, cap, V(0., 0.), V(20., 20.));
+                a.update(
+                    &s,
+                    &[WALL],
+                    &splash::Water::default(),
+                    tick as f32,
+                    cap,
+                    V(0., 0.),
+                    V(20., 20.),
+                );
             }
             assert_eq!(a.instances.len(), cap);
             assert_eq!(a.marks[0].born, 301. - cap as f32);
             assert!(a.instances[0][7] < 0.2);
             assert_eq!(a.instances[cap - 1][7], 1.);
-            a.update(&s, &[WALL], 301., cap, V(32., 0.), V(20., 20.));
+            a.update(
+                &s,
+                &[WALL],
+                &splash::Water::default(),
+                301.,
+                cap,
+                V(32., 0.),
+                V(20., 20.),
+            );
             assert!(a.instances.is_empty());
+        }
+    }
+    #[test]
+    fn water_closes_over_shots_and_blasts_but_the_shore_burns() {
+        let s = State {
+            level: Level::CityPark,
+            ..Default::default()
+        };
+        let walls = s.walls();
+        let water = splash::Water::new(&s, &scenery(&s).0, &walls);
+        for (p, marks) in [(V(5., 5.), 1), (V(5., -13.), 0)] {
+            for (kind, reach) in [(2, 28.), (FLAME, 5.), (7, 1.)] {
+                let mut a = Scars::default();
+                let end = p * SCALE;
+                let b = Shot {
+                    p: if kind == 7 {
+                        V(reach, 0.)
+                    } else {
+                        end - V(reach, 0.)
+                    },
+                    ..shot(kind, end)
+                };
+                a.hit(&walls, &water, &b, 0., 64);
+                let ground = a.marks.iter().filter(|m| m.side == V(0., 0.)).count();
+                assert_eq!(ground, marks, "kind {kind} at {p:?}");
+            }
         }
     }
 }

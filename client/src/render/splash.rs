@@ -184,6 +184,9 @@ impl Burst {
     }
 }
 impl Water {
+    pub(super) fn covers(&self, p: V) -> bool {
+        self.map.water(p).is_some()
+    }
     /// Whether any of it is in the picture, looked up every unit and a half or so.
     pub(super) fn in_sight(&self, cam: V, span: V) -> bool {
         const GRID: usize = 28;

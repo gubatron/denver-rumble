@@ -741,7 +741,8 @@ impl Render {
         } else {
             64
         };
-        self.scars.update(s, &self.walls, t, cap, cam, span);
+        self.scars
+            .update(s, &self.walls, &self.water, t, cap, cam, span);
         if let Some(b) = &mut self.bounce {
             // Whoever plays needs the time for other things.
             let end = crate::now() + if id == 0 { 0.006 } else { 0.0025 };
