@@ -83,6 +83,7 @@ void main(){
       }
     }
     float loose=u*u;
+    w.x+=.11*loose*crosswind();
     vec3 away=normalize(vec3(rowX.x,rowY.x,rowZ.x));
     float phase=time*3.1+p.z*4.5+w.x*.7+w.z*.4;
     w+=away*loose*(.045*sin(phase+p.y*3.)+.025*sin(phase*1.7+p.y*9.));

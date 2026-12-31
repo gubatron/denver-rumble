@@ -50,3 +50,18 @@ vec4 project(vec3 p){
   float f=dot(q,vec2(-.6,.8));
   return vec4(dot(q,vec2(.8,.6))*cam.z,(p.y*.656-f*.755)*cam.w,-(f*.656+p.y*.755)*.009,1.);
 }
+
+// The overhead depth pass in weather.rs looks down from y=60.
+uniform highp sampler2D roofMap;
+uniform float weatherTime;
+float roofAt(vec2 xz){
+  vec2 st=xz/224.+.5;
+  if(any(greaterThan(abs(st-.5),vec2(.5))))return -4.;
+  return 60.-64.*textureLod(roofMap,st,0.).r;
+}
+float crosswind(){
+  return weatherTime<0.?0.:.54+.29*sin(weatherTime*1.17)+.17*sin(weatherTime*2.41);
+}
+float puddleLevel(vec2 xz){
+  return fbm(xz*.17+3.)*.75+.25*noise(xz*.9);
+}

@@ -32,6 +32,8 @@ macro_rules! shader {
         include_str!(concat!("shaders/", $name))
     };
 }
+#[path = "weather.rs"]
+mod weather;
 struct Program(WebGlProgram, HashMap<String, WebGlUniformLocation>);
 impl Program {
     fn new(g: &Gl, head: &str, vertex: &[&str], fragment: &[&str]) -> Self {
@@ -727,6 +729,7 @@ pub(super) struct Gpu {
     casters: [Program; 2],
     masks: [Program; 2],
     outline: Program,
+    weather: weather::Weather,
     puff: Program,
     heat: Program,
     hot: Batch,
@@ -843,6 +846,7 @@ impl Gpu {
         });
         let base = Batch::new(&g);
         Self {
+            weather: weather::Weather::new(&g),
             decals: Decals::new(&g),
             around: LampMaps::new(&g, &models, &base),
             lamped: vec![],
@@ -944,13 +948,15 @@ impl Gpu {
     pub fn gl(&self) -> &Gl {
         &self.g
     }
-    pub fn load(&mut self, scene: &mut Mesh) {
+    pub fn load(&mut self, scene: &mut Mesh, level: Level, wet: f32) {
+        self.weather.reset(level, wet);
         self.base.send(&self.g, scene);
         self.props.send(&self.g, &scene.1, &mut self.scratch);
         self.around.load(&self.g, scene);
     }
     /// Bring the scenery up to date after `changed` ranges of its vertex data did.
     pub fn patch(&mut self, scene: &Mesh, changed: &[std::ops::Range<usize>]) {
+        self.weather.dirty = true;
         self.base.patch(&self.g, scene, changed);
         self.around.lamps.reset();
     }
@@ -1012,6 +1018,7 @@ impl Gpu {
     }
     pub fn load_props(&mut self, scene: &mut Mesh) {
         self.props.send(&self.g, &scene.1, &mut self.scratch);
+        self.weather.dirty = true;
         self.around.load_props(scene);
     }
     fn lit(&self, p: &Program, v: &View, sun: &[f32; 16]) {
@@ -1049,6 +1056,7 @@ impl Gpu {
         }
         g.uniform2f(p.at("zone"), v.zone.0, v.zone.1);
         g.uniform1f(p.at("cutaway"), f32::from(u8::from(v.cutaway)));
+        self.weather_light(p, v);
         g.uniform1f(p.at("wet"), e.wet);
         g.uniform1f(p.at("night"), (e.lamps * 0.45).min(1.));
         g.uniform_matrix4fv_with_f32_array(p.at("sunView"), false, sun);
@@ -1291,6 +1299,9 @@ impl Gpu {
         g.active_texture(Gl::TEXTURE0);
         g.bind_texture(Gl::TEXTURE_2D, None);
 
+        self.roofs(v);
+        self.bind_roofs();
+        g.active_texture(Gl::TEXTURE0);
         g.bind_framebuffer(Gl::FRAMEBUFFER, Some(&self.sun));
         g.viewport(0, 0, SHADOW, SHADOW);
         g.clear(Gl::DEPTH_BUFFER_BIT);
@@ -1343,12 +1354,16 @@ impl Gpu {
         g.bind_texture(Gl::TEXTURE_2D, Some(&self.sun_map));
         self.lit(&self.scene[1], v, &sun);
         if !v.studio {
+            self.winter(&self.scene[1], v.cutaway);
             self.props.draw(&g, &self.cast);
+            self.winter(&self.scene[1], false);
         }
         self.crowd.draw(&g, &self.cast);
         self.lit(&self.scene[0], v, &sun);
         if !v.studio {
+            self.winter(&self.scene[0], v.cutaway);
             self.base.draw(&g);
+            self.winter(&self.scene[0], false);
         }
         g.enable(Gl::BLEND);
         g.blend_func(Gl::SRC_ALPHA, Gl::ONE_MINUS_SRC_ALPHA);
@@ -1420,6 +1435,7 @@ impl Gpu {
             g.uniform1i(p.at("detailed"), self.full as i32);
             self.decals.draw(&g, v, scars);
         }
+        self.precipitate(v, s, &sun);
         let p = &self.outline;
         g.use_program(Some(&p.0));
         self.image(p, 0, "mask", &s.mask.image);

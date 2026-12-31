@@ -3,6 +3,7 @@ in vec4 vFx; // hurt flash, darkness, rim light, transparency
 in vec3 vCut;
 flat in int vKind;
 uniform vec2 zone;
+uniform bool snowCover;
 uniform float cutaway,wet,night;
 uniform mat4 sunView;
 uniform highp sampler2DShadow shadowMap;
@@ -453,13 +454,22 @@ void paint(){
   if(bump>0.)n=normalize(n+(vec3(noise(uv*8.+2.),noise(uv*8.+31.),noise(uv*8.+57.))-.5)*bump*2.);
   // Standing water after rain: dark, flat and glossy.
   if(ground>0. && wet>0. && (vKind==0||vKind==STONE||vKind==ASPHALT||vKind==BRICK||vKind==PAINT)){
-    float level=fbm(vPos.xz*.17+3.)*.75+.25*noise(vPos.xz*.9);
+    float level=puddleLevel(vPos.xz);
     float damp=smoothstep(.40,.60,level)*wet,pool=smoothstep(.565,.60,level)*wet;
     albedo*=1.-.42*damp;
     rough=mix(rough,.34,damp*.7);
     rough=mix(rough,.045,pool);
     vec2 r=vPos.xz*3.;
     n=normalize(mix(n,vec3((noise(r+time)-.5)*.04,1.,(noise(r-time+7.)-.5)*.04),max(pool,damp*.6)));
+  }
+  // Only static scenery receives snow. Scorch decals land over it later.
+  if(snowCover && vKind!=WATER && vKind!=GLOW && flat_.y>.56 && vPos.y>=roofAt(vPos.xz)-.08){
+    float drift=noise(vPos.xz*.49)+.36*noise(vPos.xz*4.);
+    float dusting=smoothstep(.56,.94,flat_.y)*smoothstep(.25,.87,drift);
+    albedo=mix(albedo,vec3(.77,.85,.94),dusting*.84);
+    rough=mix(rough,.91,dusting);
+    metal*=1.-dusting;
+    coat*=1.-dusting;
   }
   float mirror=ground*wet*(1.-smoothstep(.04,.2,rough));
   float gleam=vKind==WATER?.85*step(.8,axis.y)*max(calm,0.):ground*wet*max(mirror*.95,.42*smoothstep(.72,.3,rough));

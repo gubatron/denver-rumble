@@ -730,7 +730,7 @@ impl Render {
             self.ruins.clear();
             (self.scenery, self.fixed) = scenery(s);
             self.water = splash::Water::new(s, &self.scenery, &self.walls);
-            self.gpu.load(&mut self.scenery);
+            self.gpu.load(&mut self.scenery, s.level, self.env.wet);
             self.rebound(s);
         }
         self.demolish(s);
@@ -1048,7 +1048,7 @@ impl Render {
             cam,
             span,
             time: t,
-            tick: s.tick as f32,
+            tick: s.tick as f32 + sub_tick,
             zone: if s.hill && id != 0 {
                 s.zone()
             } else {

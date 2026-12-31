@@ -86,7 +86,7 @@ void main(){
     // Curl the outer wisps faster than the core and shear the crown downwind.
     float angle=(.4+vAge*2.6)*(1.-r)+.32*sin(time*1.5+q.x);
     vec2 flow=mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*d;
-    flow.x-=.24*d.y*d.y;
+    flow.x-=(.24+.14*crosswind())*d.y*d.y;
     vec2 base=flow*1.65+q*.57+vec2(.12,-.52)*time;
     float billow=noise(base);
     float curl=noise(base*2.2+billow*1.7);
