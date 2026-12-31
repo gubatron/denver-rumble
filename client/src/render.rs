@@ -549,6 +549,7 @@ pub struct Render {
     walls: Vec<Cover>,
     /// The arena as it stands, and what was blown out of it.
     scenery: Mesh,
+    scars: scars::Scars,
     ruins: Vec<wreck::Ruin>,
     /// Works out how light bounces around here, a little in every frame.
     bounce: Option<Box<bounce::Bounce>>,
@@ -633,6 +634,7 @@ impl Render {
             if parts.is_empty() {
                 continue;
             }
+            self.scars.remove(&parts);
             let mut ruin = wreck::Ruin::new(w.at, w.tick, parts);
             let changed = ruin.cut(&mut self.scenery, (0, 0), &self.walls);
             self.gpu.patch(&self.scenery, &changed);
@@ -674,6 +676,7 @@ impl Render {
             count: 0,
             walls: vec![],
             scenery: Mesh::default(),
+            scars: Default::default(),
             ruins: vec![],
             bounce: None,
             gaits: vec![],
@@ -717,6 +720,7 @@ impl Render {
         if self.level != built_for || rebuilt {
             if self.level.map(|l| (l.0, l.1)) != Some((s.level, s.hill)) {
                 self.gpu.forget();
+                self.scars = Default::default();
             }
             self.level = built_for;
             self.walls = s.walls();
@@ -730,6 +734,10 @@ impl Render {
             self.rebound(s);
         }
         self.demolish(s);
+        if self.gpu.full {
+            self.scars
+                .update(s, &self.walls, t, self.gpu.rich, cam, span);
+        }
         if let Some(b) = &mut self.bounce {
             // Whoever plays needs the time for other things.
             let end = crate::now() + if id == 0 { 0.006 } else { 0.0025 };
@@ -1037,7 +1045,8 @@ impl Render {
             moves: &self.moves,
             studio: false,
         };
-        self.gpu.frame(&view, m, puffs, marks, &self.pools);
+        self.gpu
+            .frame(&view, m, puffs, marks, &self.pools, &self.scars.instances);
     }
     /// The champion screen: one figure, close enough to laugh at.
     pub fn studio(&mut self, star: &Star, wh: V, t: f32) {
@@ -1058,6 +1067,7 @@ impl Render {
             puffs,
             marks,
             &Pools::default(),
+            &[],
         );
     }
     /// Sculpts a little ahead, while there is nothing better to do.
@@ -1072,6 +1082,7 @@ impl Render {
 mod bounce;
 mod effects;
 mod lamps;
+mod scars;
 mod street;
 mod wreck;
 /// Offsets on local x that pick a particle kind in puff.vert.

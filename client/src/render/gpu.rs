@@ -658,7 +658,55 @@ struct Bounced {
     span: Pt,
     since: f32,
 }
+struct Decals {
+    program: Program,
+    vao: WebGlVertexArrayObject,
+    buffer: WebGlBuffer,
+}
+impl Decals {
+    fn new(g: &Gl) -> Self {
+        let common = shader!("common.glsl");
+        let program = Program::new(
+            g,
+            "",
+            &[common, shader!("scar.vert")],
+            &[common, shader!("scar.frag")],
+        );
+        let vao = g.create_vertex_array().unwrap();
+        let buffer = g.create_buffer().unwrap();
+        g.bind_vertex_array(Some(&vao));
+        g.bind_buffer(Gl::ARRAY_BUFFER, Some(&buffer));
+        g.buffer_data_with_i32(Gl::ARRAY_BUFFER, scars::LIMIT as i32 * 32, Gl::DYNAMIC_DRAW);
+        for i in 0..2 {
+            g.enable_vertex_attrib_array(i);
+            g.vertex_attrib_pointer_with_i32(i, 4, Gl::FLOAT, false, 32, i as i32 * 16);
+            g.vertex_attrib_divisor(i, 1);
+        }
+        g.bind_vertex_array(None);
+        Self {
+            program,
+            vao,
+            buffer,
+        }
+    }
+    fn draw(&self, g: &Gl, v: &View, instances: &[[f32; 8]]) {
+        let p = &self.program;
+        g.uniform4f(p.at("cam"), v.cam.0, v.cam.1, 2. / v.span.0, 2. / v.span.1);
+        g.uniform3fv_with_f32_array(p.at("sunDir"), &v.env.sun);
+        g.uniform3fv_with_f32_array(p.at("sunColor"), &v.env.sun_color);
+        g.uniform3fv_with_f32_array(p.at("skyColor"), &v.env.sky);
+        g.bind_vertex_array(Some(&self.vao));
+        g.bind_buffer(Gl::ARRAY_BUFFER, Some(&self.buffer));
+        // Synchronous upload without allocating while the Wasm view is live.
+        unsafe {
+            let data = js_sys::Float32Array::view(instances.as_flattened());
+            g.buffer_sub_data_with_i32_and_array_buffer_view(Gl::ARRAY_BUFFER, 0, &data);
+        }
+        g.draw_arrays_instanced(Gl::TRIANGLE_STRIP, 0, 4, instances.len() as i32);
+    }
+}
 pub(super) struct Gpu {
+    decals: Decals,
     bounced: Option<Bounced>,
     around: LampMaps,
     /// Slot and strength of each light's shadows in this frame.
@@ -784,6 +832,7 @@ impl Gpu {
         });
         let base = Batch::new(&g);
         Self {
+            decals: Decals::new(&g),
             around: LampMaps::new(&g, &models, &base),
             lamped: vec![],
             bounced: None,
@@ -1184,7 +1233,15 @@ impl Gpu {
         }
     }
     /// Draws the dynamic mesh and its models. Particles come separately.
-    pub fn frame(&mut self, v: &View, m: &mut Mesh, puffs: &Mesh, marks: &mut Mesh, pools: &Pools) {
+    pub fn frame(
+        &mut self,
+        v: &View,
+        m: &mut Mesh,
+        puffs: &Mesh,
+        marks: &mut Mesh,
+        pools: &Pools,
+        scars: &[[f32; 8]],
+    ) {
         let g = self.g.clone();
         let (w, h) = (g.drawing_buffer_width(), g.drawing_buffer_height());
         if self
@@ -1336,6 +1393,13 @@ impl Gpu {
         s.scene.bind(&g);
         g.enable(Gl::BLEND);
         g.blend_func(Gl::SRC_ALPHA, Gl::ONE_MINUS_SRC_ALPHA);
+        if self.full && !scars.is_empty() {
+            let p = &self.decals.program;
+            g.use_program(Some(&p.0));
+            self.image(p, 0, "mask", &s.mask.image);
+            self.image(p, 1, "depth", &s.depth);
+            self.decals.draw(&g, v, scars);
+        }
         let p = &self.outline;
         g.use_program(Some(&p.0));
         self.image(p, 0, "mask", &s.mask.image);
