@@ -16,6 +16,14 @@ impl Dice {
     }
 }
 
+/// A bot that stands still this long, with no enemy near, is stuck.
+const IDLE: u32 = 20 * HZ;
+/// How long the sample plays an arena. King of the Hill begins with up to
+/// ten seconds of flight and a parachute drop, when no bot counts as idle.
+const SAMPLE: u32 = IDLE + 25 * HZ;
+/// How long the sample plays a campaign stage.
+const STAGE_SAMPLE: u32 = 2 * IDLE;
+
 fn check(g: &Game, walls: &[Cover], idle: &mut HashMap<u32, (V, u32)>) {
     let s = &g.s;
     let mut kills = [0; 2];
@@ -100,7 +108,7 @@ fn check(g: &Game, walls: &[Cover], idle: &mut HashMap<u32, (V, u32)>) {
         if contact || (p - *origin).len() >= 1. {
             *origin = p;
             *since = s.tick;
-        } else if s.tick - *since == 20 * HZ {
+        } else if s.tick - *since == IDLE {
             panic!(
                 "stuck {:?} hill={} campaign={} tick={} id={} {:?} slot={} mv={:?}",
                 s.level,
@@ -176,7 +184,7 @@ fn play(mut g: Game, ids: &[u32], ticks: u32) {
 
 fn soak(full: bool) {
     for level in Level::ALL {
-        if !full && !matches!(level, Level::Denver | Level::Airport) {
+        if !full && !matches!(level, Level::Denver | Level::Airport | Level::Colfax) {
             continue;
         }
         for hill in [false, true] {
@@ -194,7 +202,7 @@ fn soak(full: bool) {
                         INTERMISSION
                     }
             } else {
-                18 * HZ
+                SAMPLE
             };
             play(g, &ids, ticks);
             if full && hill {
@@ -220,7 +228,24 @@ fn soak(full: bool) {
         ];
         g.travel(ids[0], n);
         g.begin(ids[0]);
-        play(g, &ids, if full { ROUND } else { 10 * HZ });
+        play(g, &ids, if full { ROUND } else { STAGE_SAMPLE });
+    }
+}
+
+/// Both samples must outlast the check for stuck bots, or it can never fail. This
+/// bot has no opponent and never moves, because the game does not advance.
+#[test]
+#[should_panic(expected = "stuck")]
+fn the_sample_is_long_enough_to_notice_a_stuck_bot() {
+    let mut g = Game::with_level(4, Level::Denver);
+    g.join("A").unwrap();
+    g.s.players.truncate(1);
+    g.s.players[0].bot = true;
+    let walls = g.s.walls();
+    let mut idle = HashMap::new();
+    for tick in 1..=SAMPLE.min(STAGE_SAMPLE) {
+        g.s.tick = tick;
+        check(&g, &walls, &mut idle);
     }
 }
 
@@ -229,8 +254,9 @@ fn sample() {
     soak(false)
 }
 
+/// cargo test --release -p rumble-server full_matches -- --ignored
 #[test]
-#[ignore]
+#[ignore = "plays every arena to the end and every stage for a round"]
 fn full_matches() {
     soak(true)
 }
