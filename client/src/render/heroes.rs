@@ -42,9 +42,38 @@ pub(super) fn wear(m: &mut Mesh, who: &Player, part: Model, p: &Pose, act: &Act,
             if plain {
                 return;
             }
-            // A cape swings a little with every step.
-            let sway = 0.1 + 0.05 * (act.t * 3.1 + who.id as f32).sin();
-            put("CAPE", p.of(Pose::at(-0.17, 0., 0.62)).pitch(sway));
+            // A cape hangs cleanly in the arena (cloth.rs drives it) and sways in the studio.
+            let sway = if close || n == 0 {
+                0.1 + 0.05 * (act.t * 3.1 + who.id as f32).sin()
+            } else {
+                0.08
+            };
+            let mut cape_look = look;
+            if n != 0 {
+                // The cloth knows where it should hang in the world. Take off where the
+                // body already holds it, so that leaning does not count twice.
+                let hang = p
+                    .of(Pose::at(-0.17, 0., 0.62))
+                    .pitch(sway)
+                    .dir([0., 0., -0.94]);
+                let long = hang.iter().map(|v| v * v).sum::<f32>().sqrt();
+                let loose = act.cape[1][3];
+                cape_look.bend = [(act.cape[0], 0.5), (act.cape[1], 1.)].map(|(o, u)| {
+                    [
+                        o[0] - hang[0] * u * loose,
+                        o[1] - (hang[1] + long) * u * loose,
+                        o[2] - hang[2] * u * loose,
+                        0.,
+                    ]
+                });
+                // Negative w marks cape offsets so non-cape pieces in the slot never joint-bend.
+                cape_look.bend[0][3] = -1.;
+            }
+            m.clay(
+                clay(n, "CAPE", close),
+                p.of(Pose::at(-0.17, 0., 0.62)).pitch(sway),
+                cape_look,
+            );
         }
         Model::HEAD => {
             put("HEAD", *p);

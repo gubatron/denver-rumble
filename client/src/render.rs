@@ -340,6 +340,7 @@ mod airlift;
 mod arenas;
 pub use arenas::{arena, scene};
 mod clay;
+mod cloth;
 mod colorado;
 mod comrade;
 mod coors;
@@ -805,7 +806,17 @@ impl Render {
             let at = s.players.iter().find(|p| p.aboard).map_or(q, |a| a.p);
             airlift::plane(m, at, f, t);
         }
-        self.gaits.resize_with(s.players.len(), Default::default);
+        let crowd = s.players.len().max(self.gaits.len());
+        self.gaits.resize_with(crowd, Default::default);
+        // Whoever leaves moves everyone after them up the list.
+        for (i, p) in s.players.iter().enumerate() {
+            if self.gaits[i].id != p.id
+                && let Some(j) = self.gaits[i..].iter().position(|g| g.id == p.id)
+            {
+                self.gaits.swap(i, i + j);
+            }
+        }
+        self.gaits.truncate(s.players.len());
         for (p, gait) in s.players.iter().zip(&mut self.gaits) {
             gait.follow(p, models::size_of(p), t, &self.walls);
             if p.aboard {
@@ -871,6 +882,7 @@ impl Render {
                         .iter()
                         .find(|b| b.kind == KETTLEBELL && b.owner == p.id && p.dead == 0)
                         .map(|b| b.size),
+                    cape: gait.cape(),
                 };
                 if p.burn > 0 {
                     effects::burning(puffs, p, t);

@@ -70,10 +70,22 @@ void main(){
   }
   if(kind==21){
     // Capes hang from the shoulders and billow towards the hem.
-    float loose=clamp(-p.z*.9,0.,1.);loose*=loose;
+    float u=clamp(-p.z/.94,0.,1.);
+    if(dot(bend0.xyz,bend0.xyz)+dot(bend1.xyz,bend1.xyz)>1e-10){
+      w+=bend0.xyz*(4.*u*(1.-u))+bend1.xyz*(u*(2.*u-1.));
+      vec3 down=-vec3(rowX.z,rowY.z,rowZ.z)*.94;
+      vec3 d1=down+bend0.xyz*(4.-8.*u)+bend1.xyz*(4.*u-1.);
+      float dl=length(down),d1l=length(d1);
+      if(dl>1e-5&&d1l>1e-5){
+        vec3 a=down/dl,b=d1/d1l,ax=cross(a,b);
+        float sl=length(ax);
+        if(sl>1e-5)vNormal=spin(vNormal,ax*(atan(sl,dot(a,b))/sl));
+      }
+    }
+    float loose=u*u;
     vec3 away=normalize(vec3(rowX.x,rowY.x,rowZ.x));
     float phase=time*3.1+p.z*4.5+w.x*.7+w.z*.4;
-    w+=away*loose*(.055*sin(phase+p.y*3.)+.03*sin(phase*1.7+p.y*9.));
+    w+=away*loose*(.045*sin(phase+p.y*3.)+.025*sin(phase*1.7+p.y*9.));
   }
   vKind=kind;vPos=w;vLocal=p.xzy;vFx=vec4(accent.a,fx.y,fx.x,0.);
   vTint=pow(color.rgb*(team?accent.rgb:vec3(1.)),vec3(2.2))*(kind==2?fx.z:1.);

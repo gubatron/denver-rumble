@@ -1,6 +1,7 @@
 //! What a body remembers from one frame to the next, so that feet stay where they were
 //! put down, and nothing about a fighter changes from one moment to another.
 use super::{
+    cloth::Cape,
     ragdoll::{Blow, Ragdoll},
     *,
 };
@@ -84,6 +85,9 @@ pub(super) struct Gait {
     slot: u8,
     /// Alive in the last frame.
     alive: bool,
+    cape: Cape,
+    /// How much of the cape hangs free. Nothing moves it under a body on the ground.
+    loose: f32,
     pub fall: Option<Box<Fall>>,
 }
 /// A body that physics has taken over, and what it dropped.
@@ -92,6 +96,8 @@ pub(super) struct Fall {
     pub gun: models::Pose,
     speed: V,
     floor: f32,
+    /// Where the floor is going.
+    sinking: f32,
     pub age: f32,
 }
 impl Fall {
@@ -142,7 +148,10 @@ impl Gait {
         let dt = t - self.seen;
         let lost = self.id != p.id || !(0. ..0.5).contains(&dt) || (p.p - self.at).len() > 3.;
         if lost {
+            // A paused tab does not stand the dead up again.
+            let fall = self.fall.take().filter(|_| self.id == p.id && p.dead > 0);
             *self = Self {
+                fall,
                 id: p.id,
                 at: p.p,
                 dir: p.dir,
@@ -194,6 +203,20 @@ impl Gait {
         self.draw = (self.draw - dt / 0.28).max(0.);
         self.walk(p, size, step, airborne, dt);
         self.fall(p, size, dt, walls);
+        if p.hero > 1 {
+            let up = p.dead == 0 && p.down == 0;
+            ease(&mut self.loose, on(up), 10., dt);
+            let tall = p.height + 1.46 * size * (1. - 0.6 * self.low);
+            let back = pt(p.dir, 0.).map(|v| -v);
+            let neck = pt(p.p - p.dir * (0.2 * size), tall);
+            let floor = if on_roof(p.height) { p.height } else { 0. };
+            self.cape.step(dt, neck, back, self.speed, floor);
+        }
+    }
+    pub fn cape(&self) -> [[f32; 4]; 2] {
+        self.cape
+            .offsets()
+            .map(|[x, y, z, _]| [x, y, z, 1.].map(|v| v * self.loose))
     }
     /// Let go of whoever just died, and keep whoever fell moving.
     fn fall(&mut self, p: &Player, size: f32, dt: f32, walls: &[Cover]) {
@@ -202,7 +225,9 @@ impl Gait {
             self.fall = None;
         } else if died && models::falls(p) {
             let (joints, front, gun) = models::joints(p, self);
-            let floor = if on_roof(p.height) { p.height } else { 0. };
+            // Someone shot out of the air falls onto whatever is under them.
+            let under = surface(walls, p.p);
+            let floor = if p.height > under - 0.05 { under } else { 0. };
             let blow = Blow {
                 way: p.fall,
                 weapon: p.hit_weapon,
@@ -213,10 +238,19 @@ impl Gait {
                 gun,
                 speed: self.speed * 0.6 + p.fall * 0.8,
                 floor,
+                sinking: floor,
                 age: 0.,
             }));
         }
         if let Some(f) = &mut self.fall {
+            // The roof under a body can be blown away.
+            let under = surface(walls, p.p);
+            if under < f.floor - 0.01 {
+                f.doll.sink(under);
+                f.sinking = under;
+            }
+            let was = f.floor;
+            ease(&mut f.floor, f.sinking.min(was), 9., dt);
             f.doll.step(dt, walls);
             f.age += dt;
         }
@@ -400,5 +434,70 @@ mod tests {
             }
             assert!(g.squash().abs() < 0.01 && g.lean(p.dir).abs() < 0.02 && g.air < 0.01);
         }
+    }
+    /// Kill `p` and let two seconds and a half go by.
+    fn killed(g: &mut Gait, p: &mut Player, walls: &[Cover], t: f32) {
+        (p.dead, p.hit_weapon, p.fall) = (RESPAWN, 2, V(1., 0.));
+        for i in 1..150 {
+            p.dead = RESPAWN.saturating_sub(i / 2).max(1);
+            g.follow(p, 1., t + i as f32 / 60., walls);
+        }
+    }
+    fn hips(g: &Gait) -> f32 {
+        g.fall.as_ref().unwrap().doll.joints().hips[0][1]
+    }
+    #[test]
+    fn whoever_dies_in_the_air_lands() {
+        let (mut g, mut p) = (Gait::default(), runner(V(0., 0.), V(1., 0.)));
+        p.height = 4.;
+        g.follow(&p, 1., 1., &[]);
+        killed(&mut g, &mut p, &[], 1.);
+        assert!(hips(&g) < 0.6 && g.fall.unwrap().doll.asleep());
+    }
+    #[test]
+    fn a_body_falls_with_its_roof() {
+        let walls = [Cover(V(0., 0.), V(3., 3.), 2)];
+        let (mut g, mut p) = (Gait::default(), runner(V(0., 0.), V(1., 0.)));
+        p.height = roof_height(2);
+        g.follow(&p, 1., 1., &walls);
+        killed(&mut g, &mut p, &walls, 1.);
+        assert!(hips(&g) > p.height);
+        for i in 0..120 {
+            g.follow(&p, 1., 3.5 + i as f32 / 60., &[]);
+        }
+        assert!(hips(&g) < 0.6);
+        assert!(g.fall.unwrap().dropped(1.).o[1] < 0.2);
+    }
+    #[test]
+    fn whoever_bleeds_out_stays_down() {
+        for turn in 0..8 {
+            let (mut g, mut p) = (
+                Gait::default(),
+                runner(V(0., 0.), V(1., 0.).rot(turn as f32)),
+            );
+            p.down = 5;
+            g.follow(&p, 1., 1., &[]);
+            p.down = 0;
+            killed(&mut g, &mut p, &[], 1.);
+            let j = g.fall.as_ref().unwrap().doll.joints();
+            assert!(
+                (j.neck[1] - j.hips[0][1]).abs() < 0.3,
+                "{:?}",
+                (j.neck, j.hips)
+            );
+            assert!(j.neck[1] < 0.55 && j.hips[0][1] < 0.55);
+        }
+    }
+    #[test]
+    fn a_paused_tab_leaves_the_dead_where_they_lie() {
+        let (mut g, mut p) = (Gait::default(), runner(V(0., 0.), V(1., 0.)));
+        g.follow(&p, 1., 1., &[]);
+        killed(&mut g, &mut p, &[], 1.);
+        let was = hips(&g);
+        g.follow(&p, 1., 9., &[]);
+        assert_eq!(hips(&g), was);
+        p.dead = 0;
+        g.follow(&p, 1., 9.1, &[]);
+        assert!(g.fall.is_none());
     }
 }

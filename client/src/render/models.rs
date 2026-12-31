@@ -330,6 +330,9 @@ pub(super) struct Act {
     /// From one, as a grenade leaves the hand, down to zero.
     pub toss: f32,
     pub hurt: f32,
+    /// World-space offsets of the cape's middle and hem from hanging straight down, then how
+    /// far it hangs free. See cloth.rs.
+    pub cape: [[f32; 4]; 2],
     /// Set for the figure on the champion screen.
     pub star: Option<(heroes::Star, Pose)>,
 }
@@ -517,7 +520,8 @@ fn bones(p: &Player, gait: &Gait, act: &Act, size: f32, cut: Option<usize>) -> B
 }
 /// Whether this death leaves one whole body that can fall by itself.
 pub(super) fn falls(p: &Player) -> bool {
-    cut_of(p).is_none() && p.hit_weapon != LOBSTER && !p.role.is_target()
+    let bits = p.in_bits() && !p.role.is_boss();
+    cut_of(p).is_none() && !bits && p.hit_weapon != LOBSTER && !p.role.is_target()
 }
 /// Where the joints are in the world as a fighter dies, the way the chest faces, and the weapon.
 pub(super) fn joints(p: &Player, gait: &Gait) -> (Joints, Pt, Pose) {
