@@ -90,6 +90,8 @@ pub(super) struct Ragdoll {
     carry: f32,
     sin: f32,
     cos: f32,
+    /// Sine and cosine of the turn that lays the trunk flat.
+    flat: V,
 }
 
 impl Ragdoll {
@@ -115,6 +117,14 @@ impl Ragdoll {
             (hit + facing * (1.65 * along)).unit().rot(0.10 * noise(0)),
             0.,
         );
+        // Whoever lies on the ground already only has to settle.
+        let trunk = unit(sub(at.neck, mid(at.hips[0], at.hips[1])));
+        let way = if trunk[1] < 0.6 {
+            unit([trunk[0], 0., trunk[2]])
+        } else {
+            way
+        };
+        let flat = V(trunk[1].max(0.), dot(trunk, way)).unit();
         let drift = pt(speed + hit * (push * (1. + 0.09 * noise(1))), 0.);
         let origin = mid(at.hips[0], at.hips[1]);
         // Two virtual masses carry the rigid trunk. Their difference is
@@ -165,6 +175,7 @@ impl Ragdoll {
             carry: 0.,
             sin: 0.,
             cos: 1.,
+            flat,
         }
     }
 
@@ -193,6 +204,11 @@ impl Ragdoll {
     pub fn front(&self) -> Pt {
         self.rotate(self.chest)
     }
+    /// The ground gave way.
+    pub fn sink(&mut self, floor: f32) {
+        self.floor = floor;
+        self.tick = self.tick.min(40);
+    }
     pub fn asleep(&self) -> bool {
         self.tick >= REST
     }
@@ -203,7 +219,11 @@ impl Ragdoll {
         self.carry += dt;
         while self.carry + 1e-6 >= H && !self.asleep() {
             self.carry -= H;
-            self.tick += 1;
+            // In the air there is nothing to come to rest on.
+            let low = self.pelvis.p[1].min(self.shoulder.p[1]);
+            if self.tick < 40 || low < self.floor + 0.7 * self.size {
+                self.tick += 1;
+            }
             self.solve(walls);
         }
     }
@@ -212,7 +232,15 @@ impl Ragdoll {
         let size = self.size;
         let floor = self.floor;
         let gravity = 10.5 * size * H * H;
-        let drag = if self.tick < 55 { 0.973 } else { 0.88 };
+        // The air hardly slows a long drop, only the first stumble on the ground.
+        let high = self.pelvis.p[1].min(self.shoulder.p[1]) > floor + 1.1 * size;
+        let drag = if high {
+            0.993
+        } else if self.tick < 55 {
+            0.973
+        } else {
+            0.88
+        };
         let brace = (1. - self.tick as f32 / 18.).max(0.);
         self.pelvis
             .advance(floor, gravity * (1. - 0.65 * brace), drag);
@@ -235,8 +263,9 @@ impl Ragdoll {
             (x, y)
         };
         let inv = (x * x + y * y).sqrt().max(1e-6).recip();
-        (self.sin, self.cos) = if y <= 0. {
-            (1., 0.)
+        let V(far, near) = self.flat;
+        (self.sin, self.cos) = if x * near >= y * far {
+            (far, near)
         } else {
             (x * inv, y * inv)
         };
