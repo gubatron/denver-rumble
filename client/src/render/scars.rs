@@ -16,6 +16,9 @@ struct Mark {
 pub(super) const LIMIT: usize = 256;
 pub(super) struct Scars {
     last: Option<u32>,
+    // Snapshots may first show a shot after its birth tick. Match by expiry
+    // and endpoints so pellets from a single shell remain separate.
+    previous: Vec<(u32, u32, u8, V, V)>,
     marks: VecDeque<Mark>,
     pub instances: Vec<[f32; 8]>,
 }
@@ -24,6 +27,7 @@ impl Default for Scars {
     fn default() -> Self {
         Self {
             last: None,
+            previous: Vec::with_capacity(512),
             marks: VecDeque::with_capacity(LIMIT),
             instances: Vec::with_capacity(LIMIT),
         }
@@ -97,13 +101,13 @@ impl Scars {
                     base = floor(walls, edge.p + edge.side * 0.05);
                 }
             }
-            self.add(base, b, reach * 0.61, t, cap);
+            self.add(base, b, (reach * 0.38).clamp(1.2, 1.65), t, cap);
             let mut count = 0;
             for &c in walls {
                 let m = face(c, b.end, b.end_h + 0.72);
                 let d = (m.p - b.end).len().hypot((b.end_h - m.h).max(0.));
                 if d < reach && (b.end - m.p).dot(m.side) >= -0.03 {
-                    self.add(m, b, (reach - d).min(3.) * 0.68, t, cap);
+                    self.add(m, b, ((reach - d) * 0.65).min(1.55), t, cap);
                     count += 1;
                     if count == 6 {
                         break;
@@ -129,8 +133,8 @@ impl Scars {
         let radius = match b.kind {
             FLAME => 0.84,
             SAW => 0.56,
-            3 => 0.155,
-            _ => 0.2,
+            3 => 0.135,
+            _ => 0.16,
         };
         for &c in walls {
             if height > roof_height(c.2) + 0.03 {
@@ -157,17 +161,19 @@ impl Scars {
             self.add(m, b, radius, t, cap);
         }
     }
-    pub fn update(&mut self, s: &State, walls: &[Cover], t: f32, rich: bool, cam: V, span: V) {
-        let cap = if rich { LIMIT } else { 64 };
+    pub fn update(&mut self, s: &State, walls: &[Cover], t: f32, cap: usize, cam: V, span: V) {
         while self.marks.len() > cap {
             self.marks.pop_front();
         }
         if self.last.is_some_and(|tick| tick > s.tick) {
             self.last = None;
             self.marks.clear();
+            self.previous.clear();
         }
         if self.last != Some(s.tick) {
-            for b in s.shots.iter().rev().take(512).rev() {
+            let recent = s.shots.iter().rev().take(512);
+            let key = |b: &Shot| (s.tick.saturating_add(b.time), b.owner, b.kind, b.p, b.end);
+            for b in recent.clone().rev() {
                 let life: u32 = match b.kind {
                     2 | 3 => 3,
                     7 => 14,
@@ -175,13 +181,12 @@ impl Scars {
                     _ => continue,
                 };
                 let age = life.saturating_sub(b.time);
-                if self
-                    .last
-                    .is_none_or(|tick| s.tick.saturating_sub(age) > tick)
-                {
+                if age == 0 || !self.previous.contains(&key(b)) {
                     self.hit(walls, b, t - age as f32 / HZ as f32, cap);
                 }
             }
+            self.previous.clear();
+            self.previous.extend(recent.map(key));
             self.last = Some(s.tick);
         }
         self.instances.clear();
@@ -194,7 +199,7 @@ impl Scars {
             if q.0.abs() > span.0 * 0.5 + pad || q.1.abs() > span.1 * 0.5 + pad {
                 continue;
             }
-            let fade = ((cap - self.marks.len() + i + 1) as f32 / (cap / 8) as f32).min(1.);
+            let fade = ((cap - self.marks.len() + i + 1) as f32 / (cap / 8).max(6) as f32).min(1.);
             let side = if m.side.0 != 0. {
                 m.side.0
             } else {
@@ -288,7 +293,7 @@ mod tests {
             ..Default::default()
         };
         let mut update = |s: &State| {
-            a.update(s, &[WALL], 0., true, V(0., 0.), V(20., 20.));
+            a.update(s, &[WALL], 0., LIMIT, V(0., 0.), V(20., 20.));
             a.instances.len()
         };
         assert_eq!(update(&s), 8);
@@ -302,20 +307,42 @@ mod tests {
         assert_eq!(update(&s), 0);
     }
     #[test]
-    fn newest_survive_and_oldest_fade_at_both_budgets() {
-        for (rich, cap) in [(false, 64), (true, 256)] {
+    fn newly_visible_old_shots_are_recorded_once() {
+        let mut a = Scars::default();
+        let mut s = State {
+            tick: 91,
+            ..Default::default()
+        };
+        let mut update = |s: &State| {
+            a.update(s, &[WALL], 0., LIMIT, V(0., 0.), V(20., 20.));
+            a.instances.len()
+        };
+        assert_eq!(update(&s), 0);
+        s.tick += 1;
+        s.shots.push(Shot {
+            time: 2,
+            ..shot(2, V(2., 0.))
+        });
+        assert_eq!(update(&s), 1);
+        s.tick += 1;
+        s.shots[0].time -= 1;
+        assert_eq!(update(&s), 1);
+    }
+    #[test]
+    fn newest_survive_and_oldest_fade_at_every_budget() {
+        for cap in [24, 64, LIMIT] {
             let mut a = Scars::default();
             let mut s = State::default();
             for tick in 1..=300 {
                 s.tick = tick;
                 s.shots = vec![shot(2, V(2., 0.))];
-                a.update(&s, &[WALL], tick as f32, rich, V(0., 0.), V(20., 20.));
+                a.update(&s, &[WALL], tick as f32, cap, V(0., 0.), V(20., 20.));
             }
             assert_eq!(a.instances.len(), cap);
             assert_eq!(a.marks[0].born, 301. - cap as f32);
             assert!(a.instances[0][7] < 0.2);
             assert_eq!(a.instances[cap - 1][7], 1.);
-            a.update(&s, &[WALL], 301., rich, V(32., 0.), V(20., 20.));
+            a.update(&s, &[WALL], 301., cap, V(32., 0.), V(20., 20.));
             assert!(a.instances.is_empty());
         }
     }

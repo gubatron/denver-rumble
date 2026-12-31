@@ -77,6 +77,7 @@ void main(){
     c=mix(c,vec3(3.2,.72,.06),smoothstep(.28,.58,heat));
     c=mix(c,vec3(7.,4.1,1.3),smoothstep(.62,1.05,heat));
     float a=smoothstep(0.,.42,flesh)*soft*clamp(vStrength*2.4,0.,.92);
+    a*=1.-.88*texelFetch(mask,ivec2(gl_FragCoord.xy),0).a;
     outColor=vec4(c*a,a*mix(.95,.5,smoothstep(.25,.75,heat)));
     return;
   }
@@ -116,5 +117,6 @@ void main(){
   float edge=(1.-body)*body*4.;
   vec3 c=tint*(sunColor*(.05+.36*max(0.,dot(n,sunDir)*.65+.35)+.10*edge)*(.12+.88*vSun)+mix(groundColor,skyColor,n.y*.5+.5)*.9+vLight*.13);
   float a=clamp(body*vStrength*(vKind==1?1.15:1.7),0.,1.)*soft;
+  if(vKind==0)a*=1.-.82*texelFetch(mask,ivec2(gl_FragCoord.xy),0).a;
   outColor=vec4(c*a,a);
 }

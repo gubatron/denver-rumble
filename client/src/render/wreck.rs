@@ -237,15 +237,16 @@ fn over(&Cover(p, r, _): &Cover, q: V, margin: f32) -> bool {
 fn smoke(puffs: &mut Mesh, p: V, floor: f32, wide: f32, strength: f32, t: f32) {
     for i in 0..9 {
         let n = i as f32;
-        let u = (t * 0.34 + n / 9.).fract();
+        let u = (t * 0.24 + n / 9.).fract();
         let q = p + V(wide * 0.5, 0.).rot(n * 2.4) + V(1.1, 0.5) * u;
         let fade = (u * 5.).min(1.) * (1. - u);
-        puff(
+        effects::smoke(
             puffs,
             q,
             floor + 3.2 * u,
             0.35 + 0.8 * u,
             0.6 * strength * fade,
+            u,
         );
     }
 }

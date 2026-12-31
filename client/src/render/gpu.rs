@@ -677,6 +677,12 @@ impl Decals {
         let vao = g.create_vertex_array().unwrap();
         let buffer = g.create_buffer().unwrap();
         g.bind_vertex_array(Some(&vao));
+        // WebGL requires an active attribute with divisor zero for instanced draws.
+        let corners = g.create_buffer().unwrap();
+        g.bind_buffer(Gl::ARRAY_BUFFER, Some(&corners));
+        g.buffer_data_with_u8_array(Gl::ARRAY_BUFFER, &[0, 0, 1, 0, 0, 1, 1, 1], Gl::STATIC_DRAW);
+        g.enable_vertex_attrib_array(2);
+        g.vertex_attrib_pointer_with_i32(2, 2, Gl::UNSIGNED_BYTE, false, 2, 0);
         g.bind_buffer(Gl::ARRAY_BUFFER, Some(&buffer));
         g.buffer_data_with_i32(Gl::ARRAY_BUFFER, scars::LIMIT as i32 * 32, Gl::DYNAMIC_DRAW);
         for i in 0..2 {
@@ -1406,11 +1412,12 @@ impl Gpu {
         s.scene.bind(&g);
         g.enable(Gl::BLEND);
         g.blend_func(Gl::SRC_ALPHA, Gl::ONE_MINUS_SRC_ALPHA);
-        if self.full && !scars.is_empty() {
+        if !scars.is_empty() {
             let p = &self.decals.program;
             g.use_program(Some(&p.0));
             self.image(p, 0, "mask", &s.mask.image);
             self.image(p, 1, "depth", &s.depth);
+            g.uniform1i(p.at("detailed"), self.full as i32);
             self.decals.draw(&g, v, scars);
         }
         let p = &self.outline;

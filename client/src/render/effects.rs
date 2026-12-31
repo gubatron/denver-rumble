@@ -183,7 +183,7 @@ pub(super) fn column(m: &mut Mesh, b: &Shot, age: f32, tick: u32) {
             q,
             h,
             radius,
-            0.55 * spread * (1. - age / COLUMN).powi(2),
+            0.52 * spread * (1. - age / COLUMN).powi(4),
             life / COLUMN,
         );
     }

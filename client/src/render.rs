@@ -734,10 +734,14 @@ impl Render {
             self.rebound(s);
         }
         self.demolish(s);
-        if self.gpu.full {
-            self.scars
-                .update(s, &self.walls, t, self.gpu.rich, cam, span);
-        }
+        let cap = if !self.gpu.full {
+            24
+        } else if self.gpu.rich {
+            scars::LIMIT
+        } else {
+            64
+        };
+        self.scars.update(s, &self.walls, t, cap, cam, span);
         if let Some(b) = &mut self.bounce {
             // Whoever plays needs the time for other things.
             let end = crate::now() + if id == 0 { 0.006 } else { 0.0025 };
@@ -955,16 +959,32 @@ impl Render {
             );
             m.scale_layout(start, s.scale());
         }
-        for trail in trails {
+        // Favor recent shots under heavy fire. One quad has six vertices of six floats.
+        let budget = if self.gpu.rich && self.gpu.full {
+            1536
+        } else {
+            384
+        };
+        let end = puffs.0.len() + budget * 36;
+        for trail in trails.iter().rev() {
+            if puffs.0.len() >= end {
+                break;
+            }
             if visible(
                 if trail.shot.kind == 7 {
                     trail.shot.end
                 } else {
                     trail.shot.p
                 },
-                if trail.shot.kind <= 3 { 5. } else { 34. },
+                match trail.shot.kind {
+                    2 | 3 => 5.,
+                    7 if trail.shot.p.0 < RAID_RADIUS => 9.,
+                    7 => 18.,
+                    _ => 34.,
+                },
             ) {
                 trail.draw(puffs, t);
+                puffs.0.truncate(end);
             }
         }
         for mist in mists {
@@ -1301,7 +1321,7 @@ fn lifetime(b: &Shot) -> f32 {
 }
 pub fn track_smoke(trails: &mut Vec<Trail>, s: &State, now: f32) {
     trails.retain(|b| now - b.impact < lifetime(&b.shot));
-    for b in &s.shots {
+    for b in s.shots.iter().rev().take(512).rev() {
         let dt = match b.kind {
             2 | 3 => b.time as i32 - 3,
             4 | 5 => b.time as i32,
@@ -1314,6 +1334,9 @@ pub fn track_smoke(trails: &mut Vec<Trail>, s: &State, now: f32) {
             .rev()
             .any(|x| x.shot.owner == b.owner && x.impact_tick == tick && b.kind == x.shot.kind)
         {
+            if trails.len() == 512 {
+                trails.remove(0);
+            }
             trails.push(Trail {
                 shot: *b,
                 impact_tick: tick,
@@ -1347,7 +1370,7 @@ impl Trail {
                 let q = b.end + V(f * 9.3 * expand, 0.).rot(a) + V(0.32, 0.17 * a.cos()) * life;
                 let h = b.end_h + 0.55 + (0.55 + 0.23 * (a * 3.).cos()) * life;
                 let size = (1.9 + 0.54 * a.sin() + 0.19 * life) * expand;
-                puff(m, q, h, size, 0.5 * (1. - age / duration).powf(1.4));
+                puff(m, q, h, size, 0.48 * (1. - age / duration).powi(3));
             }
             return;
         }
@@ -1392,7 +1415,7 @@ impl Trail {
             42.
         } / HZ as f32;
         let n = if rocket {
-            (dist * 2.).ceil() as u32 + 2
+            (dist * 2.).ceil().min(58.) as u32 + 2
         } else {
             26
         };
